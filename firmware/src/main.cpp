@@ -87,7 +87,8 @@ static void configChanged() {
   g_driver.tunables().refresh1Ms = 120;
   g_driver.tunables().refresh2Ms = 1000;
   for (const FixtureConfig &f : g_cfg.fixtures)
-    g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto);
+    g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
+                            RgbWhite{f.rgbWhite[0], f.rgbWhite[1], f.rgbWhite[2]});
   g_store.markDirty(millis());
   g_configVersion++;
 }

@@ -55,7 +55,10 @@ class BrMeshDriver : public OutputDriver {
   void send(uint8_t lightId, const LightCommand &cmd, bool force);
 
   // Where a light's white comes from (default: auto)
-  void setWhiteSource(uint8_t lightId, WhiteSource w) { white_[lightId] = w; }
+  void setWhiteSource(uint8_t lightId, WhiteSource w, RgbWhite tint = {}) {
+    white_[lightId] = w;
+    tint_[lightId] = tint;
+  }
 
   BrMeshTunables &tunables() { return tun_; }
   const BrMeshTunables &tunables() const { return tun_; }
@@ -112,6 +115,7 @@ class BrMeshDriver : public OutputDriver {
 
   std::array<Slot, 256> slots_{};
   std::array<WhiteSource, 256> white_ = makeWhite();
+  std::array<RgbWhite, 256> tint_{};
   static std::array<WhiteSource, 256> makeWhite() {
     std::array<WhiteSource, 256> a;
     a.fill(WhiteSource::Auto);

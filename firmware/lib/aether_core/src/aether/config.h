@@ -18,6 +18,7 @@ struct FixtureConfig {
   Personality personality = Personality::Ch5;
   std::string name;
   bool whiteRgb = false;  // white always from the RGB LEDs; false = auto (white LEDs for white alone)
+  uint8_t rgbWhite[3] = {255, 255, 255};  // R, G, B that make white from the RGB LEDs (see RgbWhite)
   // Undecoded bytes from the bulb's pairing advert (hex), kept to work out bulb models and which
   // LEDs they have. Empty for lights paired before we recorded it.
   std::string bulb;

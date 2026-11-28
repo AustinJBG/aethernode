@@ -67,6 +67,7 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
   selection). **+ Group** saves the selected lights as a group; tap a group, then **Update**,
   **Rename** or **Delete** to change it. Each group is also an API target, `g<number>` (hover a
   group to see its number), so a Companion button can set a whole group.
+- **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
 - **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
@@ -93,7 +94,13 @@ white-LED levels together is dropped. So each light's **White from** setting (Li
 - **RGB only**: white is always mixed from red, green and blue (it looks slightly purple on C-2).
   For a bulb without white LEDs: the **LED test** shows it (step 6 stays dark or blue).
 
-**Command tester** (Lights > Bulb tests). The bulbs don't have DMX channels: each command is a
+**RGB white** (Lights > Bulb tools). On Auto, the bulb has to switch from its white LEDs to its RGB
+LEDs when a colour joins white, and the two whites don't look alike, so the light jumps. Set the
+light's RGB white (the red, green and blue that make its white) to look like the white LEDs and the
+jump goes: **Match white** flips the light between the two every 1.5 s for a minute while you
+adjust it.
+
+**Command tester** (Lights > Bulb tools). The bulbs don't have DMX channels: each command is a
 mode (colour or white) plus a few bytes. The tester sends exactly the bytes you type and holds the
 light for a minute so nothing else overwrites them; **Release** gives it back. Use it to find out
 what a bulb's warm and cold bytes do, or whether some other combination mixes colour and white.

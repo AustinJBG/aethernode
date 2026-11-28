@@ -252,6 +252,8 @@ void handleStatus() {
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
+    JsonArray tw = o["rgbWhite"].to<JsonArray>();
+    for (uint8_t c : f.rgbWhite) tw.add(c);
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
     const int i = patch.indexOfLight(f.lightId);
@@ -540,6 +542,54 @@ void handleRawTest() {
   sendOk();
 }
 
+// White match: flips a light between its white LEDs and its RGB white every kMatchHalfMs, so the
+// RGB white can be tuned until the two look the same. The tint is read from the settings at each
+// flip, so changing it on the page shows at the next one.
+constexpr uint32_t kMatchHalfMs = 1500, kMatchMs = 60000;
+uint8_t g_matchLight = 0;
+uint32_t g_matchStart = 0, g_matchUntil = 0;  // until 0 = not running
+int g_matchPhase = -1;
+
+void handleWhiteMatch() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  if (p.num("stop", 0)) {
+    if (g_matchUntil) g_ctx.node->stopIdentify();
+    g_matchUntil = 0;
+    return sendOk();
+  }
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kMatchMs + 200, false)) return sendError(404, "no such light");
+  g_matchLight = static_cast<uint8_t>(id);
+  g_matchStart = millis() + 150;  // after the hold's own white has gone out
+  g_matchUntil = g_matchStart + kMatchMs;
+  if (g_matchUntil == 0) g_matchUntil = 1;
+  g_matchPhase = -1;
+  sendOk();
+}
+
+void matchLoop() {
+  if (!g_matchUntil) return;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - g_matchStart) < 0) return;
+  if (static_cast<int32_t>(now - g_matchUntil) >= 0) {
+    g_matchUntil = 0;
+    return;  // the hold ends by itself just after
+  }
+  const int phase = static_cast<int>(((now - g_matchStart) / kMatchHalfMs) % 2);
+  if (phase == g_matchPhase) return;
+  g_matchPhase = phase;
+  const FixtureConfig *f = nullptr;
+  for (const FixtureConfig &x : g_ctx.cfg->fixtures)
+    if (x.lightId == g_matchLight) f = &x;
+  if (!f) return;
+  FixtureValues w;
+  w.dim = 255, w.w = 255;
+  g_ctx.drv->send(g_matchLight,
+                  mapBrMesh5ch(w, phase ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
+                  true);
+}
+
 // ---- system: update, backup, restore, factory reset ----------------------------------------
 
 bool g_updateAllowed = false;
@@ -722,6 +772,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
   g_server.on(UriBraces("/api/rawtest/{}"), HTTP_POST, handleRawTest);
+  g_server.on(UriBraces("/api/whitematch/{}"), HTTP_POST, handleWhiteMatch);
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
@@ -752,6 +803,7 @@ void Web::loop() {
     }
     if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
   }
+  matchLoop();
   if (g_rawSendAt && static_cast<int32_t>(millis() - g_rawSendAt) >= 0) {
     g_rawSendAt = 0;
     g_ctx.drv->send(g_rawLight, g_rawCmd, true);

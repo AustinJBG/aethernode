@@ -50,6 +50,12 @@ void test_map_white_from_rgb() {
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0), R) == LightCommand::color(127, 255, 0, 0));
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128), R) == LightCommand::color(127, 255, 100, 177));  // pastel
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(0, 0, 0, 0, 255), R) == LightCommand::off());
+  // RGB white tint: W uses the light's own R, G, B for white
+  const RgbWhite warmish{255, 200, 120};
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255), R, warmish) == LightCommand::color(127, 255, 200, 120));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255), WhiteSource::Auto, warmish) == LightCommand::white(127));  // white alone: LEDs
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 255, 255), WhiteSource::Auto, warmish) == LightCommand::color(127, 173, 136, 255));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255), R, RgbWhite{0, 0, 0}) == LightCommand::off());
 }
 
 void test_map_white_only() {

@@ -19,8 +19,14 @@ namespace aether {
 //   with a colour, W is added to R, G and B through the RGB LEDs and the result scaled down so
 //   nothing clips: R=255 W=255 is pink (255,128,128), and colour and white each move the mix.
 // - Rgb: always the RGB LEDs, white alone too (R=G=B=W). For a bulb without white LEDs.
+// RGB white: the red, green and blue levels that make this bulb's white from its RGB LEDs, at
+// W=255. Set to match the white LEDs' tint and brightness, Auto doesn't jump when a colour joins
+// white (the bulb switches LED sets there). Default 255,255,255.
 enum class WhiteSource : uint8_t { Auto, Rgb };
-LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white = WhiteSource::Auto);
+struct RgbWhite {
+  uint8_t r = 255, g = 255, b = 255;
+};
+LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white = WhiteSource::Auto, RgbWhite tint = {});
 
 // 0..255 -> 1..127 (callers handle 0 = off)
 uint8_t dmxToFastconBrightness(uint8_t level);

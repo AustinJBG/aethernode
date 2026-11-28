@@ -1,72 +1,102 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0d0e10">
+<meta name="theme-color" content="#0c0d10">
 <title>AetherNode</title>
 <style>
-:root{color-scheme:dark;--bg:#0d0e10;--p1:#15171a;--p2:#1b1e22;--p3:#23272c;--line:#2a2e35;--line2:#363b43;--ink:#e9ebee;--mute:#949aa4;--faint:#646a74;
---acc:#ffb020;--acc2:#ffb02026;--ok:#3ecf8e;--info:#5b8def;--warn:#ff8a3d;--bad:#ff5d5d;--r:12px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+/* ---- themes: a background (data-base) and an accent (data-accent) on <html>, saved in this browser ---- */
+:root{color-scheme:dark;--bg:#0c0d10;--p1:#14161a;--p2:#1a1d22;--p3:#22262c;--line:#262a31;--line2:#343a43;--ink:#e8eaed;--mute:#9298a2;--faint:#666c76;
+--ok:#3ecf8e;--info:#5b8def;--warn:#ff8a3d;--bad:#ff5d5d;--track:linear-gradient(90deg,#2b2f36,#cfd3da);--shadow:0 12px 40px #000b;--r:12px;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--acc:#5b8cff;--acc-ink:#fff}
+[data-base=black]{--bg:#000;--p1:#0b0c0e;--p2:#121418;--p3:#1a1d22;--line:#1e2126;--line2:#2b3038}
+[data-base=light]{color-scheme:light;--bg:#eef0f3;--p1:#fff;--p2:#f5f6f8;--p3:#e9ecf0;--line:#e0e3e8;--line2:#cdd2da;--ink:#15181d;--mute:#576070;--faint:#8a909b;
+--ok:#11a36a;--info:#3b6fe0;--warn:#e0690f;--bad:#dc3b3b;--track:linear-gradient(90deg,#d4d8de,#4a515d);--shadow:0 12px 40px #0002}
+[data-accent=blue]{--acc:#5b8cff;--acc-ink:#fff}[data-accent=cyan]{--acc:#22c3e6;--acc-ink:#03222a}[data-accent=teal]{--acc:#2dd4a7;--acc-ink:#032a1f}
+[data-accent=violet]{--acc:#9d7cff;--acc-ink:#fff}[data-accent=pink]{--acc:#f472b6;--acc-ink:#2d0618}[data-accent=red]{--acc:#ff5f5f;--acc-ink:#2a0505}
+[data-accent=amber]{--acc:#ffb020;--acc-ink:#1a1200}[data-accent=green]{--acc:#5ad45a;--acc-ink:#062006}
+[data-base=light][data-accent=cyan]{--acc:#0ea5c9}[data-base=light][data-accent=teal]{--acc:#10a984;--acc-ink:#fff}[data-base=light][data-accent=amber]{--acc:#e59700}[data-base=light][data-accent=green]{--acc:#2ea043;--acc-ink:#fff}
+:root{--acc2:color-mix(in srgb,var(--acc) 16%,transparent);--acc3:color-mix(in srgb,var(--acc) 45%,transparent)}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px clamp(12px,2vw,24px);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+/* ---- header ---- */
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px clamp(12px,2vw,24px);background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .brand{display:flex;flex-direction:column;line-height:1.1}.brand small{font:600 10px var(--mono);letter-spacing:.18em;color:var(--acc)}.brand b{font-size:16px;font-weight:600}
 nav{display:flex;gap:2px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow-x:auto}
 nav button{border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500}
-nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
+nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 #flags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
+#ver{border:1px solid var(--line);background:var(--p1);border-radius:8px;padding:5px 10px;color:var(--mute);cursor:pointer;font:500 12px var(--mono)}#ver:hover{color:var(--ink);border-color:var(--line2)}
+/* ---- chips and tags ---- */
 .chip{display:inline-flex;align-items:center;gap:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:6px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
 .chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;display:none}.chip.dot::before{display:block}
 .chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
-.chip.acc{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,transparent)}.chip.bad{background:var(--bad);border-color:var(--bad);color:#160606}
-#ver{border:1px solid var(--line);background:var(--p1);border-radius:8px;padding:5px 10px;color:var(--mute);cursor:pointer;font:500 12px var(--mono)}#ver:hover{color:var(--ink);border-color:var(--line2)}
-main{padding:16px clamp(12px,2vw,24px) 80px}.tab{display:none}.tab.on{display:block}
-.pn{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:0 0 14px}
-.ph{display:flex;align-items:center;gap:8px;margin:0 0 12px;min-height:28px}.ph h2{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:0}.ph .sp{flex:1}
+.chip.acc{color:var(--acc);border-color:var(--acc3)}.chip.bad{background:var(--bad);border-color:var(--bad);color:#160606}
+/* ---- layout ---- */
+main{padding:18px clamp(12px,2vw,24px) 80px;max-width:1800px;margin:0 auto}.tab{display:none}.tab.on{display:block}
+.pn{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin:0 0 14px}
+.ph{display:flex;align-items:center;gap:8px;margin:0 0 14px;min-height:28px;flex-wrap:wrap}.ph h2{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:0}.ph .sp,.sp{flex:1}
+.cols{columns:3 360px;column-gap:14px}.cols>.pn{break-inside:avoid;width:100%;display:inline-block}
+.bar-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.bar-h h2{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
-.tips{font-size:13px;color:var(--faint);margin:10px 0 0;line-height:1.5}.tips b{color:var(--mute);font-weight:500}
+.acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px}.fields label.f{margin-top:0}.fields input,.fields select{width:100%}
+.tips{font-size:12.5px;color:var(--faint);margin:12px 0 0;line-height:1.5}.tips b{color:var(--mute);font-weight:500}
 .mute{color:var(--mute)}.faint{color:var(--faint)}.ok{color:var(--ok)}.warn{color:var(--warn)}.small{font-size:12px}
-label.f{display:block;margin:12px 0 5px;color:var(--mute);font-size:12px;font-weight:500}
-label.ck{display:flex;align-items:center;gap:8px;margin:8px 0;color:var(--ink);cursor:pointer}
-input[type=text],input[type=password],input[type=number],select{background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none;min-width:0}
-input[type=text],input[type=password],select.w{width:100%}input:focus,select:focus{border-color:var(--acc)}
+.box{margin-top:12px;padding:11px 13px;border-radius:10px;background:var(--acc2);border:1px solid var(--acc3);font-size:13.5px}
+/* ---- form controls ---- */
+label.f{display:block;margin:12px 0 5px;color:var(--mute);font-size:12px;font-weight:500}.pn>label.f:first-of-type{margin-top:0}
+label.ck{display:flex;align-items:center;gap:9px;margin:9px 0;color:var(--ink);cursor:pointer}
+input[type=text],input[type=password],input[type=number],select{background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none;min-width:0;height:38px;transition:border-color .12s,box-shadow .12s}
+input[type=text],input[type=password],select.w{width:100%}input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc2)}
+input[type=number]{font-family:var(--mono);font-variant-numeric:tabular-nums}
 input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px}
-input[type=file]{color:var(--mute);font-size:13px;min-width:0}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line2);background:var(--p2);border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500;transition:background .12s,border-color .12s}
-.btn:hover:not(:disabled){background:var(--p3);border-color:#454b55}.btn:disabled{opacity:.4;cursor:default}
-.btn.sm{padding:4px 10px;font-size:12px;border-radius:7px}.btn.pri{background:var(--acc);border-color:var(--acc);color:#1a1200}.btn.pri:hover:not(:disabled){background:#ffc04d}
-.btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.lit{background:var(--bad);border-color:var(--bad);color:#1a0505}
-.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}.grp .gn{font:600 11px var(--mono);letter-spacing:.06em;color:var(--faint);margin-right:4px}.grp .sp{flex:1}
-.btn.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}.btn.ghost{background:none;border-color:transparent;color:var(--mute)}.btn.ghost:hover{color:var(--ink)}
-.seg{display:inline-flex;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:2px}.seg button{border:0;background:none;padding:4px 10px;border-radius:6px;color:var(--mute);cursor:pointer;font:500 12px system-ui}
-.seg button.on{background:var(--p3);color:var(--ink)}
-table{width:100%;border-collapse:collapse}th{font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);text-align:left;padding:8px 8px;border-bottom:1px solid var(--line)}
-td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
-.tw{overflow-x:auto}.empty{color:var(--faint);padding:18px 4px;text-align:center}
-input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:28px;flex:1;min-width:80px;cursor:pointer;--t:linear-gradient(90deg,#2b2f36,#cfd3da)}
-input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--t);border:1px solid #00000040}
+input[type=file]{color:var(--mute);font-size:13px;min-width:0;max-width:100%}
+input[type=file]::file-selector-button{font:500 13px system-ui;color:var(--ink);background:var(--p2);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;margin-right:10px;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:var(--p3)}
+input[type=color]{width:64px;height:38px;padding:3px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}input[type=color]::-moz-color-swatch{border:0;border-radius:5px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line2);background:var(--p2);border-radius:8px;padding:0 14px;height:38px;cursor:pointer;font-weight:500;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.btn:hover:not(:disabled){background:var(--p3);border-color:color-mix(in srgb,var(--line2),var(--ink) 18%)}.btn:disabled{opacity:.4;cursor:default}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}.btn.pri:hover:not(:disabled){background:color-mix(in srgb,var(--acc),#fff 14%);border-color:color-mix(in srgb,var(--acc),#fff 14%)}
+.btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.bad:hover:not(:disabled){background:color-mix(in srgb,var(--bad) 12%,var(--p2))}
+.btn.lit{background:var(--bad);border-color:var(--bad);color:#1a0505}
+.btn.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}.btn.ghost{background:none;border-color:transparent;color:var(--mute)}.btn.ghost:hover:not(:disabled){color:var(--ink);background:var(--p2)}
+.seg{display:inline-flex;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:2px;height:32px}.seg button{border:0;background:none;padding:0 11px;border-radius:6px;color:var(--mute);cursor:pointer;font:500 12px system-ui}
+.seg button:hover{color:var(--ink)}.seg button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
+table{width:100%;border-collapse:collapse}th{font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+td input[type=text]{max-width:300px}
+.tw{overflow-x:auto;margin:0 -8px}.empty{color:var(--faint);padding:22px 4px;text-align:center}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:28px;flex:1;min-width:80px;cursor:pointer;--t:var(--track)}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--t);border:1px solid #00000030}
 input[type=range]::-moz-range-track{height:8px;border-radius:5px;background:var(--t)}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:#f4f5f7;border:2px solid var(--bg);box-shadow:0 1px 4px #000a}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:#f4f5f7;border:2px solid var(--bg);box-shadow:0 1px 4px #0008}
 input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#f4f5f7;border:2px solid var(--bg)}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var(--acc3)}
 input[type=range]:disabled{opacity:.35;cursor:default}
-.enc{display:grid;grid-template-columns:74px 1fr 62px auto;gap:8px;align-items:center;padding:4px 0}
+/* ---- live: programmer and fixtures ---- */
+.enc{display:grid;grid-template-columns:74px 1fr 62px auto;gap:8px;align-items:center;padding:3px 0}
 .enc .l{font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
-.enc input[type=number]{width:62px;padding:6px 6px;text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;-moz-appearance:textfield}
-.enc input::-webkit-inner-spin-button{display:none}.enc .pm{display:flex;gap:3px}.enc .pm .btn{width:28px;padding:4px 0}
+.enc input[type=number]{width:62px;height:34px;padding:6px;text-align:right;-moz-appearance:textfield}
+.enc input::-webkit-inner-spin-button{display:none}.enc .pm{display:flex;gap:3px}.enc .pm .btn{width:28px;padding:0}
 .enc.dim input[type=range]{--t:linear-gradient(90deg,#111,#fff)}.enc.r input[type=range]{--t:linear-gradient(90deg,#1a0a0a,#ff3b3b)}
 .enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}
-.enc.gm input[type=range]{--t:linear-gradient(90deg,#1a1200,var(--acc))}
-.live{display:grid;grid-template-columns:minmax(320px,400px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
+.enc.gm input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
+.live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
 .rail{position:sticky;top:76px}
 @media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
 .gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
 .sel-n{font:600 12px var(--mono);color:var(--acc)}
 .sw{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.sw button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;font:700 10px var(--mono);color:#3a2a00}
 .sw button:hover:not(:disabled){transform:scale(1.08);border-color:var(--ink)}.sw button:disabled{opacity:.35;cursor:default}
-.fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px}
-.fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
+.prog-a{display:grid;grid-template-columns:1fr 1fr 92px 1fr;gap:8px;margin-top:12px}.prog-a select{width:100%}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
 .fx:hover{border-color:var(--line2)}.fx:active{transform:scale(.985)}
-.fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -6px var(--acc)}
+.fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}
 .fx.parked{background:repeating-linear-gradient(135deg,var(--p1) 0 10px,color-mix(in srgb,var(--warn) 7%,var(--p1)) 10px 20px)}
 .fx-h{display:flex;align-items:center;justify-content:space-between;gap:6px}.fx-id{font:700 13px var(--mono);color:var(--mute)}.fx.sel .fx-id{color:var(--acc)}
 .st{font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:4px;color:var(--faint);border:1px solid var(--line2)}
@@ -74,32 +104,41 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .st.park{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}.st.identify{color:var(--ink);border-color:var(--ink)}
 .fx-n{font-weight:600;margin:6px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fx-v{display:flex;align-items:baseline;gap:3px;font:600 26px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}.fx-v small{font-size:12px;color:var(--faint);font-weight:500}
-.fx-c{height:6px;border-radius:3px;margin:8px 0;background:#000}
+.fx-c{height:6px;border-radius:3px;margin:8px 0;background:var(--p3)}
 .fx-f{display:flex;align-items:center;justify-content:space-between;gap:6px;font:500 11px var(--mono);color:var(--faint)}
-.go{display:grid;grid-template-columns:1fr 2fr;gap:12px}.go .btn{height:84px;font:700 26px system-ui;letter-spacing:.08em;border-radius:14px}
-.go .btn.pri{box-shadow:0 8px 28px -12px var(--acc)}
+/* ---- scenes and cues ---- */
+.go{display:grid;grid-template-columns:1fr 2fr;gap:12px}.go .btn{height:88px;font:700 26px system-ui;letter-spacing:.08em;border-radius:14px}
+.go .btn.pri{box-shadow:0 10px 30px -14px var(--acc)}
 .cuenow{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}.cuenow div{display:flex;flex-direction:column;min-width:0}.cuenow small{font:600 10px system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.cuenow b{font:600 16px var(--mono)}
 tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
 .cueN{font:700 13px var(--mono);min-width:38px}
 .dots{display:inline-flex;gap:4px;flex-wrap:wrap}.dots i{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff1a}
-.scg{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.scg{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
 .sc{background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}.sc .t{display:flex;align-items:center;gap:8px}.sc .t b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.g2{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:14px;align-items:start}.g2>*{min-width:0}.g2 .pn{margin:0}
-@media(max-width:520px){.g2{grid-template-columns:1fr}.enc{grid-template-columns:58px 1fr 54px auto}.fxg{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.go .btn{height:70px}}
+.sc input[type=number]{width:72px;height:30px}
+.rec{display:grid;grid-template-columns:1fr 110px auto;gap:10px;align-items:end}.rec label.f{margin-top:0}.rec input{width:100%}
+@media(max-width:520px){.enc{grid-template-columns:58px 1fr 54px auto}.fxg{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.go .btn{height:70px}.rec{grid-template-columns:1fr 90px}.rec .btn{grid-column:1/-1}.prog-a{grid-template-columns:1fr 1fr}}
+/* ---- setup ---- */
 .kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}.kv b{font-weight:500;color:var(--faint);font-size:13px}.kv span{font-family:var(--mono);font-size:13px}
-.bar{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
-#ledInfo{margin-top:12px;padding:12px;border-radius:10px;background:var(--acc2);border:1px solid color-mix(in srgb,var(--acc) 40%,transparent);display:none}
-#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:0 10px 40px #000c;display:none;z-index:9}
-dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:0 30px 80px #000}
-dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
-.rel{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--p2)}.rel.first{border-color:color-mix(in srgb,var(--acc) 55%,transparent)}
+.prog{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.accs{display:flex;gap:8px;flex-wrap:wrap}.accs button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;background:var(--c)}.accs button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
+/* ---- toast and dialogs ---- */
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9}
+dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:var(--shadow)}
+dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}dialog[open]{animation:pop .16s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
+dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
+dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6px;font-size:17px;color:var(--ink)}.ask p{margin:0 0 16px;color:var(--mute);line-height:1.45}
+.ask input{width:100%;margin:0 0 18px;font-size:15px}.ask .row{justify-content:flex-end;gap:8px}
+/* ---- changelog ---- */
+.rel{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--p2)}.rel.first{border-color:var(--acc3)}
 .rel h3{margin:0;font:700 18px var(--mono)}
 .cl{list-style:none;margin:8px 0 0;padding:0}.cl-e{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);min-height:38px;padding:6px 8px;margin:0 -8px;border:0;border-radius:8px;background:transparent;font:400 14px system-ui;text-align:left;cursor:pointer}
 .cl-e:hover:not(:disabled){background:var(--p3)}.cl-e:disabled{cursor:default}.cl-t{flex:1;min-width:0}.cl-c{color:var(--faint);font:500 16px var(--mono)}
 .cl-b{flex:0 0 74px;text-align:center;padding:2px 0;border-radius:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor}
 .cl-added{color:var(--ok)}.cl-changed{color:var(--info)}.cl-fixed{color:var(--warn)}.cl-removed{color:var(--bad)}
 .cl-d{margin:2px 0 10px 86px;color:var(--mute);font-size:14px;line-height:1.55}@media(max-width:520px){.cl-d{margin-left:0}.cl-b{flex-basis:66px}}
-</style></head><body>
+</style>
+<script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
 <header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
 <nav><button data-t="live" class="on">Live</button><button data-t="scenes">Scenes</button><button data-t="cues">Cues</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
 <div id="flags"></div><button id="ver" title="What's new">v-</button></header>
@@ -109,25 +148,25 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <div class="rail">
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
 <div class="enc gm" style="grid-template-columns:74px 1fr"><span class="l">Master</span><input type="range" id="master" min="0" max="100"></div>
-<div class="row" style="margin-top:10px"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
+<div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
 <button class="btn grow" onclick="clearLocal()" title="Clears every level set here and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
 <div id="control" class="tips"></div></div>
 <div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
-<div class="row" style="margin-bottom:6px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
+<div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
-<div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px;padding:0;border:1px solid var(--line2);border-radius:8px;background:none;cursor:pointer"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
+<div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
-<div class="row" style="margin-top:10px"><button class="btn grow" onclick="setSel({dim:255},pFade())">Full</button><button class="btn grow" onclick="setSel({dim:0},pFade())">Out</button>
+<div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
 <select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
-<button class="btn grow" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
-<p class="tips">Tap lights to select, then set them here. Groups above the lights select several at once (Shift adds); <b>+ Group</b> saves the selection as one. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
+<button class="btn" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
+<p class="tips">Tap lights to select them. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
 </div>
-<div><div class="grp" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
+<div><div class="bar-h" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
 
 <div class="tab" id="t-scenes">
-<div class="pn"><div class="ph"><h2>Record</h2></div>
-<div class="row"><input type="text" id="recName" placeholder="Scene name" class="grow" maxlength="32" style="min-width:180px"><span class="faint small">Fade</span><input type="number" id="recFade" value="2" min="0" max="600" step="0.1" style="width:80px"><span class="faint small">s</span><button class="btn pri" onclick="record()">Record</button></div>
+<div class="pn"><div class="ph"><h2>Record a scene</h2></div>
+<div class="rec"><div><label class="f">Name</label><input type="text" id="recName" placeholder="Scene name" maxlength="32"></div><div><label class="f">Fade (s)</label><input type="number" id="recFade" value="2" min="0" max="600" step="0.1"></div><button class="btn pri" onclick="record()">Record</button></div>
 <p class="tips">Records every light's current look, whoever controls it (Live or the console). Grand master and blackout aren't recorded.</p></div>
 <div class="pn"><div class="ph"><h2>Scenes</h2></div><div class="scg" id="scenes"></div></div>
 </div>
@@ -141,67 +180,77 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <p class="tips">Blank fade = the scene's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
 </div>
 
-<div class="tab" id="t-lights"><div class="g2">
-<div class="pn"><div class="ph"><h2>Pairing</h2></div>
-<div class="row"><button class="btn pri" id="pairBtn">Start pairing</button><span id="pairInfo" class="mute"></span></div>
+<div class="tab" id="t-lights">
+<div class="pn"><div class="ph"><h2>Lights</h2></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
+<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. <b>White from</b>: Auto uses the bulb's white LEDs for white alone and adds white through the RGB LEDs when there's a colour (the bulbs can't run both at once); RGB only always mixes white from red, green and blue.</p></div>
+<div class="bar-h"><h2>Bulb tools</h2><span class="sp"></span><span class="faint small">Test light</span><select id="testLight" style="min-width:200px"></select></div>
+<div class="cols">
+<div class="pn"><div class="ph"><h2>Pairing</h2><span class="sp"></span><span id="pairInfo" class="faint small"></span></div>
+<button class="btn pri" id="pairBtn">Start pairing</button>
 <p class="tips">Pairs every new bulb powered on nearby, for 5 minutes, giving each the next light number and DMX address. The BOOT button does the same.</p><div id="seen"></div></div>
-<div class="pn"><div class="ph"><h2>Bulb tests</h2></div>
-<div class="row"><select id="testLight" class="grow"></select><button class="btn" onclick="ledTest()">LED test</button></div>
-<div id="ledInfo"></div>
-<div class="row" style="margin-top:12px"><select id="blinkHz"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="faint small">blinks / s</span><button class="btn" onclick="blinkTest()">Blink test</button></div>
-<div class="ph" style="margin-top:16px"><h2>Command tester</h2></div>
-<div class="row"><select id="rtMode"><option value="color">Colour command</option><option value="white">White command</option></select>
-<label class="faint small">Bri <input type="number" id="rtBri" min="1" max="127" value="127" style="width:64px"></label>
-<label class="faint small rtc">R <input type="number" id="rtR" min="0" max="255" value="255" style="width:64px"></label>
-<label class="faint small rtc">G <input type="number" id="rtG" min="0" max="255" value="0" style="width:64px"></label>
-<label class="faint small rtc">B <input type="number" id="rtB" min="0" max="255" value="0" style="width:64px"></label>
-<label class="faint small">Warm <input type="number" id="rtWarm" min="0" max="255" value="0" style="width:64px"></label>
-<label class="faint small">Cold <input type="number" id="rtCold" min="0" max="255" value="0" style="width:64px"></label>
-<button class="btn pri" onclick="rawTest()">Send</button><button class="btn" onclick="rawStop()">Release</button></div>
-<p class="tips"><b>Command tester</b>: the bulbs don't take DMX channels: each command is a mode (colour or white) plus bytes. This sends exactly the bytes you type to the light picked above, holding it for a minute (Release gives it back). Bri is 1-127. A colour command has R, G, B and two more bytes (warm, cold: normally 0); a white command has warm and cold (the BR Mesh app sends 127 and 127). Enter also sends.</p>
-<p class="tips"><b>LED test</b>: 8 steps, 2 s each: red, green, blue, the white LEDs three ways, red with white, and white from RGB. Shows which LEDs the bulb has and which commands it obeys.<br><b>Blink test</b>: blinks for 5 s; raise the rate until blinks smear or skip. Each blink is 2 commands; at <span class="sendMs">50</span> ms per command the node manages about <span class="maxRate">8</span> blinks/s.</p></div>
+<div class="pn"><div class="ph"><h2>LED and blink tests</h2></div>
+<div class="row"><button class="btn" onclick="ledTest()">LED test</button><span class="sp"></span><select id="blinkHz" title="Blinks a second"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="faint small">/ s</span><button class="btn" onclick="blinkTest()">Blink test</button></div>
+<div id="ledInfo" class="box" style="display:none"></div>
+<p class="tips"><b>LED test</b>: 8 steps of 2 s (red, green, blue, the white LEDs three ways, red with white, white from RGB) show which LEDs the bulb has. <b>Blink test</b>: 5 s of blinks; raise the rate until they smear or skip. At <span class="sendMs">50</span> ms a command the node manages about <span class="maxRate">8</span> blinks a second.</p></div>
+<div class="pn"><div class="ph"><h2>RGB white</h2><span class="sp"></span><span class="num faint small" id="tintV">255, 255, 255</span></div>
+<div class="row"><input type="color" id="tint" value="#ffffff" title="The red, green and blue that make this light's white"><button class="btn" id="matchBtn" onclick="whiteMatch()">Match white</button><button class="btn ghost" onclick="tintSet([255,255,255])">Reset</button></div>
+<p class="tips">On Auto, a colour joining white makes the bulb switch from its white LEDs to its RGB LEDs, so it jumps. <b>Match white</b> flips between the two every 1.5 s for a minute: adjust the colour until they look the same (lower it to dim it), and the jump goes. Saved as you change it.</p></div>
+<div class="pn"><div class="ph"><h2>Command tester</h2></div>
+<div class="fields"><div style="grid-column:span 2"><label class="f">Command</label><select id="rtMode"><option value="color">Colour</option><option value="white">White</option></select></div>
+<div><label class="f">Brightness</label><input type="number" id="rtBri" min="1" max="127" value="127"></div>
+<div class="rtc"><label class="f">Red</label><input type="number" id="rtR" min="0" max="255" value="255"></div>
+<div class="rtc"><label class="f">Green</label><input type="number" id="rtG" min="0" max="255" value="0"></div>
+<div class="rtc"><label class="f">Blue</label><input type="number" id="rtB" min="0" max="255" value="0"></div>
+<div><label class="f">Warm</label><input type="number" id="rtWarm" min="0" max="255" value="0"></div>
+<div><label class="f">Cold</label><input type="number" id="rtCold" min="0" max="255" value="0"></div></div>
+<div class="acts"><button class="btn pri" onclick="rawTest()">Send</button><button class="btn" onclick="rawStop()">Release</button></div>
+<p class="tips">The bulbs don't have DMX channels: each command is a mode plus a few bytes, sent here exactly as typed, holding the light for a minute. Brightness is 1-127. Warm and cold are normally 0 on a colour command; the BR Mesh app's white is 127 and 127. Enter sends.</p></div>
 </div>
-<div class="pn" style="margin-top:14px"><div class="ph"><h2>Lights</h2></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
-<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. These bulbs are in colour mode or white mode, never both at once. <b>White from</b> Auto uses the bulb's white LEDs for white alone (a clean neutral white) and, with a colour, pales the colour toward pastel through the RGB LEDs. RGB only always mixes white from red, green and blue, for a bulb without white LEDs. The bulb code is what the bulb sent when it paired.</p></div>
 </div>
 
-<div class="tab" id="t-setup"><div class="g2">
+<div class="tab" id="t-setup"><div class="cols">
 <div class="pn"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
+<div class="pn"><div class="ph"><h2>Appearance</h2></div>
+<label class="f">Accent</label><div class="accs" id="accents"></div>
+<label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
+<p class="tips">Saved in this browser.</p></div>
 <div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
-<label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:90px"><button class="btn" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
+<label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
 <p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
 <div class="pn"><div class="ph"><h2>Input</h2></div>
-<div class="row"><div class="grow"><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999" style="width:100%"></div><div class="grow"><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512" style="width:100%"></div></div>
-<label class="ck"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
-<button class="btn pri" onclick="saveInput()">Save input</button></div>
+<div class="fields" style="grid-template-columns:1fr 1fr"><div><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999"></div><div><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
+<label class="ck" style="margin-top:12px"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
+<div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div></div>
 <div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
-<label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
-<p class="tips">How long each command is broadcast. About 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs can miss more; 50 ms is the tested default.</p></div>
+<label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
+<p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
 <div class="pn"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
 <label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
-<label class="ck"><input type="checkbox" id="forceAp"> Always start the access point</label>
-<button class="btn pri" onclick="saveNet()">Save and restart</button><p class="tips">Saving network settings restarts the node.</p></div>
+<label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button></div><p class="tips">Saving network settings restarts the node.</p></div>
 <div class="pn"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
-<div class="row" style="margin-top:10px"><button class="btn pri" onclick="saveAdmin()">Save password</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
-<label class="f">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
+<div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
+<label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
 <p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
 <div class="pn"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
-<div class="row"><input type="file" id="fwFile" accept=".bin" class="grow"><button class="btn pri" onclick="uploadFw()">Update</button></div><div class="bar" id="fwBar"><i></i></div>
+<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button></div><div class="prog" id="fwBar"><i></i></div>
 <p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself.</p></div>
 <div class="pn"><div class="ph"><h2>Backup and restore</h2></div>
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
-<div class="row" style="margin-top:10px"><button class="btn" onclick="backup()">Download backup</button></div>
-<div class="row" style="margin-top:10px"><input type="file" id="rsFile" accept=".json" class="grow"><button class="btn" onclick="restore()">Restore</button></div>
-<p class="tips">A backup holds settings, lights, scenes and cues, and the mesh key encrypted with the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
+<div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
+<label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
+<p class="tips">A backup holds settings, lights, scenes and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
 <div class="pn"><div class="ph"><h2>System</h2></div>
 <div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
 <p class="tips">Factory reset erases everything on the node: network, lights, scenes, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
 </div></div>
 </main><div id="msg"></div>
+<dialog id="ask" class="ask"><form method="dialog" class="in"><h2 id="askT"></h2><p id="askX"></p><input id="askI" type="text" autocomplete="off">
+<div class="row"><button type="button" class="btn" onclick="$('ask').close()">Cancel</button><button value="ok" id="askOk" class="btn pri">OK</button></div></form></dialog>
 <dialog id="log"><div class="in"><div class="row"><h2 style="margin:0;font-size:18px" class="grow">What's new</h2><button class="btn sm" id="clAll">Expand all</button><button class="btn sm" onclick="$('log').close()">Close</button></div>
 <p class="tips" style="margin-top:4px">Changes to AetherNode. Tap a line for details.</p><div id="logBody">Loading...</div></div></dialog>
 <script>
@@ -259,16 +308,33 @@ let curGroup=0;
 const groups=()=>(cfg&&cfg.groups)||[];
 const sameSet=(a,b)=>a.length==b.length&&a.every(x=>b.includes(x));
 function renderGroups(){const g=groups(),box=$('groups');if(!box)return;const s=[...sel].filter(lightById),cur=g.find(x=>x.id==curGroup);if(!cur)curGroup=0;
- box.innerHTML=(g.length?'<span class="gn">GROUPS</span>':'')+g.map(x=>'<button class="btn sm'+(x.lights.length&&sameSet(x.lights,s)?' on':'')+'" data-g="'+x.id+'" title="'+x.lights.length+' light'+(x.lights.length==1?'':'s')+': '+x.lights.join(', ')+' (API target g'+x.id+')">'+esc(x.name)+'</button>').join('')+
+ box.innerHTML='<h2>Fixtures</h2>'+(g.length?'<span class="faint">·</span>':'')+'<span class="grp">'+g.map(x=>'<button class="btn sm'+(x.lights.length&&sameSet(x.lights,s)?' on':'')+'" data-g="'+x.id+'" title="'+x.lights.length+' light'+(x.lights.length==1?'':'s')+': '+x.lights.join(', ')+' (API target g'+x.id+')">'+esc(x.name)+'</button>').join('')+'</span>'+
  '<span class="sp"></span>'+(cur?'<span class="faint small">'+esc(cur.name)+':</span><button class="btn sm ghost" onclick="groupUpdate()" title="Make the group the lights selected now">Update</button><button class="btn sm ghost" onclick="groupRename()">Rename</button><button class="btn sm ghost" onclick="groupDelete()">Delete</button>':'')+
- '<button class="btn sm" onclick="groupNew()" title="Save the selected lights as a group">+ Group</button>';
+ '<button class="btn sm" onclick="groupNew()" title="Save the selected lights as a group (tap a group to select its lights; Shift adds)">+ Group</button>';
  Q('#groups [data-g]').forEach(b=>b.onclick=e=>{const x=g.find(y=>y.id==+b.dataset.g);curGroup=x.id;if(!(e.shiftKey||e.ctrlKey||e.metaKey))sel.clear();x.lights.forEach(i=>sel.add(i));selChanged()})}
 function saveGroups(list,msg){return api('/api/config',{groups:list}).then(()=>{note(msg);loadCfg()})}
-function groupNew(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');const g=groups();if(g.length>=32)return note('32 groups at most');
- const n=prompt('Group name','Group '+(g.length+1));if(!n||!n.trim())return;let id=1;while(g.some(x=>x.id==id))id++;curGroup=id;saveGroups([...g,{id,name:n.trim().slice(0,32),lights:s}],'Group saved')}
+async function groupNew(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');const g=groups();if(g.length>=32)return note('32 groups at most');
+ const n=await askText('New group','Group '+(g.length+1),{ok:'Save group',text:'Saves the '+s.length+' selected light'+(s.length==1?'':'s')+' as a group.'});if(!n||!n.trim())return;let id=1;while(g.some(x=>x.id==id))id++;curGroup=id;saveGroups([...g,{id,name:n.trim().slice(0,32),lights:s}],'Group saved')}
 function groupUpdate(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');saveGroups(groups().map(x=>x.id==curGroup?{...x,lights:s}:x),'Group updated')}
-function groupRename(){const x=groups().find(y=>y.id==curGroup),n=x&&prompt('Group name',x.name);if(!n||!n.trim())return;saveGroups(groups().map(y=>y.id==curGroup?{...y,name:n.trim().slice(0,32)}:y),'Group renamed')}
-function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!confirm('Delete group "'+x.name+'"? Its lights stay.'))return;curGroup=0;saveGroups(groups().filter(y=>y.id!=x.id),'Group deleted')}
+async function groupRename(){const x=groups().find(y=>y.id==curGroup),n=x&&await askText('Rename group',x.name,{ok:'Rename'});if(!n||!n.trim())return;saveGroups(groups().map(y=>y.id==curGroup?{...y,name:n.trim().slice(0,32)}:y),'Group renamed')}
+async function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!await ask('Delete group "'+x.name+'"?','Its lights stay. Companion buttons using g'+x.id+' stop working.',{ok:'Delete',danger:true}))return;curGroup=0;saveGroups(groups().filter(y=>y.id!=x.id),'Group deleted')}
+// ---- in-page dialogs (instead of the browser's confirm and prompt) ----
+// ask(title, text, {ok, danger}) -> true/false; askText(title, value, {text, ok, placeholder, max, confirmWord}) -> string or null
+function askBox(title,text,o){return new Promise(res=>{const d=$('ask'),i=$('askI'),ok=$('askOk'),x=$('askX');
+ $('askT').textContent=title;x.textContent=text||'';x.style.display=text?'':'none';
+ i.style.display=o.input?'':'none';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
+ ok.textContent=o.ok||'OK';ok.className='btn '+(o.danger?'bad':'pri');
+ const chk=()=>ok.disabled=!!(o.confirmWord?i.value!==o.confirmWord:o.input&&!i.value.trim());i.oninput=chk;chk();
+ d.returnValue='';d.onclose=()=>res(d.returnValue=='ok'?(o.input?i.value.trim():true):(o.input?null:false));
+ d.showModal();if(o.input){i.focus();i.select()}else ok.focus()})}
+const ask=(t,x,o={})=>askBox(t,x,o),askText=(t,v,o={})=>askBox(t,o.text,{...o,input:true,value:v});
+// ---- appearance: accent and background, saved in this browser ----
+const ACCENTS=[['blue','#5b8cff'],['cyan','#22c3e6'],['teal','#2dd4a7'],['green','#5ad45a'],['violet','#9d7cff'],['pink','#f472b6'],['red','#ff5f5f'],['amber','#ffb020']];
+function setTheme(a,b){const h=document.documentElement;if(a)h.dataset.accent=localStorage.accent=a;if(b)h.dataset.base=localStorage.base=b;
+ Q('#accents button').forEach(x=>x.classList.toggle('on',x.dataset.a==h.dataset.accent));Q('#bases button').forEach(x=>x.classList.toggle('on',x.dataset.b==h.dataset.base));
+ document.querySelector('meta[name=theme-color]').content=getComputedStyle(h).getPropertyValue('--bg').trim()}
+$('accents').innerHTML=ACCENTS.map(([n,c])=>'<button data-a="'+n+'" title="'+n[0].toUpperCase()+n.slice(1)+'" style="--c:'+c+'"></button>').join('');
+Q('#accents button').forEach(x=>x.onclick=()=>setTheme(x.dataset.a));Q('#bases button').forEach(x=>x.onclick=()=>setTheme(0,x.dataset.b));setTheme();
 function selectAll(){st.lights.forEach(l=>sel.add(l.id));selChanged()}function selectNone(){sel.clear();selChanged()}
 // The programmer shows the first selected light: what Live set it to, else its look
 function loadProg(force){if(!st||(!force&&busy()))return;const ids=[...sel].filter(lightById),l=ids.length&&lightById(ids[0]);
@@ -294,6 +360,7 @@ function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').sty
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
 function clearLocal(){api('/api/release').then(()=>{note('Local levels cleared');tick()})}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
+$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();const m=$('master');m.value=Math.max(0,Math.min(100,+m.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));m.dispatchEvent(new Event('input'))},{passive:false});
 function renderLive(){renderCards();loadProg(false);
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
@@ -315,11 +382,11 @@ function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No scenes yet. Set a look in Live (or from the console) and record it.</div>'}
 function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded scene '+j.id);loadShow()})}
-function rerecord(id){if(confirm('Replace "'+sceneName(id)+'" with what is lit now?'))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
-function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=prompt('Scene name',s.name);if(n==null)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
+async function rerecord(id){if(await ask('Update "'+sceneName(id)+'"?','Replaces it with what is lit now.',{ok:'Update'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
+async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename scene',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
-function delScene(id){if(confirm('Delete "'+sceneName(id)+'"? Cues using it are removed too.'))api('/api/scene/'+id+'/delete').then(loadShow)}
+async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
 // ---- cues ----
 function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on}
 function renderCues(){const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
@@ -346,8 +413,8 @@ let lightsKey='';
 function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
  $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
  $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
- const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
- const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');
+ const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
   '<td><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select></td>'+
@@ -355,7 +422,7 @@ function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'S
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
 function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
-function forget(id){if(!confirm('Remove light '+id+' from this node? The bulb stays paired to the key; pair it again to add it back.'))return;
+async function forget(id){if(!await ask('Remove light '+id+'?','The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
  sel.delete(id);api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}
 $('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
@@ -364,6 +431,13 @@ function rawTest(){const v=k=>+$('rt'+k).value,m=$('rtMode').value;api('/api/raw
 function rawStop(){api('/api/rawtest/'+$('testLight').value,{stop:true}).then(()=>note('Released'))}
 $('rtMode').onchange=()=>Q('.rtc').forEach(e=>e.style.opacity=$('rtMode').value=='white'?.4:1);
 Q('[id^=rt]').forEach(e=>e.onkeydown=k=>{if(k.key=='Enter')rawTest()});
+const hex2=a=>'#'+a.map(c=>c.toString(16).padStart(2,'0')).join(''),rgbOf=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+let tintAt=0;function tintShow(){if(Date.now()-tintAt<3000)return;const l=lightById(+$('testLight').value),t=(l&&l.rgbWhite)||[255,255,255];if(document.activeElement!=$('tint'))$('tint').value=hex2(t);$('tintV').textContent=t.join(', ')}
+let tintT=0;function tintSet(t){tintAt=Date.now();$('tint').value=hex2(t);$('tintV').textContent=t.join(', ');clearTimeout(tintT);tintT=setTimeout(()=>editLight(+$('testLight').value,{rgbWhite:t}),250)}
+$('tint').oninput=e=>tintSet(rgbOf(e.target.value));$('testLight').addEventListener('change',tintShow);
+let matching=0;function whiteMatch(){const id=$('testLight').value;if(matching){api('/api/whitematch/'+id,{stop:true});matchOff();return}
+ api('/api/whitematch/'+id).then(()=>{matching=setTimeout(matchOff,60000);$('matchBtn').textContent='Stop';$('matchBtn').classList.add('on');note('Flipping: white LEDs, then RGB white')})}
+function matchOff(){clearTimeout(matching);matching=0;$('matchBtn').textContent='Match white';$('matchBtn').classList.remove('on')}
 function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz').value}).then(()=>note('Blinking for 5 s'))}
 function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
  b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}
@@ -385,8 +459,8 @@ function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$
 function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
 function clearAdmin(){api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
 async function showToken(){const r=await fetch('/api/token');if(r.ok)$('token').value=(await r.json()).token}
-function newToken(){if(confirm('Make a new token? Companion buttons using the old one stop working.'))api('/api/token/new').then(j=>$('token').value=j.token)}
-function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');if(!confirm('Update the node to '+f.name+'? Lights hold their look while it restarts.'))return;
+async function newToken(){if(await ask('Make a new API token?','Companion buttons using the old one stop working.',{ok:'Make new token',danger:true}))api('/api/token/new').then(j=>$('token').value=j.token)}
+async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');if(!await ask('Update the firmware?','Installs '+f.name+' and restarts the node. Lights hold their look meanwhile.',{ok:'Update'}))return;
  const x=new XMLHttpRequest(),fd=new FormData(),bar=$('fwBar');fd.append('firmware',f,f.name);bar.style.display='block';
  x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
@@ -395,9 +469,9 @@ async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('B
  const j=await api('/api/backup',{password:pw}),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));
  a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
 async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose a backup file first');let b;try{b=JSON.parse(await f.text())}catch(e){return note('That file is not a backup')}
- if(!confirm("Replace this node's settings, lights, scenes and cues with the backup? It restarts."))return;
+ if(!await ask('Restore this backup?',"Replaces this node's settings, lights, scenes and cues, then restarts it.",{ok:'Restore',danger:true}))return;
  api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');setTimeout(()=>location.reload(),12000)})}
-function factoryReset(){const n=prompt('Factory reset erases everything, the mesh key included. Type RESET to confirm.');if(n!=='RESET')return;
+async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function renderSetup(){const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;

@@ -1,6 +1,38 @@
 {
   "releases": [
     {
+      "version": "0.4.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Themes",
+          "detail": "Setup > Appearance: pick an accent colour (blue by default) and a dark, black or light background. Saved in each browser."
+        },
+        {
+          "type": "added",
+          "title": "RGB white per light, with Match white",
+          "detail": "Lights > RGB white sets the red, green and blue that make a light's white. Match white flips between the white LEDs and the RGB white so you can tune them to look the same, which takes out the jump when a colour joins white."
+        },
+        {
+          "type": "changed",
+          "title": "Dialogs built into the page",
+          "detail": "Naming, deleting and confirming now use the page's own dialogs instead of the browser's pop-ups. Factory reset waits until RESET is typed."
+        },
+        {
+          "type": "changed",
+          "title": "Cleaner, consistent layout",
+          "detail": "Setup and Lights panels pack without gaps, every form has labels and the same buttons, the Lights table comes first with one test-light picker for all bulb tools, and the light tiles have a Fixtures header with the groups."
+        },
+        {
+          "type": "fixed",
+          "title": "Mouse wheel on the master fader",
+          "detail": "The master fader now follows the wheel like the encoders (Shift for steps of 10)."
+        }
+      ]
+    },
+    {
       "version": "0.3.0",
       "stage": "InDev",
       "date": "2026-11-28",

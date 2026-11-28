@@ -125,6 +125,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
+    JsonArray t = o["rgbWhite"].to<JsonArray>();
+    for (uint8_t c : f.rgbWhite) t.add(c);
   }
   JsonArray gs = d["groups"].to<JsonArray>();
   for (const GroupConfig &g : c.groups) {
@@ -241,13 +243,25 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
       // The bulb code comes from pairing: a list sent back without it keeps it
       for (const FixtureConfig &old : cfg.fixtures)
-        if (old.lightId == f.lightId) f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
+        if (old.lightId == f.lightId) {
+          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
+          for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
+        }
       // "rgb" and "leds" are 0.2.0's first values: both become auto
       std::string white = f.whiteRgb ? "rgbonly" : "auto";
       if (!readField<const char *>(fo, "white", white, err)) return false;
       if (white != "auto" && white != "rgbonly" && white != "rgb" && white != "leds")
         return err = "white must be auto or rgbonly", false;
       f.whiteRgb = white == "rgbonly";
+      JsonVariantConst tw = fo["rgbWhite"];
+      if (!tw.isNull()) {
+        JsonArrayConst ta = tw.as<JsonArrayConst>();
+        if (!tw.is<JsonArrayConst>() || ta.size() != 3) return err = "rgbWhite must be [r, g, b]", false;
+        for (size_t k = 0; k < 3; k++) {
+          if (!ta[k].is<long>() || ta[k].as<long>() < 0 || ta[k].as<long>() > 255) return err = "rgbWhite values must be 0-255", false;
+          f.rgbWhite[k] = static_cast<uint8_t>(ta[k].as<long>());
+        }
+      }
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
       n.fixtures.push_back(f);
