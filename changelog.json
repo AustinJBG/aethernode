@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.8.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Show mode",
+          "detail": "A run-only screen for running the show: GO and BACK with now and next for every cue list, a button per look, master, blackout, Clear local and the submasters. Nothing can be edited or recorded. Show mode in the header to enter, Exit show to leave; Space is GO for the first list. The page remembers it, so a phone left on the show stays in show mode."
+        }
+      ]
+    },
+    {
       "version": "0.7.0",
       "stage": "InDev",
       "date": "2026-11-28",

@@ -87,6 +87,15 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
 .rail{position:sticky;top:76px}
 @media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
+/* Show mode: run the show, nothing to edit */
+body.run nav{display:none}body.run .tab{display:none!important}body.run #t-run{display:block!important}
+.run{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}.run-side{display:grid;gap:16px;position:sticky;top:76px}
+.run-main{display:grid;gap:16px}.run-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.rl-n{display:grid;grid-template-columns:44px 1fr;gap:4px 10px;margin:2px 0 14px;align-items:baseline}.rl-n b{font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl-n span:last-child{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.run-looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.run-looks .btn{height:64px;font-size:16px;font-weight:600;white-space:normal;line-height:1.2}
+@media(max-width:900px){.run{grid-template-columns:1fr}.run-side{position:static}}
+@media(max-width:520px){.run-looks{grid-template-columns:1fr 1fr}}
 .gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
 .sel-n{font:600 12px var(--mono);color:var(--acc)}
 .sw{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.sw button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;font:700 10px var(--mono);color:#3a2a00}
@@ -145,9 +154,13 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
 <header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
 <nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
-<div id="flags"></div><button id="ver" title="What's new">v-</button></header>
+<div id="flags"></div><button id="runBtn" class="btn sm" title="Show mode: just GO, looks, master and blackout, nothing to edit">Show mode</button><button id="ver" title="What's new">v-</button></header>
 <main>
 
+<div class="tab" id="t-run"><div class="run"><div class="run-side" id="runSide"></div>
+<div class="run-main"><div class="run-lists" id="runLists"></div>
+<div class="pn" id="runLooksPn"><div class="ph"><h2>Looks</h2><span class="sp"></span><span class="faint small">tap to recall with its fade</span></div><div class="run-looks" id="runLooks"></div></div>
+<p class="tips">Show mode: GO and BACK for every cue list, the looks, master and blackout. Space is GO for the first list. Nothing can be edited or recorded here; leave show mode to program.</p></div></div></div>
 <div class="tab on" id="t-live"><div class="live">
 <div class="rail">
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
@@ -423,7 +436,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
 // ---- scenes ----
-async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists()}
+async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
@@ -502,7 +515,7 @@ let listsKey='';
 function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.lists||[]).map(l=>[l.id,l.cue]));if(k!=listsKey){listsKey=k;renderLists()}
  const pb=Object.assign({},listNow(),{fading:st.playback.fading}),c=pb.cue,lab=i=>{const x=show&&CL().cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
  $('cueCur').textContent=c?lab(c):'-';$('cueNext').textContent=c<pb.cues?lab(c+1):pb.cues?'end of list':'-';$('cueState').textContent=pb.waiting?'delay':pb.fading?'fading':c?'complete':pb.cues?'ready':'no cues';markCue()}
-document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!document.body.classList.contains('run')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
 // ---- lights tab ----
 let lightsKey='';
 function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
@@ -601,6 +614,33 @@ $('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('
   '<span class="grow"></span><span class="faint small">'+esc(new Date(r.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}))+'</span></div><ul class="cl">'+
   r.entries.map((e,i)=>({e,i})).sort((a,b)=>CLO.indexOf(a.e.type)-CLO.indexOf(b.e.type)||a.i-b.i).map(({e})=>'<li><button class="cl-e"'+(e.detail?' aria-expanded="false" onclick="clToggle(this)"':' disabled')+'><span class="cl-b cl-'+esc(e.type)+'">'+(CLT[e.type]||esc(e.type))+'</span><span class="cl-t">'+esc(e.title)+'</span>'+(e.detail?'<span class="cl-c">+</span>':'')+'</button>'+(e.detail?'<p class="cl-d" hidden>'+esc(e.detail)+'</p>':'')+'</li>').join('')+'</ul></section>').join('');$('clAll').textContent='Expand all'}
  catch(e){$('logBody').textContent='Could not load the changelog.'}};
+// ---- show mode ----
+// Moves the Output and Submasters panels into the show view (same controls, no copies) and
+// back on the way out.
+let runKey='';
+function runMode(on){const b=document.body;if(b.classList.contains('run')==on&&runKey)return;b.classList.toggle('run',on);localStorage.run=on?'1':'';
+ const out=$('master').closest('.pn'),subs=$('subsPn'),rail=$('prog').parentNode;
+ if(on){$('runSide').append(out,subs)}else{rail.prepend(out,subs)}
+ $('runBtn').textContent=on?'Exit show':'Show mode';$('runBtn').classList.toggle('pri',on);runKey='';renderRun()}
+$('runBtn').onclick=async()=>{if(!document.body.classList.contains('run'))return runMode(true);
+ if(await ask('Leave show mode?','Back to programming: every tab, editing and recording.',{ok:'Leave'}))runMode(false)};
+function runGo(l){api('/api/list/'+l+'/go').then(tick)}
+function runBack(l){api('/api/list/'+l+'/back').then(tick)}
+function renderRun(){if(!document.body.classList.contains('run')||!show||!st)return;
+ const lists=show.lists.filter(l=>l.cues.length),k=JSON.stringify([lists.map(l=>[l.id,l.name]),show.scenes.map(x=>[x.id,x.name])]);
+ if(k!=runKey){runKey=k;
+  $('runLists').innerHTML=lists.length?lists.map(l=>'<div class="pn" data-l="'+l.id+'"><div class="ph"><h2>'+esc(l.name)+'</h2><span class="sp"></span><span class="chip" data-s></span></div>'+
+   '<div class="rl-n"><span class="faint small">NOW</span><b data-n>-</b><span class="faint small">NEXT</span><span data-x>-</span></div>'+
+   '<div class="go"><button class="btn" onclick="runBack('+l.id+')">BACK</button><button class="btn pri" onclick="runGo('+l.id+')">GO</button></div></div>').join('')
+   :'<div class="pn"><p class="empty">No cues yet. Leave show mode and record some on the Cues tab.</p></div>';
+  $('runLooksPn').style.display=show.scenes.length?'':'none';
+  $('runLooks').innerHTML=show.scenes.map(x=>'<button class="btn" onclick="api(\'/api/scene/'+x.id+'/go\').then(tick)">'+esc(x.name||'Look '+x.id)+'</button>').join('')}
+ const pb=st.playback.lists||[];
+ Q('#runLists [data-l]').forEach(e=>{const id=+e.dataset.l,l=show.lists.find(x=>x.id==id),p=pb.find(x=>x.id==id)||{cue:0,cues:l.cues.length},c=p.cue,n=l.cues.length,
+  lab=i=>{const x=l.cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
+  e.querySelector('[data-n]').textContent=c?lab(c):'-';e.querySelector('[data-x]').textContent=c<n?lab(c+1):n?'end of list':'-';
+  const sEl=e.querySelector('[data-s]'),busy=p.waiting||(id==1&&st.playback.fading);sEl.textContent=p.waiting?'delay':id==1&&st.playback.fading?'fading':c?c+' of '+n:'ready';sEl.className='chip'+(busy?' warn':c?' ok':'')})}
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&document.body.classList.contains('run')&&!$('ask').open&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();const l=show&&show.lists.find(x=>x.cues.length);if(l)runGo(l.id)}});
 // ---- poll ----
 async function tick(){try{await paint(await (await fetch('/api/status')).json())}catch(e){if(!wsOk)$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
 // Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
@@ -612,7 +652,7 @@ let painting=false;
 async function paint(s){if(painting)return;painting=true;try{st=s;
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
- flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();
+ flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();renderRun();
 }finally{painting=false}}
-setMode(mode);setUnits(units);dirty(false);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
+setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
 </script></body></html>
