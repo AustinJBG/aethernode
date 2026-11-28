@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.9.1",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "App icon",
+          "detail": "AetherNode has an icon: a node linked to its lights. It shows in the browser tab (in your accent colour), in the header and on GitHub."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode header stays put",
+          "detail": "The tab bar keeps its size in Show mode, so nothing in the header moves when you go in or out."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode fits narrow screens",
+          "detail": "The Output panel no longer pushed Show mode wider than a small phone's screen."
+        }
+      ]
+    },
+    {
       "version": "0.9.0",
       "stage": "InDev",
       "date": "2026-11-28",

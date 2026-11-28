@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0c0d10">
+<link rel="icon" id="favicon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0d10'/%3E%3Cpath d='M32 12.5L49 42L15 42Z' fill='none' stroke='%235b8cff' stroke-width='2.5' stroke-linejoin='round' opacity='.4'/%3E%3Cpath d='M32 32V12.5M32 32L49 42M32 32L15 42' stroke='%235b8cff' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='12.5' r='5.5' fill='%235b8cff'/%3E%3Ccircle cx='49' cy='42' r='5.5' fill='%235b8cff'/%3E%3Ccircle cx='15' cy='42' r='5.5' fill='%235b8cff'/%3E%3Ccircle cx='32' cy='32' r='7.5' fill='%23fff'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%235b8cff'/%3E%3C/svg%3E">
 <title>AetherNode</title>
 <style>
 /* ---- themes: a background (data-base) and an accent (data-accent) on <html>, saved in this browser ---- */
@@ -21,6 +22,7 @@ button,input,select{font:inherit;color:inherit}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 /* ---- header ---- */
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px clamp(12px,2vw,24px);background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px}.logo svg{width:34px;height:34px;flex:none;background:var(--p1);border:1px solid var(--line);border-radius:9px;padding:2px}
 .brand{display:flex;flex-direction:column;line-height:1.1}.brand small{font:600 10px var(--mono);letter-spacing:.18em;color:var(--acc)}.brand b{font-size:16px;font-weight:600}
 nav{display:flex;gap:2px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow-x:auto}
 nav button{border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500}
@@ -89,14 +91,15 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .rail{position:sticky;top:76px}
 @media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
 /* Show mode: run the show, nothing to edit */
-nav .navrun{display:none;padding:6px 14px;border-radius:7px;background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc);font-weight:500;white-space:nowrap}
-body.run nav button{display:none}body.run nav .navrun{display:block}body.run .tab{display:none!important}body.run #t-run{display:block!important}
+nav{position:relative}nav .navrun{display:none;position:absolute;top:3px;bottom:3px;left:3px;align-items:center;padding:0 14px;border-radius:7px;background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc);font-weight:500;white-space:nowrap}
+/* Show mode keeps the tab bar's size, so the header doesn't move: the tabs hide in place */
+body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run .tab{display:none!important}body.run #t-run{display:block!important}
 .run{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}.run-side{display:grid;gap:16px;position:sticky;top:76px}
 .run-main{display:grid;gap:16px}.run-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .rl-n{display:grid;grid-template-columns:44px 1fr;gap:4px 10px;margin:2px 0 14px;align-items:baseline}.rl-n b{font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl-n span:last-child{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .run-looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.run-looks .btn{height:64px;font-size:16px;font-weight:600;white-space:normal;line-height:1.2}
-@media(max-width:900px){.run{grid-template-columns:1fr}.run-side{position:static}}
+@media(max-width:900px){.run{grid-template-columns:minmax(0,1fr)}.run-side{position:static}}.run>*,.run-side>*,.run-main>*{min-width:0}
 @media(max-width:520px){.run-looks{grid-template-columns:1fr 1fr}}
 .gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
 .sel-n{font:600 12px var(--mono);color:var(--acc)}
@@ -154,7 +157,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 .cl-d{margin:2px 0 10px 86px;color:var(--mute);font-size:14px;line-height:1.55}@media(max-width:520px){.cl-d{margin-left:0}.cl-b{flex-basis:66px}}
 </style>
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
-<header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
+<header><div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 12.5L49 42L15 42Z" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" opacity=".4"/><path d="M32 32V12.5M32 32L49 42M32 32L15 42" stroke="var(--acc)" stroke-width="3.5" stroke-linecap="round"/><circle cx="32" cy="12.5" r="5.5" fill="var(--acc)"/><circle cx="49" cy="42" r="5.5" fill="var(--acc)"/><circle cx="15" cy="42" r="5.5" fill="var(--acc)"/><circle cx="32" cy="32" r="7.5" fill="var(--ink)"/><circle cx="32" cy="32" r="3" fill="var(--acc)"/></svg><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div></div>
 <nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button><span class="navrun">Show</span></nav>
 <div id="flags"></div><button id="runBtn" title="Show mode: just GO, looks, master and blackout, nothing to edit">Show mode</button><button id="ver" title="What's new">v-</button></header>
 <main>
@@ -394,9 +397,12 @@ function askBox(title,text,o){return new Promise(res=>{const d=$('ask'),i=$('ask
 const ask=(t,x,o={})=>askBox(t,x,o),askText=(t,v,o={})=>askBox(t,o.text,{...o,input:true,value:v});
 // ---- appearance: accent and background, saved in this browser ----
 const ACCENTS=[['blue','#5b8cff'],['cyan','#22c3e6'],['teal','#2dd4a7'],['green','#5ad45a'],['violet','#9d7cff'],['pink','#f472b6'],['red','#ff5f5f'],['amber','#ffb020']];
+// Tab icon in the accent colour (the page's own icon is drawn in the default blue)
+const FAVICON=$('favicon').href;
+function favicon(){const c=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#5b8cff';$('favicon').href=FAVICON.split('%235b8cff').join(encodeURIComponent(c))}
 function setTheme(a,b){const h=document.documentElement;if(a)h.dataset.accent=localStorage.accent=a;if(b)h.dataset.base=localStorage.base=b;
  Q('#accents button').forEach(x=>x.classList.toggle('on',x.dataset.a==h.dataset.accent));Q('#bases button').forEach(x=>x.classList.toggle('on',x.dataset.b==h.dataset.base));
- document.querySelector('meta[name=theme-color]').content=getComputedStyle(h).getPropertyValue('--bg').trim()}
+ document.querySelector('meta[name=theme-color]').content=getComputedStyle(h).getPropertyValue('--bg').trim();favicon()}
 $('accents').innerHTML=ACCENTS.map(([n,c])=>'<button data-a="'+n+'" title="'+n[0].toUpperCase()+n.slice(1)+'" style="--c:'+c+'"></button>').join('');
 Q('#accents button').forEach(x=>x.onclick=()=>setTheme(x.dataset.a));Q('#bases button').forEach(x=>x.onclick=()=>setTheme(0,x.dataset.b));setTheme();
 function selectAll(){st.lights.forEach(l=>sel.add(l.id));selChanged()}function selectNone(){sel.clear();selChanged()}
