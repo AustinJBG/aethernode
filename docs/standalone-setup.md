@@ -171,6 +171,13 @@ Looks and cues are stored on the board and survive a restart.
 Updates, backups, restores and factory reset need the admin password once one is set (the API
 token isn't enough).
 
+**More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
+firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to
+its page. To update them all, choose the firmware file and tap **Update all nodes**: they go one
+at a time, each restarting and passing its 1-minute health check before the next, with the node
+you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
+the run stops at the first node that fails. If the nodes have an admin password it asks for it.
+
 ## 6. Companion
 
 Use Companion's **Generic HTTP** module and send **POST** requests to the node:

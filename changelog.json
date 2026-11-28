@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.12.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Nodes list",
+          "detail": "Setup > Nodes lists every AetherNode on the network, found by itself: name, address, firmware (flagged when it differs from this node's), board, Wi-Fi signal, uptime and how many lights it runs. Open goes straight to that node's page."
+        },
+        {
+          "type": "added",
+          "title": "Update all nodes",
+          "detail": "Setup > Firmware > Update all nodes installs one firmware file on every listed node built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails and leaves the rest as they were."
+        }
+      ]
+    },
+    {
       "version": "0.11.0",
       "stage": "InDev",
       "date": "2026-11-28",

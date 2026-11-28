@@ -18,6 +18,8 @@
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
 // Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
 //            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
+// Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
+//            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token
 // (?token=... or "Authorization: Bearer ...").
 #pragma once
@@ -29,6 +31,7 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/peers.h"
 #include "aether/playback.h"
 #include "net.h"
 #include "settings_store.h"
@@ -52,6 +55,8 @@ struct WebContext {
   std::function<uint32_t()> pairingSecondsLeft;
   std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving
   std::function<std::string()> startAputurePairing;  // "" once started, else what's wrong
+  const peers::Table *peers;              // the other nodes heard
+  std::function<peers::Info()> selfInfo;  // this node, as its heartbeat says
 };
 
 class Web {

@@ -18,6 +18,7 @@
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/peers.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
 #include "aether/sidus.h"
@@ -65,7 +66,9 @@ static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
-static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
+static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
+static bool g_peerOpen = false;  // heartbeats from the other nodes
+static peers::Table g_peers;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
 static std::string g_ntpApplied;  // tz + server the clock was last started with
@@ -228,8 +231,10 @@ static void restartUdp() {
   g_sacnUdp.stop();
   g_artUdp.stop();
   g_oscUdp.stop();
-  g_sacnOpen = g_artOpen = g_oscOpen = false;
+  g_peerUdp.stop();
+  g_sacnOpen = g_artOpen = g_oscOpen = g_peerOpen = false;
   if (!g_net.up()) return;
+  g_peerOpen = g_peerUdp.begin(peers::kPort);
   if (g_cfg.sacn) {
     if (g_cfg.multicast && g_net.mode() == Net::Mode::Ethernet) {
       uint8_t g[4];
@@ -408,6 +413,57 @@ static bool importTestLight() {
   return added;
 }
 
+// ---- other nodes --------------------------------------------------------------------------------
+
+#ifdef AETHER_ETH
+static const char *const kBoard = "wt32-eth01";
+#else
+static const char *const kBoard = "esp32dev";
+#endif
+
+static peers::Info selfInfo() {
+  peers::Info i;
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char b[24];
+  snprintf(b, sizeof(b), "aethernode-%02x%02x", mac[4], mac[5]);
+  i.id = b;
+  i.name = g_cfg.name;
+  i.ip = g_net.ip().toString().c_str();
+  i.fw = AETHER_FW_LABEL;
+  i.board = kBoard;
+  i.mode = g_net.modeName();
+  i.rssi = g_net.mode() == Net::Mode::Wifi ? g_net.rssi() : 0;
+  i.uptimeS = millis() / 1000;
+  i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
+  i.trial = ota_guard::onTrial();
+  return i;
+}
+
+// Says we're here every few seconds, and listens for the others
+static void peersLoop(uint32_t now) {
+  if (!g_peerOpen) return;
+  static uint32_t lastBeat = 0;
+  static std::string selfId;
+  if (selfId.empty()) selfId = selfInfo().id;
+  if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
+    lastBeat = now ? now : 1;
+    const std::string hb = peers::heartbeat(selfInfo());
+    if (g_peerUdp.beginPacket(IPAddress(255, 255, 255, 255), peers::kPort)) {
+      g_peerUdp.write(reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
+      g_peerUdp.endPacket();
+    }
+    g_peers.expire(now);
+  }
+  static char buf[513];
+  for (int k = 0; k < 4; k++) {
+    const int n = g_peerUdp.parsePacket();
+    if (n <= 0) break;
+    const int len = g_peerUdp.read(buf, sizeof(buf) - 1);
+    if (len > 0) g_peers.onPacket(buf, static_cast<size_t>(len), g_peerUdp.remoteIP().toString().c_str(), now, selfId);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   ota_guard::onBoot();  // after a failed update: back to the previous firmware
@@ -453,6 +509,8 @@ void setup() {
   ctx.pairingSecondsLeft = pairingSecondsLeft;
   ctx.configChanged = configChanged;
   ctx.startAputurePairing = startAputurePairing;
+  ctx.peers = &g_peers;
+  ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
@@ -512,6 +570,7 @@ void loop() {
     g_ntpApplied.clear();  // new network: start NTP again
   }
   clockLoop(now);
+  peersLoop(now);
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {

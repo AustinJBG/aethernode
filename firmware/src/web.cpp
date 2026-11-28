@@ -55,6 +55,35 @@ LightCommand ledTestCommand(int step) {
 
 // ---- helpers ---------------------------------------------------------------------------------
 
+// Lets another node's page (Nodes list, Update all) read our status and send us firmware:
+// only pages served from a private address or a .local name
+bool corsOrigin(const String &o) {
+  if (!o.startsWith("http://")) return false;
+  String h = o.substring(7);
+  const int colon = h.indexOf(':');
+  if (colon >= 0) h = h.substring(0, colon);
+  if (h.endsWith(".local") || h.startsWith("10.") || h.startsWith("192.168.")) return true;
+  if (h.startsWith("172.")) {
+    const int second = h.substring(4).toInt();
+    return second >= 16 && second <= 31;
+  }
+  return false;
+}
+
+void addCors() {
+  const String o = g_server.header("Origin");
+  if (!corsOrigin(o)) return;
+  g_server.sendHeader("Access-Control-Allow-Origin", o);
+  g_server.sendHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  g_server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  g_server.sendHeader("Vary", "Origin");
+}
+
+void handleOptions() {
+  addCors();
+  g_server.send(204);
+}
+
 void sendJson(int code, const JsonDocument &d) {
   String out;
   serializeJson(d, out);
@@ -344,6 +373,7 @@ void buildStatus(JsonDocument &d) {
 }
 
 void handleStatus() {
+  addCors();
   JsonDocument d;
   buildStatus(d);
   sendJson(200, d);
@@ -576,6 +606,33 @@ void handleSidusPost() {
   sendOk();
 }
 
+void nodeJson(JsonObject o, const peers::Info &n) {
+  o["id"] = n.id;
+  o["name"] = n.name;
+  o["ip"] = n.ip;
+  o["fw"] = n.fw;
+  o["board"] = n.board;
+  o["mode"] = n.mode;
+  o["rssi"] = n.rssi;
+  o["uptimeS"] = n.uptimeS;
+  o["lights"] = n.lights;
+  if (n.trial) o["trial"] = true;
+}
+
+void handleNodes() {
+  addCors();
+  JsonDocument d;
+  nodeJson(d["self"].to<JsonObject>(), g_ctx.selfInfo());
+  JsonArray a = d["nodes"].to<JsonArray>();
+  const uint32_t now = millis();
+  for (const peers::Info &n : g_ctx.peers->nodes()) {
+    JsonObject o = a.add<JsonObject>();
+    nodeJson(o, n);
+    o["ageS"] = (now - n.lastSeenMs) / 1000;
+  }
+  sendJson(200, d);
+}
+
 void handleAputurePair() {
   if (!authorised()) return;
   const std::string err = g_ctx.startAputurePairing();
@@ -804,6 +861,7 @@ void handleUpdateChunk() {
 }
 
 void handleUpdateDone() {
+  addCors();
   if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
   if (!g_updateError.empty()) {
     Update.abort();
@@ -927,8 +985,8 @@ void liveLoop();
 
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
-  static const char *headers[] = {"Authorization"};
-  g_server.collectHeaders(headers, 1);
+  static const char *headers[] = {"Authorization", "Origin"};
+  g_server.collectHeaders(headers, 2);
 
   g_server.on("/", HTTP_GET, [] {
     g_server.sendHeader("Content-Encoding", "gzip");
@@ -970,6 +1028,9 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/sidus", HTTP_GET, handleSidusGet);
   g_server.on("/api/sidus", HTTP_POST, handleSidusPost);
   g_server.on("/api/aputure/pair", HTTP_POST, handleAputurePair);
+  g_server.on("/api/nodes", HTTP_GET, handleNodes);
+  g_server.on("/api/status", HTTP_OPTIONS, handleOptions);
+  g_server.on("/api/update", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);

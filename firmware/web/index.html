@@ -246,6 +246,8 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 
 <div class="tab" id="t-setup"><div class="cols">
+<div class="pn" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="7" class="empty">Looking for nodes...</td></tr></tbody></table></div>
+<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). For now each node runs its own lights and settings.</p></div>
 <div class="pn"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
 <div class="pn"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
@@ -282,8 +284,8 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
 <p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
 <div class="pn"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
-<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button></div><div class="prog" id="fwBar"><i></i></div>
-<p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself.</p></div>
+<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
+<p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
 <div class="pn"><div class="ph"><h2>Backup and restore</h2></div>
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
 <div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
@@ -307,7 +309,7 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
  const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
-function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t}
+function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
 Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
 // One request in flight per control; only the newest value waits behind it, so values can't land
 // out of order and the rate follows what the node can take
@@ -384,7 +386,7 @@ async function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!aw
 // ask(title, text, {ok, danger}) -> true/false; askText(title, value, {text, ok, placeholder, max, confirmWord}) -> string or null
 function askBox(title,text,o){return new Promise(res=>{const d=$('ask'),i=$('askI'),ok=$('askOk'),x=$('askX');
  $('askT').textContent=title;x.textContent=text||'';x.style.display=text?'':'none';
- i.style.display=o.input?'':'none';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
+ i.style.display=o.input?'':'none';i.type=o.password?'password':'text';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
  ok.textContent=o.ok||'OK';ok.className='btn '+(o.danger?'bad':'pri');
  const chk=()=>ok.disabled=!!(o.confirmWord?i.value!==o.confirmWord:o.input&&!i.value.trim());i.oninput=chk;chk();
  d.returnValue='';d.onclose=()=>res(d.returnValue=='ok'?(o.input?i.value.trim():true):(o.input?null:false));
@@ -619,6 +621,44 @@ async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose
  x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
  x.onerror=()=>note('Upload failed');x.open('POST','/api/update');x.send(fd)}
+// ---- Nodes ----
+function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</span>';if(n.mode!='wifi')return '<span class="faint small">'+esc(n.mode)+'</span>';
+ const r=n.rssi;return '<span class="chip '+(r>=-60?'ok':r>=-72?'warn':'bad')+'">'+r+' dBm</span>'}
+function upFor(s){return s<120?s+' s':s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' d'}
+async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return}
+ const all=[{...d.self,me:true},...d.nodes];$('nodesInfo').textContent=all.length+' node'+(all.length==1?'':'s');
+ $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+'<div class="faint small num">'+esc(n.id)+'</div></td>'+
+  '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
+  '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td class="num">'+n.lights+'</td>'+
+  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/">Open</a>')+'</td></tr>').join('')}
+setInterval(loadNodes,5000);
+// ---- Update all nodes: one at a time, this node last ----
+let fwAuth=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function fwAllMsg(t,bad){const b=$('fwAll');b.style.display='block';b.textContent=t;b.style.borderColor=bad?'var(--bad)':''}
+function sendFw(base,f,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);
+ x.upload.onprogress=e=>onp(e.loaded/e.total);x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
+ x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);x.send(fd)})}
+// Waits for a node to restart and end its trial (its health check). Returns what went wrong, or ''.
+async function waitHealthy(base,name){await sleep(8000);const until=Date.now()+240000;let back=false;
+ while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();
+   if(s.rolledBack)return 'went back to its old firmware';if(s.uptimeS<240){back=true;if(!s.updateTrial)return ''}}catch(e){}
+  fwAllMsg(name+': '+(back?'restarted, checking it runs properly...':'restarting...'));await sleep(3000)}
+ return "didn't come back within 4 minutes"}
+async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');
+ let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
+ const me=d.self,same=d.nodes.filter(n=>n.board==me.board),skip=d.nodes.filter(n=>n.board!=me.board),total=same.length+1;
+ if(!await ask('Update all '+total+' node'+(total==1?'':'s')+'?','One at a time, each installs '+f.name+', restarts and must pass its 1-minute health check before the next one starts (about 1.5 minutes a node). This node goes last. Lights hold their look while their node restarts.'+
+   (skip.length?' Skipped, built for a different board: '+skip.map(n=>n.name).join(', ')+'.':''),{ok:'Update all'}))return;
+ for(let i=0;i<same.length;i++){const n=same[i],base='http://'+n.ip,step=' ('+(i+1)+' of '+total+')';let r;
+  try{r=await sendFw(base,f,p=>fwAllMsg('Sending to '+n.name+step+': '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
+  if(r.status==401||r.status==403){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});
+   if(pw==null)return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);fwAuth='Basic '+btoa('admin:'+pw);i--;continue}
+  if(r.status!=200)return fwAllMsg('Stopped: '+n.name+': '+(r.j.error||'error '+r.status)+'. It and the rest are unchanged.',true);
+  const bad=await waitHealthy(base,n.name+step);if(bad)return fwAllMsg('Stopped: '+n.name+' '+bad+'. The rest are unchanged.',true)}
+ let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
+ if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
+ fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');setTimeout(()=>location.reload(),15000)}
 async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('Backup password: at least 6 characters');
  const j=await api('/api/backup',{password:pw}),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));
  a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
