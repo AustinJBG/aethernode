@@ -88,6 +88,10 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
   for it in one step; **Add cue** uses a look you already have. Big **GO** and **BACK** buttons;
   the space bar is GO while the tab is open. **Save** lights up when there are unsaved changes.
+- **Cue lists:** **+ List** adds another cue list (up to 8, 100 cues in all), shown as buttons
+  above GO; tap one to work on it, with its own GO and BACK. Each list keeps its own place, so a
+  house-lights list and a show list can run side by side. When two lists set the same light, the
+  last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
 
@@ -153,6 +157,7 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | --- | --- |
 | GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
 | Jump to cue 3 | `.../api/cue/3/go` |
+| GO / BACK on cue list 2 | `.../api/list/2/go`, `.../api/list/2/back`, cue 3 of it: `.../api/list/2/cue/3/go` |
 | Look 2 with a 3 s fade | `.../api/look/2/go?fade=3` (leave out `fade` for the look's own; `/api/scene/2/go` still works) |
 | Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `g2` for group 2, mixes like `1,g2`, `all` for every light) |
 | Master to 80% | `.../api/master?value=0.8` |
@@ -176,6 +181,7 @@ port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can 
 | --- | --- |
 | `/cue/go`, `/cue/back` | GO, BACK |
 | `/cue/3/go` (or `/cue/go 3`) | jump to cue 3 |
+| `/list/2/go`, `/list/2/back`, `/list/2/cue/3/go` | the same on cue list 2 (`/cue/...` is list 1) |
 | `/look/2/go [fade s]` | recall look 2 |
 | `/master <level>` | grand master |
 | `/group/1/master <level>` | group 1 submaster |

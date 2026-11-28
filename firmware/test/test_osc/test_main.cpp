@@ -143,6 +143,22 @@ void test_actions() {
   a = act(Msg("/light/3/white", "f").f(1));
   TEST_ASSERT_TRUE(a.has[4]);
 
+  a = act(Msg("/cue/go"));
+  TEST_ASSERT_EQUAL(1, a.list);
+  a = act(Msg("/list/2/go"));
+  TEST_ASSERT_TRUE(a.kind == K::CueGo);
+  TEST_ASSERT_EQUAL(2, a.list);
+  a = act(Msg("/aether/list/3/cue/4/go"));
+  TEST_ASSERT_TRUE(a.kind == K::CueGoTo);
+  TEST_ASSERT_EQUAL(3, a.list);
+  TEST_ASSERT_EQUAL(4, a.n);
+  a = act(Msg("/list/8/back"));
+  TEST_ASSERT_TRUE(a.kind == K::CueBack);
+  TEST_ASSERT_EQUAL(8, a.list);
+  TEST_ASSERT_TRUE(refused(Msg("/list/9/go")));
+  TEST_ASSERT_TRUE(refused(Msg("/list/2/master", "f").f(1)));
+  TEST_ASSERT_TRUE(refused(Msg("/list/2")));
+
   TEST_ASSERT_TRUE(refused(Msg("/nope")));
   TEST_ASSERT_TRUE(refused(Msg("/master")));
   TEST_ASSERT_TRUE(refused(Msg("/cue/x/go")));

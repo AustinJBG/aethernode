@@ -12,6 +12,7 @@
 //   POST /api/identify/{id}             flash for 5 s (ms=..., stop=1)
 //   POST /api/group/{id}/master?value=  group submaster 0-1
 //   POST /api/effect {type,target,period,size,spread}, POST /api/effect/{id|all}/stop
+//   POST /api/list/{id}/go, /back, /cue/{n}/go   cue list id (/api/cue/... is list 1, or ?list=)
 // OSC on UDP (default 8000): see aether/osc.h
 // Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)

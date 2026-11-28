@@ -10,8 +10,10 @@ namespace aether {
 // ---- show JSON -------------------------------------------------------------------------------
 // {"powerUpScene":1,
 //  "scenes":[{"id":1,"name":"Warm","fade":2,"curve":"s","lights":[[1,255,255,120,40,0],...]}],
-//  "cues":[{"scene":1,"name":"Walk-in","fade":-1,"delay":0,"follow":false,"followWait":0}]}
+//  "lists":[{"id":1,"name":"Main",
+//            "cues":[{"scene":1,"name":"Walk-in","fade":-1,"delay":0,"follow":false,"followWait":0}]}]}
 // Times are seconds in JSON (fade -1 = the scene's own); lights are [id, dim, r, g, b, w].
+// A top-level "cues" (before 0.5.0) reads as list 1, "Main".
 
 namespace {
 
@@ -47,15 +49,21 @@ std::string showToJson(const Show &show) {
       a.add(l.lightId), a.add(l.v.dim), a.add(l.v.r), a.add(l.v.g), a.add(l.v.b), a.add(l.v.w);
     }
   }
-  JsonArray cs = d["cues"].to<JsonArray>();
-  for (const Cue &c : show.cues) {
-    JsonObject o = cs.add<JsonObject>();
-    o["scene"] = c.sceneId;
-    o["name"] = c.name;
-    o["fade"] = c.fadeMs < 0 ? -1.0 : msToSec(static_cast<uint32_t>(c.fadeMs));
-    o["delay"] = msToSec(c.delayMs);
-    o["follow"] = c.follow;
-    o["followWait"] = msToSec(c.followMs);
+  JsonArray lists = d["lists"].to<JsonArray>();
+  for (const CueList &l : show.lists) {
+    JsonObject lo = lists.add<JsonObject>();
+    lo["id"] = l.id;
+    lo["name"] = l.name;
+    JsonArray cs = lo["cues"].to<JsonArray>();
+    for (const Cue &c : l.cues) {
+      JsonObject o = cs.add<JsonObject>();
+      o["scene"] = c.sceneId;
+      o["name"] = c.name;
+      o["fade"] = c.fadeMs < 0 ? -1.0 : msToSec(static_cast<uint32_t>(c.fadeMs));
+      o["delay"] = msToSec(c.delayMs);
+      o["follow"] = c.follow;
+      o["followWait"] = msToSec(c.followMs);
+    }
   }
   std::string out;
   serializeJson(d, out);
@@ -114,8 +122,9 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
     }
   }
 
-  JsonVariantConst cs = o["cues"];
-  if (!cs.isNull()) {
+  size_t total = 0;
+  auto readCues = [&](JsonVariantConst cs, std::vector<Cue> &out) -> bool {
+    if (cs.isNull()) return true;
     if (!cs.is<JsonArrayConst>()) return err = "cues must be a list", false;
     for (JsonVariantConst e : cs.as<JsonArrayConst>()) {
       if (!e.is<JsonObjectConst>()) return err = "each cue must be an object", false;
@@ -135,9 +144,32 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
       c.follow = co["follow"] | false;
       if (!readSeconds(co["followWait"], 0, 600, 0, wait)) return err = "follow wait must be 0-600 s", false;
       c.followMs = secToMs(wait);
-      n.cues.push_back(c);
-      if (n.cues.size() > Playback::kMaxCues) return err = "too many cues", false;
+      out.push_back(c);
+      if (++total > Playback::kMaxCues) return err = "too many cues", false;
     }
+    return true;
+  };
+
+  JsonVariantConst ls = o["lists"];
+  if (!ls.isNull()) {
+    if (!ls.is<JsonArrayConst>() || ls.as<JsonArrayConst>().size() == 0) return err = "lists must be a list of cue lists", false;
+    n.lists.clear();
+    for (JsonVariantConst e : ls.as<JsonArrayConst>()) {
+      if (!e.is<JsonObjectConst>()) return err = "each cue list must be an object", false;
+      JsonObjectConst lo = e.as<JsonObjectConst>();
+      CueList l;
+      if (!lo["id"].is<long>() || lo["id"].as<long>() < 1 || lo["id"].as<long>() > static_cast<long>(Playback::kMaxLists))
+        return err = "cue list id must be 1-8", false;
+      l.id = static_cast<uint8_t>(lo["id"].as<long>());
+      if (findList(n, l.id)) return err = "cue list " + std::to_string(l.id) + " is listed twice", false;
+      l.name = lo["name"] | "";
+      if (l.name.size() > 32) return err = "cue list name is longer than 32 characters", false;
+      if (l.name.empty()) l.name = l.id == 1 ? "Main" : "List " + std::to_string(l.id);
+      if (!readCues(lo["cues"], l.cues)) return false;
+      n.lists.push_back(l);
+    }
+  } else if (!readCues(o["cues"], n.lists[0].cues)) {
+    return false;
   }
 
   const long pu = o["powerUpScene"] | 0L;
@@ -151,6 +183,18 @@ const Scene *findScene(const Show &show, uint16_t id) {
   for (const Scene &s : show.scenes)
     if (s.id == id) return &s;
   return nullptr;
+}
+
+const CueList *findList(const Show &show, uint8_t id) {
+  for (const CueList &l : show.lists)
+    if (l.id == id) return &l;
+  return nullptr;
+}
+
+size_t cueCount(const Show &show) {
+  size_t n = 0;
+  for (const CueList &l : show.lists) n += l.cues.size();
+  return n;
 }
 
 uint16_t nextSceneId(const Show &show) {
@@ -225,65 +269,96 @@ bool Playback::deleteScene(uint16_t id) {
   auto it = std::find_if(show_.scenes.begin(), show_.scenes.end(), [&](const Scene &s) { return s.id == id; });
   if (it == show_.scenes.end()) return false;
   show_.scenes.erase(it);
-  const size_t before = show_.cues.size();
-  show_.cues.erase(std::remove_if(show_.cues.begin(), show_.cues.end(), [&](const Cue &c) { return c.sceneId == id; }),
-                   show_.cues.end());
-  if (show_.cues.size() != before) cue_ = -1, pendingCue_ = -1, followArmed_ = false;
+  for (CueList &l : show_.lists) {
+    const size_t before = l.cues.size();
+    l.cues.erase(std::remove_if(l.cues.begin(), l.cues.end(), [&](const Cue &c) { return c.sceneId == id; }), l.cues.end());
+    if (l.cues.size() != before)
+      if (ListState *st = state(l.id)) *st = ListState();
+  }
   if (show_.powerUpScene == id) show_.powerUpScene = 0;
   return true;
 }
 
-void Playback::applyCue(size_t index) {
-  const Cue &c = show_.cues[index];
+const std::vector<Cue> *Playback::cues(uint8_t list) const {
+  const CueList *l = findList(show_, list);
+  return l ? &l->cues : nullptr;
+}
+
+Playback::ListState *Playback::state(uint8_t list) {
+  return list >= 1 && list <= kMaxLists ? &lists_[list - 1] : nullptr;
+}
+
+int Playback::currentCue(uint8_t list) const {
+  const std::vector<Cue> *c = cues(list);
+  if (!c || list < 1 || list > kMaxLists) return -1;
+  const int i = lists_[list - 1].cue;
+  return i >= 0 && static_cast<size_t>(i) < c->size() ? i : -1;
+}
+
+bool Playback::cueWaiting(uint8_t list) const {
+  return list >= 1 && list <= kMaxLists && lists_[list - 1].pending >= 0 && cues(list);
+}
+
+void Playback::applyCue(uint8_t list, size_t index) {
+  const std::vector<Cue> *cs = cues(list);
+  ListState *st = state(list);
+  if (!cs || !st || index >= cs->size()) return;
+  const Cue &c = (*cs)[index];
   const Scene *s = findScene(show_, c.sceneId);
   const uint32_t ms = c.fadeMs >= 0 ? static_cast<uint32_t>(c.fadeMs) : (s ? s->fadeMs : 0);
   if (s)
     for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, ms, s->curve);
-  cueFadeEnd_ = clock_.millis() + ms + c.followMs;
-  followArmed_ = c.follow;
+  st->fadeEnd = clock_.millis() + ms + c.followMs;
+  st->followArmed = c.follow;
 }
 
-void Playback::startCue(size_t index) {
-  cue_ = static_cast<int>(index);
-  followArmed_ = false;
-  const Cue &c = show_.cues[index];
+void Playback::startCue(uint8_t list, size_t index) {
+  ListState *st = state(list);
+  st->cue = static_cast<int>(index);
+  st->followArmed = false;
+  const Cue &c = (*cues(list))[index];
   if (c.delayMs) {
-    pendingCue_ = static_cast<int>(index);
-    pendingAt_ = clock_.millis() + c.delayMs;
+    st->pending = static_cast<int>(index);
+    st->pendingAt = clock_.millis() + c.delayMs;
   } else {
-    pendingCue_ = -1;
-    applyCue(index);
+    st->pending = -1;
+    applyCue(list, index);
   }
 }
 
-bool Playback::cueGo() {
-  const size_t next = static_cast<size_t>(cue_ + 1);
-  if (next >= show_.cues.size()) return false;
-  startCue(next);
+bool Playback::cueGo(uint8_t list) {
+  const std::vector<Cue> *cs = cues(list);
+  ListState *st = state(list);
+  if (!cs || !st) return false;
+  const int cur = st->cue >= 0 && static_cast<size_t>(st->cue) < cs->size() ? st->cue : -1;
+  const size_t next = static_cast<size_t>(cur + 1);
+  if (next >= cs->size()) return false;
+  startCue(list, next);
   return true;
 }
 
-bool Playback::cueBack() {
-  if (cue_ <= 0 || static_cast<size_t>(cue_) > show_.cues.size()) return false;
-  cue_--;
-  pendingCue_ = -1;
-  applyCue(static_cast<size_t>(cue_));
-  followArmed_ = false;  // going back never runs forward on its own
+bool Playback::cueBack(uint8_t list) {
+  const std::vector<Cue> *cs = cues(list);
+  ListState *st = state(list);
+  if (!cs || !st || st->cue <= 0 || static_cast<size_t>(st->cue) > cs->size()) return false;
+  st->cue--;
+  st->pending = -1;
+  applyCue(list, static_cast<size_t>(st->cue));
+  st->followArmed = false;  // going back never runs forward on its own
   return true;
 }
 
-bool Playback::cueGoTo(size_t index) {
-  if (index >= show_.cues.size()) return false;
-  startCue(index);
+bool Playback::cueGoTo(size_t index, uint8_t list) {
+  const std::vector<Cue> *cs = cues(list);
+  if (!cs || !state(list) || index >= cs->size()) return false;
+  startCue(list, index);
   return true;
 }
 
 void Playback::release() {
   for (LightState &s : st_) s.active = false;
   merger_.releaseAll(SourceKind::Playback);
-  cue_ = -1;
-  pendingCue_ = -1;
-  followArmed_ = false;
+  for (ListState &l : lists_) l = ListState();
 }
 
 bool Playback::fading() const {
@@ -295,14 +370,17 @@ bool Playback::fading() const {
 
 void Playback::tick() {
   const uint32_t now = clock_.millis();
-  if (pendingCue_ >= 0 && static_cast<int32_t>(now - pendingAt_) >= 0) {
-    const size_t i = static_cast<size_t>(pendingCue_);
-    pendingCue_ = -1;
-    if (i < show_.cues.size()) applyCue(i);
-  }
-  if (followArmed_ && static_cast<int32_t>(now - cueFadeEnd_) >= 0) {
-    followArmed_ = false;
-    cueGo();
+  for (uint8_t id = 1; id <= kMaxLists; id++) {
+    ListState &l = lists_[id - 1];
+    if (l.pending >= 0 && static_cast<int32_t>(now - l.pendingAt) >= 0) {
+      const size_t i = static_cast<size_t>(l.pending);
+      l.pending = -1;
+      applyCue(id, i);
+    }
+    if (l.followArmed && static_cast<int32_t>(now - l.fadeEnd) >= 0) {
+      l.followArmed = false;
+      cueGo(id);
+    }
   }
 
   for (int id = 1; id < 256; id++) {

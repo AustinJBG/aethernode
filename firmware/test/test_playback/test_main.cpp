@@ -106,7 +106,10 @@ void test_show_json_round_trip_and_checks() {
   s.scenes.push_back(a);
   Cue c;
   c.sceneId = 3, c.name = "Walk-in", c.delayMs = 1000, c.follow = true, c.followMs = 500;
-  s.cues.push_back(c);
+  s.lists[0].cues.push_back(c);
+  CueList l2;
+  l2.id = 4, l2.name = "Effects", l2.cues = {c};
+  s.lists.push_back(l2);
   s.powerUpScene = 3;
   Show back;
   std::string err;
@@ -114,10 +117,28 @@ void test_show_json_round_trip_and_checks() {
   TEST_ASSERT_EQUAL(1, back.scenes.size());
   TEST_ASSERT_EQUAL(2500, back.scenes[0].fadeMs);
   TEST_ASSERT_EQUAL(120, back.scenes[0].lights[0].v.g);
-  TEST_ASSERT_EQUAL(-1, back.cues[0].fadeMs);
-  TEST_ASSERT_EQUAL(1000, back.cues[0].delayMs);
-  TEST_ASSERT_TRUE(back.cues[0].follow);
+  TEST_ASSERT_EQUAL(2, back.lists.size());
+  TEST_ASSERT_EQUAL(-1, back.lists[0].cues[0].fadeMs);
+  TEST_ASSERT_EQUAL(1000, back.lists[0].cues[0].delayMs);
+  TEST_ASSERT_TRUE(back.lists[0].cues[0].follow);
+  TEST_ASSERT_EQUAL(4, back.lists[1].id);
+  TEST_ASSERT_EQUAL_STRING("Effects", back.lists[1].name.c_str());
+  TEST_ASSERT_EQUAL(1, back.lists[1].cues.size());
   TEST_ASSERT_EQUAL(3, back.powerUpScene);
+  TEST_ASSERT_EQUAL(2, cueCount(back));
+
+  // Before 0.5.0 a show had one top-level cue list: it reads as list 1
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"cues":[{"scene":1},{"scene":1}]})", back, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, back.lists.size());
+  TEST_ASSERT_EQUAL(1, back.lists[0].id);
+  TEST_ASSERT_EQUAL_STRING("Main", back.lists[0].name.c_str());
+  TEST_ASSERT_EQUAL(2, back.lists[0].cues.size());
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson("{}", back, err), err.c_str());  // an empty show still has list 1
+  TEST_ASSERT_EQUAL(1, back.lists.size());
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":9}]})", back, err));                 // id 1-8
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":2},{"id":2}]})", back, err));        // twice
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[]})", back, err));                        // none
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":1,"cues":[{"scene":9}]}]})", back, err));
 
   TEST_ASSERT_FALSE(showFromJson(R"({"cues":[{"scene":9}]})", back, err));             // no such scene
   TEST_ASSERT_FALSE(showFromJson(R"({"powerUpScene":4})", back, err));                  // no such scene
@@ -195,7 +216,7 @@ void test_cue_list_go_back_delay_follow() {
   c2.sceneId = 2, c2.delayMs = 500;
   c3.sceneId = 3;
   c2.follow = true, c2.followMs = 300;  // cue 2 runs cue 3 by itself
-  r.show.cues = {c1, c2, c3};
+  r.show.lists[0].cues = {c1, c2, c3};
 
   TEST_ASSERT_TRUE(r.pb.cueGo());
   r.run(20);
@@ -221,6 +242,37 @@ void test_cue_list_go_back_delay_follow() {
   r.run(20);
   TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
   TEST_ASSERT_FALSE(r.pb.cueBack());
+}
+
+void test_cue_lists_run_independently() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(0, 0, 0, 0));    // light 1 red
+  r.scene(2, 0, fv(0, 0, 0, 0), fv(255, 0, 0, 255));    // light 2 blue
+  r.scene(3, 0, fv(255, 0, 255, 0), fv(0, 0, 0, 0));    // light 1 green
+  Cue a, b, c;
+  a.sceneId = 1, b.sceneId = 2, c.sceneId = 3;
+  a.follow = true, a.followMs = 200;  // list 1 runs cue 2 by itself
+  r.show.lists[0].cues = {a, c};
+  CueList l2;
+  l2.id = 2, l2.name = "Side", l2.cues = {b};
+  r.show.lists.push_back(l2);
+
+  TEST_ASSERT_TRUE(r.pb.cueGo(1));
+  TEST_ASSERT_TRUE(r.pb.cueGo(2));
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(2));
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);
+  r.run(300);  // list 1 follows on, list 2 stays
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(2));
+  TEST_ASSERT_FALSE(r.pb.cueGo(2));  // end of list 2
+  TEST_ASSERT_FALSE(r.pb.cueGo(3));  // no list 3
+  TEST_ASSERT_FALSE(r.pb.cueGo(0));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(3));
+  r.pb.release();
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(2));
 }
 
 void test_record_captures_output() {
@@ -249,10 +301,14 @@ void test_delete_scene_removes_its_cues() {
   r.scene(2, 0, fv(2, 0, 0, 0), fv(2, 0, 0, 0));
   Cue a, b;
   a.sceneId = 1, b.sceneId = 2;
-  r.show.cues = {a, b, a};
+  r.show.lists[0].cues = {a, b, a};
+  CueList l2;
+  l2.id = 2, l2.cues = {a};
+  r.show.lists.push_back(l2);
   r.show.powerUpScene = 1;
   TEST_ASSERT_TRUE(r.pb.deleteScene(1));
-  TEST_ASSERT_EQUAL(1, r.show.cues.size());
+  TEST_ASSERT_EQUAL(1, r.show.lists[0].cues.size());
+  TEST_ASSERT_EQUAL(0, r.show.lists[1].cues.size());
   TEST_ASSERT_EQUAL(0, r.show.powerUpScene);
   TEST_ASSERT_FALSE(r.pb.deleteScene(1));
 }
@@ -284,6 +340,7 @@ int main(int, char **) {
   RUN_TEST(test_network_takes_over_and_gives_back);
   RUN_TEST(test_release_holds_look_and_hands_back);
   RUN_TEST(test_cue_list_go_back_delay_follow);
+  RUN_TEST(test_cue_lists_run_independently);
   RUN_TEST(test_record_captures_output);
   RUN_TEST(test_delete_scene_removes_its_cues);
   RUN_TEST(test_master_and_park);

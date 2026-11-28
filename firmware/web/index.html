@@ -187,10 +187,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 
 <div class="tab" id="t-cues">
-<div class="pn"><div class="go"><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
+<div class="pn"><div class="ph" id="lists"></div><div class="go"><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
 <div class="cuenow"><div><small>Current</small><b id="cueCur">-</b></div><div><small>Next</small><b id="cueNext">-</b></div><div><small>State</small><b id="cueState">-</b></div></div>
-<p class="tips">Space bar = GO while this tab is open.</p></div>
-<div class="pn"><div class="ph"><h2>Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new look and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing look">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
+<p class="tips">Space bar = GO while this tab is open. Each cue list keeps its own place, so several can run at once (the last one to set a light wins).</p></div>
+<div class="pn"><div class="ph"><h2 id="listName">Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new look and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing look">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
 <div class="tw"><table><thead><tr><th>Cue</th><th>Label</th><th>Look</th><th>Fade s</th><th>Delay s</th><th>Follow &middot; wait s</th><th></th></tr></thead><tbody id="cues"></tbody></table></div>
 <p class="tips"><b>Record cue</b> stores what is lit now as a new look and adds a cue for it at the end (it saves the cue list). Blank fade = the look's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
 </div>
@@ -408,7 +408,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
 // ---- scenes ----
-async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues()}
+async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
@@ -423,26 +423,46 @@ function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then
 async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
 // ---- cues ----
 function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on}
-function renderCues(){const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+// Cue lists: the one on screen is curList (per browser)
+let curList=+localStorage.curList||1;
+function CL(){let l=show.lists.find(x=>x.id==curList);if(!l){l=show.lists[0];curList=l.id}return l}
+function pickList(id){curList=id;localStorage.curList=id;renderCues();renderLists();if(st)renderCueNow()}
+function renderLists(){if(!show)return;const pl=st&&st.playback.lists||[],cur=CL();
+ $('lists').innerHTML='<span class="grp">'+show.lists.map(l=>{const p=pl.find(x=>x.id==l.id),at=p&&p.cue?' <span class="faint">'+p.cue+'</span>':'';
+  return '<button class="btn sm'+(l.id==cur.id?' on':'')+'" onclick="pickList('+l.id+')" title="Cue list '+l.id+' (API: /api/list/'+l.id+'/go)">'+esc(l.name)+at+'</button>'}).join('')+'</span><span class="sp"></span>'+
+  '<button class="btn sm ghost" onclick="listRename()">Rename</button>'+(show.lists.length>1?'<button class="btn sm ghost" onclick="listDelete()">Delete</button>':'')+
+  (show.lists.length<8?'<button class="btn sm" onclick="listNew()" title="Another cue list, with its own GO">+ List</button>':'')}
+function saveLists(msg){return api('/api/show',show).then(()=>{dirty(false);note(msg);loadShow()})}
+async function listNew(){let id=1;while(show.lists.some(l=>l.id==id))id++;
+ const n=await askText('New cue list','List '+id,{ok:'Add list',text:'A cue list has its own GO, BACK and place, and runs alongside the others. Saves any cue changes too.'});if(!n||!n.trim())return;
+ show.lists.push({id,name:n.trim().slice(0,32),cues:[]});curList=id;localStorage.curList=id;saveLists('Cue list added')}
+async function listRename(){const l=CL(),n=await askText('Rename cue list',l.name,{ok:'Rename'});if(!n||!n.trim())return;l.name=n.trim().slice(0,32);saveLists('Renamed')}
+async function listDelete(){const l=CL();if(!await ask('Delete '+l.name+'?',l.cues.length+' cue'+(l.cues.length==1?'':'s')+' go with it. The looks stay.',{ok:'Delete',danger:true}))return;
+ show.lists=show.lists.filter(x=>x.id!=l.id);saveLists('Cue list deleted')}
+function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'Cue list';const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
  const num=(i,f,v,w)=>'<input type="number" step="0.1" min="0" style="width:'+(w||72)+'px" data-i="'+i+'" data-f="'+f+'" value="'+v+'">';
- $('cues').innerHTML=show.cues.length?show.cues.map((c,i)=>'<tr id="cue'+i+'"><td><button class="btn sm cueN" onclick="api(\'/api/cue/'+(i+1)+'/go\').then(tick)" title="Go to this cue">'+(i+1)+'</button></td>'+
+ $('cues').innerHTML=CL().cues.length?CL().cues.map((c,i)=>'<tr id="cue'+i+'"><td><button class="btn sm cueN" onclick="api(\'/api/list/'+CL().id+'/cue/'+(i+1)+'/go\').then(tick)" title="Go to this cue">'+(i+1)+'</button></td>'+
  '<td><input type="text" maxlength="32" data-i="'+i+'" data-f="name" value="'+esc(c.name)+'" placeholder="label"></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
  '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
  '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
- '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="show.cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
+ '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
  :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue()}
-function moveCue(i,d){const j=i+d;if(j<0||j>=show.cues.length)return;[show.cues[i],show.cues[j]]=[show.cues[j],show.cues[i]];dirty(true);renderCues()}
-$('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=show.cues[i];
+function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[i],CL().cues[j]]=[CL().cues[j],CL().cues[i]];dirty(true);renderCues()}
+$('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
-async function recordCue(){const n=show.cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
- const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;show.cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
+async function recordCue(){const n=CL().cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
+ const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
  api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
-function addCue(){if(!show.scenes.length)return note('Record a look first');show.cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
+function addCue(){if(!show.scenes.length)return note('Record a look first');CL().cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
 function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
-function cueGo(){if(cuesDirty)note('Unsaved changes: GO runs the saved cue list');api('/api/cue/go').then(tick)}
-function cueBack(){api('/api/cue/back').then(tick)}
-function markCue(){if(!st)return;Q('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(st.playback.cue-1)))}
-function renderCueNow(){const pb=st.playback,c=pb.cue,lab=i=>{const x=show&&show.cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
+function cueGo(){if(cuesDirty)note('Unsaved changes: GO runs the saved cue list');api('/api/list/'+CL().id+'/go').then(tick)}
+function cueBack(){api('/api/list/'+CL().id+'/back').then(tick)}
+// This list's place, from the status (list 1 only, from a node before 0.5.0)
+function listNow(){const pb=st.playback;return show&&(pb.lists||[]).find(l=>l.id==CL().id)||(show&&CL().id!=1?{cue:0,cues:0}:pb)}
+function markCue(){if(!st||!show)return;const c=listNow().cue;Q('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(c-1)))}
+let listsKey='';
+function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.lists||[]).map(l=>[l.id,l.cue]));if(k!=listsKey){listsKey=k;renderLists()}
+ const pb=Object.assign({},listNow(),{fading:st.playback.fading}),c=pb.cue,lab=i=>{const x=show&&CL().cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
  $('cueCur').textContent=c?lab(c):'-';$('cueNext').textContent=c<pb.cues?lab(c+1):pb.cues?'end of list':'-';$('cueState').textContent=pb.waiting?'delay':pb.fading?'fading':c?'complete':pb.cues?'ready':'no cues';markCue()}
 document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
 // ---- lights tab ----

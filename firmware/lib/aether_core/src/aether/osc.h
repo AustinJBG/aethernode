@@ -2,7 +2,8 @@
 //
 // Addresses (an "/aether" prefix is optional):
 //   /cue/go            next cue         /cue/go <n>  or  /cue/<n>/go   go to cue n
-//   /cue/back          previous cue
+//   /cue/back          previous cue     (these are cue list 1)
+//   /list/<l>/go [n], /list/<l>/back, /list/<l>/cue/<n>/go          the same on cue list l
 //   /look/<n>/go [fade s]               recall look n (/scene/<n>/go works too)
 //   /master <level>    grand master     /group/<n>/master <level>   group submaster
 //   /blackout <0|1>    /release         clear local levels and effects
@@ -39,6 +40,7 @@ struct OscAction {
   enum class Kind { CueGo, CueGoTo, CueBack, LookGo, Master, GroupMaster, Blackout, Release, EffectStop, Light };
   Kind kind = Kind::CueGo;
   int n = 0;              // cue number (1-based), look id or group id
+  uint8_t list = 1;       // cue list (1-8)
   uint8_t level = 0;      // master, group master, blackout (0/1)
   std::string target;     // Light: "1,g2", "all", ...
   // Light: which channels to set (dim, r, g, b, w) and their values

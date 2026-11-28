@@ -148,6 +148,19 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
   const std::string &head = p[0];
   float x;
 
+  if (head == "list") {
+    int l = 0;
+    if (p.size() < 3 || !posInt(p[1], l) || l > 8) return err = "list: /list/<1-8>/go, /back or /cue/<n>/go", false;
+    p.erase(p.begin(), p.begin() + 2);
+    if (p[0] != "cue") p.insert(p.begin(), "cue");  // /list/2/go is /cue/go on list 2
+    OscMsg m2;
+    m2.args = m.args;
+    for (const std::string &x : p) m2.address += "/" + x;
+    if (!oscToAction(m2, a, err)) return false;
+    if (a.kind != K::CueGo && a.kind != K::CueGoTo && a.kind != K::CueBack) return err = "list: go, back or cue", false;
+    a.list = static_cast<uint8_t>(l);
+    return true;
+  }
   if (head == "cue") {
     if (p.size() == 2 && p[1] == "go") {
       if (m.args.empty()) return a.kind = K::CueGo, true;

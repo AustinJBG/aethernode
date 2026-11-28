@@ -246,11 +246,23 @@ void buildStatus(JsonDocument &d) {
 
   JsonObject pb = d["playback"].to<JsonObject>();
   const int cue = g_ctx.playback->currentCue();
-  pb["cue"] = cue + 1;  // 1-based, 0 = none
-  pb["cues"] = g_ctx.show->cues.size();
+  const CueList *main = findList(*g_ctx.show, 1);
+  pb["cue"] = cue + 1;  // list 1: 1-based, 0 = none
+  pb["cues"] = main ? main->cues.size() : 0;
   pb["waiting"] = g_ctx.playback->cueWaiting();
   pb["fading"] = g_ctx.playback->fading();
-  if (cue >= 0 && static_cast<size_t>(cue) < g_ctx.show->cues.size()) pb["cueName"] = g_ctx.show->cues[cue].name;
+  if (main && cue >= 0) pb["cueName"] = main->cues[cue].name;
+  JsonArray pls = pb["lists"].to<JsonArray>();
+  for (const CueList &l : g_ctx.show->lists) {
+    JsonObject o = pls.add<JsonObject>();
+    const int c = g_ctx.playback->currentCue(l.id);
+    o["id"] = l.id;
+    o["name"] = l.name;
+    o["cue"] = c + 1;
+    o["cues"] = l.cues.size();
+    o["waiting"] = g_ctx.playback->cueWaiting(l.id);
+    if (c >= 0) o["cueName"] = l.cues[c].name;
+  }
 
   JsonObject pr = d["pairing"].to<JsonObject>();
   pr["on"] = g_ctx.pairingMode();
@@ -383,24 +395,45 @@ void handleSceneGo() {
   sendOk();
 }
 
-void handleCueGo() {
-  if (!authorised()) return;
-  if (!g_ctx.playback->cueGo()) return sendError(409, "no next cue");
+// The cue list a request is for: /api/list/{id}/..., or ?list= on /api/cue/... (default 1)
+bool cueListArg(bool inPath, uint8_t &list) {
+  const long n = inPath ? g_server.pathArg(0).toInt() : static_cast<long>(Params().num("list", 1));
+  if (n < 1 || n > static_cast<long>(Playback::kMaxLists) || !findList(*g_ctx.show, static_cast<uint8_t>(n))) {
+    sendError(404, "no such cue list");
+    return false;
+  }
+  list = static_cast<uint8_t>(n);
+  return true;
+}
+
+void cueGo(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  if (!g_ctx.playback->cueGo(l)) return sendError(409, "no next cue");
   sendOk();
 }
 
-void handleCueBack() {
-  if (!authorised()) return;
-  if (!g_ctx.playback->cueBack()) return sendError(409, "no previous cue");
+void cueBack(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  if (!g_ctx.playback->cueBack(l)) return sendError(409, "no previous cue");
   sendOk();
 }
 
-void handleCueGoTo() {
-  if (!authorised()) return;
-  const long n = g_server.pathArg(0).toInt();
-  if (n < 1 || !g_ctx.playback->cueGoTo(static_cast<size_t>(n - 1))) return sendError(404, "no such cue");
+void cueGoTo(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  const long n = g_server.pathArg(inPath ? 1 : 0).toInt();
+  if (n < 1 || !g_ctx.playback->cueGoTo(static_cast<size_t>(n - 1), l)) return sendError(404, "no such cue");
   sendOk();
 }
+
+void handleCueGo() { cueGo(false); }
+void handleCueBack() { cueBack(false); }
+void handleCueGoTo() { cueGoTo(false); }
+void handleListGo() { cueGo(true); }
+void handleListBack() { cueBack(true); }
+void handleListGoTo() { cueGoTo(true); }
 
 // /api/fixture/3, /api/fixture/1,2,5 or /api/fixture/all
 // A target in a path: "all", or a comma list of light IDs and groups (g<id>), e.g. "1,4,g2".
@@ -856,6 +889,9 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/cue/go", HTTP_POST, handleCueGo);
   g_server.on("/api/cue/back", HTTP_POST, handleCueBack);
   g_server.on(UriBraces("/api/cue/{}/go"), HTTP_POST, handleCueGoTo);
+  g_server.on(UriBraces("/api/list/{}/go"), HTTP_POST, handleListGo);
+  g_server.on(UriBraces("/api/list/{}/back"), HTTP_POST, handleListBack);
+  g_server.on(UriBraces("/api/list/{}/cue/{}/go"), HTTP_POST, handleListGoTo);
   g_server.on(UriBraces("/api/fixture/{}"), HTTP_POST, handleFixture);
   g_server.on("/api/master", HTTP_POST, handleMaster);
   g_server.on("/api/blackout", HTTP_POST, handleBlackout);
@@ -1022,10 +1058,10 @@ void Web::onOsc(const uint8_t *buf, size_t len) {
     std::string err;
     if (!oscToAction(m, a, err)) continue;
     switch (a.kind) {
-      case K::CueGo: g_ctx.playback->cueGo(); break;
-      case K::CueBack: g_ctx.playback->cueBack(); break;
+      case K::CueGo: g_ctx.playback->cueGo(a.list); break;
+      case K::CueBack: g_ctx.playback->cueBack(a.list); break;
       case K::CueGoTo:
-        if (a.n >= 1) g_ctx.playback->cueGoTo(static_cast<size_t>(a.n - 1));
+        if (a.n >= 1) g_ctx.playback->cueGoTo(static_cast<size_t>(a.n - 1), a.list);
         break;
       case K::LookGo: g_ctx.playback->goScene(static_cast<uint16_t>(a.n), a.fadeMs); break;
       case K::Master:

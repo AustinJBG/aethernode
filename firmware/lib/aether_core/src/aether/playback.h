@@ -1,5 +1,7 @@
-// Standalone playback (SPEC "Node control"): live values, stored scenes with fades, a cue list
-// and a power-up scene, run on the node itself. Pure C++.
+// Standalone playback (SPEC "Node control"): live values, stored scenes (the page calls them
+// looks) with fades, up to 8 cue lists and a power-up scene, run on the node itself. Pure C++.
+// Cue lists run independently, each with its own position, delay and follow; when two set the
+// same light, the latest wins.
 //
 // Playback is one merge source at priority 50, below the network on purpose: as soon as Onyx
 // sends, it takes over, and when Onyx stops, control falls back to playback. "Release" hands
@@ -42,9 +44,15 @@ struct Cue {
   uint32_t followMs = 0;     // ...after this extra wait
 };
 
+struct CueList {
+  uint8_t id = 1;  // 1-8
+  std::string name;
+  std::vector<Cue> cues;
+};
+
 struct Show {
   std::vector<Scene> scenes;
-  std::vector<Cue> cues;
+  std::vector<CueList> lists = {CueList{1, "Main", {}}};  // always at least one
   uint16_t powerUpScene = 0;  // 0 = none
 };
 
@@ -53,11 +61,14 @@ std::string showToJson(const Show &show);
 bool showFromJson(const std::string &json, Show &show, std::string &err);
 const Scene *findScene(const Show &show, uint16_t id);
 uint16_t nextSceneId(const Show &show);
+const CueList *findList(const Show &show, uint8_t id);
+size_t cueCount(const Show &show);  // across every list
 
 class Playback {
  public:
   static constexpr size_t kMaxScenes = 64;
-  static constexpr size_t kMaxCues = 100;
+  static constexpr size_t kMaxCues = 100;  // across every list
+  static constexpr size_t kMaxLists = 8;
 
   Playback(const Clock &clock, Merger &merger, const Patch &patch, Show &show)
       : clock_(clock), merger_(merger), patch_(patch), show_(show) {}
@@ -73,12 +84,12 @@ class Playback {
   // Returns the scene's id, 0 if the show is full.
   uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0);
 
-  // Cue list
-  bool cueGo();    // next cue (the first, if none is running)
-  bool cueBack();  // previous cue
-  bool cueGoTo(size_t index);
-  int currentCue() const { return cue_; }  // -1 = none yet
-  bool cueWaiting() const { return pendingCue_ >= 0; }
+  // Cue lists (list = its id, 1-8)
+  bool cueGo(uint8_t list = 1);    // next cue (the first, if none is running)
+  bool cueBack(uint8_t list = 1);  // previous cue
+  bool cueGoTo(size_t index, uint8_t list = 1);
+  int currentCue(uint8_t list = 1) const;  // -1 = none yet
+  bool cueWaiting(uint8_t list = 1) const;
 
   // Hand every light back to the network (playback stops controlling them)
   void release();
@@ -104,9 +115,18 @@ class Playback {
     uint32_t start = 0, dur = 0;
     FadeCurve curve = FadeCurve::Linear;
   };
+  struct ListState {
+    int cue = -1;
+    int pending = -1;          // cue waiting for its delay
+    uint32_t pendingAt = 0;
+    bool followArmed = false;  // current cue follows when its fade is done
+    uint32_t fadeEnd = 0;
+  };
   void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);
-  void startCue(size_t index);
-  void applyCue(size_t index);
+  const std::vector<Cue> *cues(uint8_t list) const;
+  ListState *state(uint8_t list);
+  void startCue(uint8_t list, size_t index);
+  void applyCue(uint8_t list, size_t index);
   FixtureValues currentOutput(uint8_t lightId) const;
 
   const Clock &clock_;
@@ -115,11 +135,7 @@ class Playback {
   Show &show_;
   LightState st_[256];
 
-  int cue_ = -1;
-  int pendingCue_ = -1;       // cue waiting for its delay
-  uint32_t pendingAt_ = 0;
-  bool followArmed_ = false;  // current cue follows when its fade is done
-  uint32_t cueFadeEnd_ = 0;
+  ListState lists_[kMaxLists];  // by list id - 1
 };
 
 }  // namespace aether

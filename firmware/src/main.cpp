@@ -346,7 +346,7 @@ void setup() {
   // Show (scenes, cues); the power-up scene gives a known look until a console sends
   if (!g_showStore.begin()) g_log.write("WARN show storage didn't mount: scenes won't be saved\n");
   if (g_showStore.load(g_show))
-    g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)g_show.cues.size());
+    g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)cueCount(g_show));
   if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
     g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
 
