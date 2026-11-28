@@ -17,7 +17,8 @@ LightCommand mapBrMesh5ch(const FixtureValues &v) {
     if (level == 0) return LightCommand::off();
     return LightCommand::white(dmxToFastconBrightness(level));
   }
-  return LightCommand::color(dmxToFastconBrightness(v.dim), v.r, v.g, v.b);
+  const uint8_t w = static_cast<uint8_t>((v.w * 127 + 127) / 255);  // white LEDs run 0-127
+  return LightCommand::color(dmxToFastconBrightness(v.dim), v.r, v.g, v.b, w, w);
 }
 
 }  // namespace aether

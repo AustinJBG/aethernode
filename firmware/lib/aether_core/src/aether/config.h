@@ -17,6 +17,9 @@ struct FixtureConfig {
   uint16_t address = 1;  // first DMX channel on the node's universe
   Personality personality = Personality::Ch5;
   std::string name;
+  // Undecoded bytes from the bulb's pairing advert (hex), kept to work out bulb models and which
+  // LEDs they have. Empty for lights paired before we recorded it.
+  std::string bulb;
 };
 
 struct NodeConfig {
@@ -33,6 +36,11 @@ struct NodeConfig {
   bool sacn = true;
   bool artnet = true;
   bool multicast = false;  // also join the sACN multicast group (wired links only)
+  // Local control (Live, scenes, cues) as an sACN-style priority: below the console's (100 by
+  // default) it's a backup that the console overrides; above, it overrides the console
+  uint8_t localPriority = 50;  // 1-200
+  // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
+  uint16_t sendMs = 50;  // 20-100
   // Security
   std::string adminPass;  // empty = no login needed for changes
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"

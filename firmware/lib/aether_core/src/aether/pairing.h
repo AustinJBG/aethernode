@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "brmesh_driver.h"
@@ -27,6 +28,7 @@ struct PairingTunables {
 
 struct SeenBulb {
   uint8_t deviceId[6];
+  uint8_t info[6];  // the advert's undecoded bytes (0-3 and 10-11): maybe model / LED type
   uint8_t addr[6];
   int8_t rssi;
   uint32_t firstMs, lastMs, count;
@@ -73,6 +75,8 @@ class Pairing {
   PairingTunables &tunables() { return tun_; }
   // Lights paired in this session (light IDs), for adding to the 'all' list
   const std::vector<uint8_t> &pairedIds() const { return paired_; }
+  // The undecoded advert bytes of the bulb paired as this light, as hex; "" if not seen
+  std::string bulbCode(uint8_t lightId) const;
 
  private:
   void onResult(const ScanResult &r, uint32_t now);

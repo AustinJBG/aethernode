@@ -11,8 +11,9 @@ namespace aether {
 // DMX-style: the dimmer is the master and each colour channel sets that emitter's level.
 // - dimmer 0, or every colour and white at 0 -> off
 // - white only (R=G=B=0, W>0) -> white mode, brightness = dimmer x white
-// - otherwise -> RGB colour at brightness = dimmer; W is ignored until we know whether the
-//   bulbs can mix white with colour (SPEC "to verify").
+// - otherwise -> RGB colour at brightness = dimmer, with W sent in the same command on both white
+//   LEDs (warm and cold). Whether the bulb mixes white with colour or drops one is what the LED
+//   test on the Lights tab finds out.
 LightCommand mapBrMesh5ch(const FixtureValues &v);
 
 // 0..255 -> 1..127 (callers handle 0 = off)

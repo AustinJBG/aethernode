@@ -164,7 +164,7 @@ uint16_t nextSceneId(const Show &show) {
 FixtureValues Playback::currentOutput(uint8_t lightId) const {
   const int i = patch_.indexOfLight(lightId);
   if (i < 0 || static_cast<size_t>(i) >= merger_.fixtureCount()) return FixtureValues();
-  return merger_.output(static_cast<size_t>(i));
+  return merger_.merged(static_cast<size_t>(i));  // before grand master: it's applied after
 }
 
 void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve c) {
@@ -202,7 +202,7 @@ uint16_t Playback::record(const std::string &name, uint32_t fadeMs, uint16_t id)
   for (size_t i = 0; i < patch_.size() && i < merger_.fixtureCount(); i++) {
     SceneLight l;
     l.lightId = patch_[i].lightId;
-    l.v = merger_.output(i);
+    l.v = merger_.merged(i);  // the look itself, not dimmed by the grand master
     s.lights.push_back(l);
   }
   s.fadeMs = fadeMs;

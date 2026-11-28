@@ -42,11 +42,12 @@ uint8_t Pairing::nextFreeId() const {
 }
 
 void Pairing::logDevice(const char *tag, const SeenBulb &b, uint32_t now) {
-  char dev[13], addr[13];
+  char dev[13], addr[13], code[13];
   hex(b.deviceId, 6, dev);
   hex(b.addr, 6, addr);
-  log_.printf("%s dev=%s addr=%s rssi=%d t=%lu advertised_ms=%lu heard=%lu\n", tag, dev, addr, b.rssi,
-              (unsigned long)(now - scanStartMs_), (unsigned long)(b.lastMs - b.firstMs), (unsigned long)b.count);
+  hex(b.info, 6, code);
+  log_.printf("%s dev=%s code=%s addr=%s rssi=%d t=%lu advertised_ms=%lu heard=%lu\n", tag, dev, code, addr,
+              b.rssi, (unsigned long)(now - scanStartMs_), (unsigned long)(b.lastMs - b.firstMs), (unsigned long)b.count);
 }
 
 void Pairing::onResult(const ScanResult &r, uint32_t now) {
@@ -82,6 +83,8 @@ void Pairing::onResult(const ScanResult &r, uint32_t now) {
 
   SeenBulb b{};
   memcpy(b.deviceId, dev, 6);
+  memcpy(b.info, r.mfr + 2, 4);       // F0 FF, then 16 bytes: 0-3 unknown,
+  memcpy(b.info + 4, r.mfr + 12, 2);  // 4-9 device ID, 10-11 unknown, 12-15 default key
   memcpy(b.addr, r.addr, 6);
   b.rssi = r.rssi;
   b.firstMs = b.lastMs = now;
@@ -197,6 +200,20 @@ void Pairing::tick() {
       if (drv_.sendRaw(p)) b.provisionsSent++;
     }
   }
+}
+
+}  // namespace aether
+
+namespace aether {
+
+std::string Pairing::bulbCode(uint8_t lightId) const {
+  for (const SeenBulb &b : bulbs_)
+    if (b.lightId == lightId) {
+      char h[13];
+      for (int i = 0; i < 6; i++) snprintf(h + i * 2, 3, "%02x", b.info[i]);
+      return h;
+    }
+  return "";
 }
 
 }  // namespace aether

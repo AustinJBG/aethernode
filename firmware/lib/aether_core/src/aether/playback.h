@@ -3,7 +3,7 @@
 //
 // Playback is one merge source at priority 50, below the network on purpose: as soon as Onyx
 // sends, it takes over, and when Onyx stops, control falls back to playback. "Release" hands
-// every light back to the network.
+// every light back to the network. (The page calls playback "local control".)
 #pragma once
 
 #include <cstddef>
@@ -87,6 +87,12 @@ class Playback {
   void tick();
 
   bool controls(uint8_t lightId) const { return st_[lightId].active; }
+  // The look a light was last set to locally (the end of its fade); false if none
+  bool target(uint8_t lightId, FixtureValues &v) const {
+    if (!st_[lightId].active) return false;
+    v = st_[lightId].to;
+    return true;
+  }
   bool fading() const;
   // Removes a scene and any cue that uses it
   bool deleteScene(uint16_t id);

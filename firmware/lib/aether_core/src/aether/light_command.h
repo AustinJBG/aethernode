@@ -9,7 +9,7 @@ struct LightCommand {
   enum class Kind : uint8_t {
     Off,    // light off
     On,     // on at a brightness, bulb keeps its own last colour (short 1-byte form)
-    Color,  // on at a brightness with an RGB colour
+    Color,  // on at a brightness with an RGB colour (warm/cold too: does the bulb mix them? the LED test asks)
     White,  // on at a brightness in white mode (warm/cold white LEDs)
   };
 
@@ -25,13 +25,15 @@ struct LightCommand {
     c.brightness = clampBri(bri);
     return c;
   }
-  static LightCommand color(uint8_t bri, uint8_t r, uint8_t g, uint8_t b) {
+  static LightCommand color(uint8_t bri, uint8_t r, uint8_t g, uint8_t b, uint8_t warm = 0, uint8_t cold = 0) {
     LightCommand c;
     c.kind = Kind::Color;
     c.brightness = clampBri(bri);
     c.r = r;
     c.g = g;
     c.b = b;
+    c.warm = warm;
+    c.cold = cold;
     return c;
   }
   static LightCommand white(uint8_t bri, uint8_t warm = 0x7f, uint8_t cold = 0x7f) {
@@ -50,7 +52,8 @@ struct LightCommand {
     switch (kind) {
       case Kind::Off: return true;
       case Kind::On: return brightness == o.brightness;
-      case Kind::Color: return brightness == o.brightness && r == o.r && g == o.g && b == o.b;
+      case Kind::Color:
+        return brightness == o.brightness && r == o.r && g == o.g && b == o.b && warm == o.warm && cold == o.cold;
       case Kind::White: return brightness == o.brightness && warm == o.warm && cold == o.cold;
     }
     return false;

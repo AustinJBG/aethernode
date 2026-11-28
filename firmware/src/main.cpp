@@ -77,6 +77,7 @@ static void configChanged() {
   g_pairing.tunables().group = g_cfg.pairGroup;
   g_console.setLightIds(lightIds(g_cfg));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
+  g_driver.tunables().advDurationMs = g_cfg.sendMs;
   g_store.markDirty(millis());
   g_configVersion++;
 }
@@ -141,10 +142,12 @@ static void syncPairedLights() {
   for (; g_pairedSeen < paired.size(); g_pairedSeen++) {
     const uint8_t id = paired[g_pairedSeen];
     if (addLight(g_cfg, id)) {
-      for (const FixtureConfig &f : g_cfg.fixtures)
-        if (f.lightId == id)
+      for (FixtureConfig &f : g_cfg.fixtures)
+        if (f.lightId == id) {
+          if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
           g_log.printf("LIGHT %u added at DMX %u-%u, universe %u\n", id,
                        f.address, f.address + footprint(f.personality) - 1, g_cfg.universe);
+        }
       changed = true;
     } else {
       g_log.printf("WARN light %u paired but the universe is full: not patched\n", id);

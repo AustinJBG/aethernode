@@ -3,141 +3,301 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AetherNode</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#ddddd8;--acc:#2f6fdb;--ok:#1f8a4c;--warn:#b25b00;--bad:#c0392b}
-@media(prefers-color-scheme:dark){:root{--bg:#141413;--card:#1f1f1d;--ink:#eeeeea;--mute:#a3a39c;--line:#353532;--acc:#6d9cf0;--ok:#4cc07f;--warn:#e39a4a;--bad:#ef6b5b}}
+:root{color-scheme:light dark;--bg:#f4f4f2;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#ddddd8;--acc:#2f6fdb;--ok:#1f8a4c;--warn:#b25b00;--bad:#c0392b;--loc:#2f6fdb;--sel:#2f6fdb}
+@media(prefers-color-scheme:dark){:root{--bg:#121211;--card:#1d1d1b;--ink:#eeeeea;--mute:#a3a39c;--line:#34342f;--acc:#6d9cf0;--ok:#4cc07f;--warn:#e9a04f;--bad:#ef6b5b;--loc:#6d9cf0;--sel:#6d9cf0}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{padding:14px 16px 0;display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
-h1{font-size:19px;margin:0}#sub{color:var(--mute);font-size:13px}
-nav{display:flex;gap:4px;padding:10px 12px 0;overflow-x:auto;position:sticky;top:0;background:var(--bg);z-index:2}
-nav button{border-radius:20px;white-space:nowrap}nav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-main{padding:4px 12px 60px;max-width:700px;margin:auto}.tab{display:none}.tab.on{display:block}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:10px 0}
-h2{font-size:15px;margin:0 0 10px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);padding:8px clamp(10px,2vw,24px);display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap}
+h1{font-size:18px;margin:0;white-space:nowrap}
+nav{display:flex;gap:4px;flex-wrap:wrap}nav button{border-radius:20px}nav button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#flags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
+.pill{font-size:12px;padding:2px 9px;border-radius:10px;border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.pill.ok{border-color:var(--ok);color:var(--ok)}.pill.warn{border-color:var(--warn);color:var(--warn)}.pill.bad{background:var(--bad);border-color:var(--bad);color:#fff}
+#ver{background:none;border:0;padding:2px 4px;color:var(--mute);font-size:13px;text-decoration:underline dotted;cursor:pointer}
+main{padding:12px clamp(10px,2vw,24px) 70px}.tab{display:none}.tab.on{display:block}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 12px}
+h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}h2 .r{margin-left:auto;font-weight:400}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
 label{display:block;margin:8px 0 3px;color:var(--mute);font-size:13px}
-input,select{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit}
-input[type=text],input[type=password],input[type=number],select{width:100%}
-input[type=checkbox]{width:auto}input[type=range]{flex:1;min-width:120px;accent-color:var(--acc)}
-input[type=color]{width:44px;height:36px;padding:2px}
-button{padding:8px 13px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
-button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.big{font-size:20px;padding:14px 0;flex:1;font-weight:600}
+input,select{padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit}
+input[type=text],input[type=password],select.w{width:100%}input[type=checkbox]{width:auto}
+input[type=range]{flex:1;min-width:100px;accent-color:var(--acc)}
+button{padding:7px 12px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button.sm{padding:3px 9px;font-size:13px}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.big{font-size:22px;padding:16px 0;flex:1;font-weight:600}
 button.bad{border-color:var(--bad);color:var(--bad)}button.lit{background:var(--bad);border-color:var(--bad);color:#fff}
-table{width:100%;border-collapse:collapse}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;font-size:14px;vertical-align:middle}
-th{color:var(--mute);font-weight:500}.mute{color:var(--mute)}.ok{color:var(--ok)}.small{font-size:13px}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:14px}.kv b{font-weight:500;color:var(--mute)}
-.light{border-top:1px solid var(--line);padding:10px 0}.light:first-child{border-top:0}
-.tag{font-size:12px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--mute)}
-.tag.park{border-color:var(--warn);color:var(--warn)}.tag.net{border-color:var(--ok);color:var(--ok)}
-.cur{background:color-mix(in srgb,var(--acc) 14%,transparent)}
-.lbl{width:34px;color:var(--mute);font-size:13px}
-#msg{position:fixed;left:12px;right:12px;bottom:12px;max-width:660px;margin:auto;padding:10px 14px;border-radius:8px;background:var(--ink);color:var(--bg);display:none;z-index:5}
+button.on2{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+table{width:100%;border-collapse:collapse}td,th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px;vertical-align:middle}
+th{color:var(--mute);font-weight:500;font-size:13px}.mute{color:var(--mute)}.ok{color:var(--ok)}.warn{color:var(--warn)}.small{font-size:13px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:14px}.kv b{font-weight:500;color:var(--mute)}
+.cur td{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+/* Live: programmer on the left, lights fill the rest */
+.live{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:12px;align-items:start}
+@media(max-width:860px){.live{grid-template-columns:1fr}}.live>*,.grid2>*{min-width:0}
+@media(max-width:520px){.enc{grid-template-columns:62px 1fr 52px auto}.grid2{grid-template-columns:1fr}td,th{padding:6px 3px}.cards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+section{overflow-x:auto}
+.side{position:sticky;top:64px}@media(max-width:860px){.side{position:static}}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:10px;padding:10px;cursor:pointer;user-select:none;position:relative}
+.card.sel{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 30%,transparent)}
+.card.parked{border-style:dashed;border-color:var(--warn)}.card.sel.parked{border-style:solid}
+.card .top{display:flex;justify-content:space-between;gap:6px;align-items:baseline}.card .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sw{height:30px;border-radius:6px;margin:8px 0;border:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;padding:0 8px;font-weight:600;font-size:14px}
+.tag{font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);color:var(--mute);white-space:nowrap;text-transform:uppercase;letter-spacing:.03em}
+.tag.console{border-color:var(--ok);color:var(--ok)}.tag.local{border-color:var(--loc);color:var(--loc)}.tag.park{border-color:var(--warn);color:var(--warn)}.tag.identify{border-color:var(--ink);color:var(--ink)}
+/* encoders */
+.enc{display:grid;grid-template-columns:78px 1fr 62px auto;gap:6px;align-items:center;margin:6px 0}
+.enc .l{font-size:13px;color:var(--mute)}.enc input[type=number]{width:62px;padding:5px;text-align:right}
+.enc .b{display:flex;gap:2px}.enc .b button{padding:3px 8px}
+.enc.dim input[type=range]{accent-color:var(--ink)}.enc.r input[type=range]{accent-color:#e5484d}.enc.g input[type=range]{accent-color:#30a46c}.enc.b input[type=range]{accent-color:#3e63dd}.enc.w input[type=range]{accent-color:#c9a96e}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.swatches button{width:30px;height:30px;padding:0;border-radius:50%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0}.seg button.on2{border:0}
+.dots{display:inline-flex;gap:3px;vertical-align:middle}.dots i{width:12px;height:12px;border-radius:50%;border:1px solid var(--line);display:inline-block}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;align-items:start}.grid2 section{margin:0}
+.tips{font-size:13px;color:var(--mute);margin:8px 0 0}
+#msg{position:fixed;left:12px;right:12px;bottom:12px;max-width:640px;margin:auto;padding:10px 14px;border-radius:8px;background:var(--ink);color:var(--bg);display:none;z-index:9}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);width:min(760px,94vw);max-height:86vh;padding:0}
+dialog .in{padding:16px 20px;overflow:auto;max-height:80vh}dialog h3{margin:16px 0 6px}dialog li{margin:4px 0}
+.ty{font-size:11px;text-transform:uppercase;padding:1px 6px;border-radius:8px;border:1px solid var(--line);color:var(--mute);margin-right:6px}
+#ledInfo{margin-top:8px;padding:10px;border-radius:8px;border:1px solid var(--warn);display:none}
 </style></head><body>
-<header><h1 id="title">AetherNode</h1><span id="sub">Loading...</span></header>
+<header><h1 id="title">AetherNode</h1>
 <nav><button data-t="live" class="on">Live</button><button data-t="scenes">Scenes</button><button data-t="cues">Cues</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
+<div id="flags"></div><button id="ver" title="What's new">AetherNode</button></header>
 <main>
 
-<div class="tab on" id="t-live">
-<section><div class="row"><span class="lbl">Master</span><input type="range" id="master" min="0" max="100"><span id="masterV" class="small" style="width:38px"></span></div>
-<div class="row" style="margin-top:8px"><button id="bo" class="bad" onclick="blackout()">Blackout</button><button onclick="api('/api/release')">Release to network</button><span id="ctl" class="mute small"></span></div></section>
-<section><h2>All lights</h2><div id="allL"></div></section>
-<section><h2>Lights</h2><div id="live"></div></section>
-</div>
+<div class="tab on" id="t-live"><div class="live">
+<div class="side">
+<section><h2>Output</h2>
+<div class="enc dim" style="grid-template-columns:78px 1fr 62px"><span class="l">Grand master</span><input type="range" id="master" min="0" max="100"><span id="masterV" class="small" style="text-align:right"></span></div>
+<div class="row" style="margin-top:6px"><button id="bo" class="bad grow" onclick="blackout()">Blackout</button>
+<button class="grow" onclick="clearLocal()" title="Clears every level set here in Live and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
+<div id="control" class="tips"></div></section>
+<section id="prog"><h2>Programmer <span class="r small mute" id="selInfo"></span></h2>
+<div class="row small"><button class="sm" onclick="selectAll()">All</button><button class="sm" onclick="selectNone()">None</button>
+<span class="grow"></span><span class="seg"><button class="sm" data-m="enc">Encoders</button><button class="sm" data-m="pick">Colour picker</button></span></div>
+<div id="encs"></div>
+<div id="pick" style="display:none"><div class="row" style="margin-top:8px"><input type="color" id="picker" style="width:64px;height:40px;padding:2px"><span class="mute small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
+<div class="swatches" id="sw"></div>
+<div class="row"><button class="grow" onclick="setSel({dim:255},0)">Full</button><button class="grow" onclick="setSel({dim:0},0)">Out</button>
+<button class="grow" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
+<p class="tips" id="progTip">Tap lights to select them, then set them here. Wheel over an encoder: fine steps; Shift+wheel: coarse.</p>
+</section></div>
+<div><div class="cards" id="cards"></div><p id="noLights" class="mute" style="display:none">No lights yet: pair some on the Lights tab.</p></div>
+</div></div>
 
 <div class="tab" id="t-scenes">
-<section><h2>Record what's lit now</h2>
-<div class="row"><input type="text" id="recName" placeholder="Scene name" style="flex:2"><input type="number" id="recFade" value="2" min="0" max="600" step="0.1" style="flex:1" title="Fade (s)"><button class="pri" onclick="record()">Record</button></div>
-<p class="mute small">Captures every light's current look, whoever is controlling it: set it in Live or from Onyx, then record. Fade is in seconds.</p></section>
-<section><h2>Scenes</h2><table><tbody id="scenes"></tbody></table></section>
+<section><h2>Record</h2>
+<div class="row"><input type="text" id="recName" placeholder="Scene name" class="grow" maxlength="32"><label style="margin:0">Fade (s)</label><input type="number" id="recFade" value="2" min="0" max="600" step="0.1" style="width:80px"><button class="pri" onclick="record()">Record</button></div>
+<p class="tips">Records every light's current look, whoever is controlling it (Live or the console). Grand master and blackout aren't recorded.</p></section>
+<section><h2>Scenes</h2><table><thead><tr><th>Scene</th><th>Look</th><th>Fade</th><th></th></tr></thead><tbody id="scenes"></tbody></table></section>
 </div>
 
 <div class="tab" id="t-cues">
-<section><div class="row"><button class="big" onclick="api('/api/cue/back')">BACK</button><button class="big pri" onclick="api('/api/cue/go')">GO</button></div>
-<p id="cueNow" class="mute small" style="margin:8px 0 0"></p></section>
-<section><h2>Cue list</h2>
-<table><thead><tr><th>#</th><th>Scene</th><th>Fade</th><th>Delay</th><th>Follow</th><th></th></tr></thead><tbody id="cues"></tbody></table>
-<p class="row"><button onclick="addCue()">Add cue</button><button class="pri" onclick="saveShow()">Save cue list</button></p>
-<p class="mute small">Fade blank = the scene's own fade. Follow runs the next cue by itself after this one's fade, plus the wait.</p></section>
+<section><div class="row"><button class="big" onclick="cueBack()">BACK</button><button class="big pri" onclick="cueGo()">GO</button></div>
+<p id="cueNow" class="mute" style="margin:10px 0 0"></p><p class="tips">Space bar = GO while this tab is open.</p></section>
+<section><h2>Cue list <span class="r"><span id="dirty" class="warn small"></span></span></h2>
+<table><thead><tr><th>Cue</th><th>Label</th><th>Scene</th><th>Fade (s)</th><th>Delay (s)</th><th>Follow, then wait (s)</th><th></th></tr></thead><tbody id="cues"></tbody></table>
+<p class="row"><button onclick="addCue()">Add cue</button><button class="pri" id="saveCues" onclick="saveShow()">Save cue list</button></p>
+<p class="tips">Fade blank = the scene's own fade. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></section>
 </div>
 
-<div class="tab" id="t-lights">
+<div class="tab" id="t-lights"><div class="grid2">
 <section><h2>Pairing</h2>
 <div class="row"><button class="pri" id="pairBtn">Start pairing</button><span id="pairInfo" class="mute"></span></div>
-<p class="mute small">Pairs every new bulb that's powered on nearby, for 5 minutes, and gives each the next light number and DMX address. The BOOT button does the same.</p>
+<p class="tips">Pairs every new bulb that's powered on nearby, for 5 minutes, and gives each the next light number and DMX address. Pressing the BOOT button does the same.</p>
 <div id="seen"></div></section>
-<section><h2>Lights</h2><table><thead><tr><th>Light</th><th>Name</th><th>DMX</th><th></th></tr></thead><tbody id="lights"></tbody></table>
-<p class="mute small">Tap a name to say where the light is.</p></section>
+<section><h2>Bulb tests</h2>
+<div class="row"><select id="testLight"></select><button onclick="ledTest()">LED test</button></div>
+<p class="tips">LED test runs 5 steps, 2.5 s each, so you can see which LEDs the bulb has and whether it mixes white with colour.</p>
+<div id="ledInfo"></div>
+<div class="row" style="margin-top:10px"><select id="blinkHz"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="small">blinks/s</span><button onclick="blinkTest()">Blink test</button></div>
+<p class="tips">Blinks the light on and off for 5 s. Raise the rate until the blinks smear or get skipped: that's the bulb's (or the radio's) limit. Each blink needs 2 commands; with a send time of <span class="sendMs">50</span> ms the node can send about <span class="maxRate">8</span> blinks a second. Change the send time on the Setup tab.</p></section>
+</div>
+<section style="margin-top:12px"><h2>Lights</h2><table><thead><tr><th>Light</th><th>Name</th><th>DMX address</th><th>Channels</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table>
+<p class="tips">Name a light after where it is. Changing an address moves it on the universe; two lights can't overlap. The bulb code is what the bulb sent when it paired (it may say which model it is).</p></section>
 </div>
 
-<div class="tab" id="t-setup">
+<div class="tab" id="t-setup"><div class="grid2">
 <section><h2>Status</h2><div class="kv" id="status"></div></section>
+<section><h2>Sources</h2><div id="sources"></div>
+<label>Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:90px"><button onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
+<p class="tips">sACN-style priority for Live, scenes and cues. Highest priority wins each light. Below the console's (usually 100), the node is a backup: the console takes over when it sends and hands back when it stops. Above it, the node overrides the console.</p></section>
 <section><h2>Input</h2>
-<div class="row"><div style="flex:1"><label>Universe</label><input id="universe" type="number" min="1" max="63999"></div>
-<div style="flex:1"><label>First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
+<div class="row"><div class="grow"><label>Universe</label><input id="universe" type="number" min="1" max="63999" style="width:100%"></div>
+<div class="grow"><label>First address</label><input id="startAddress" type="number" min="1" max="512" style="width:100%"></div></div>
 <label><input type="checkbox" id="sacn"> sACN (E1.31)</label><label><input type="checkbox" id="artnet"> Art-Net</label>
 <label><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
 <p><button class="pri" onclick="saveInput()">Save input</button></p></section>
+<section><h2>Output</h2>
+<label>Send time per command (ms)</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><span id="sendMsV" style="width:60px"></span><button onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
+<p class="tips">How long each command is broadcast to the bulbs. Shorter is faster (about 1000 / (time + 10) commands a second, shared by every light that's changing) but bulbs can miss more. 50 ms is the tested default. Try a shorter time, then a fader and the blink test.</p></section>
 <section><h2>Network</h2>
 <label>Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
-<label>Wi-Fi network</label><div class="row"><select id="ssid" style="flex:1"></select><button onclick="scan()">Scan</button></div>
+<label>Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button onclick="scan()">Scan</button></div>
 <label>Wi-Fi password <span id="passSet" class="mute"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label>Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
 <label><input type="checkbox" id="forceAp"> Always start the access point</label>
-<p class="mute small">Saving network settings restarts the node.</p><p><button class="pri" onclick="saveNet()">Save and restart</button></p></section>
+<p class="tips">Saving network settings restarts the node.</p><p><button class="pri" onclick="saveNet()">Save and restart</button></p></section>
 <section><h2>Security</h2>
 <label>Admin password <span id="adminSet" class="mute"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <p class="row"><button class="pri" onclick="saveAdmin()">Save password</button><button onclick="clearAdmin()">Remove password</button></p>
-<label>API token for Companion</label><div class="row"><input type="text" id="token" readonly style="flex:1"><button onclick="showToken()">Show</button><button onclick="newToken()">New</button></div>
-<p class="mute small">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Only needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></section>
-<section><h2>System</h2><p class="row"><button onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button></p></section>
-</div>
+<label>API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button onclick="showToken()">Show</button><button onclick="newToken()">New</button></div>
+<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... The token is only needed once an admin password is set. Mesh key: <span id="keySet"></span> (never shown here).</p></section>
+<section><h2>System</h2><p class="row"><button onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart node</button></p></section>
+</div></div>
 </main><div id="msg"></div>
+<dialog id="log"><div class="in"><div class="row"><h2 style="margin:0" class="grow">What's new</h2><button onclick="$('log').close()">Close</button></div><div id="logBody">Loading...</div></div></dialog>
 <script>
-const $=id=>document.getElementById(id);let cfg=null,show=null,st=null,busy=0,editingCues=false;
+const $=id=>document.getElementById(id),Q=s=>document.querySelectorAll(s);
+let cfg=null,show=null,st=null,lastEdit=0,cuesDirty=false,mode=localStorage.mode||'enc';
+let sel=new Set(JSON.parse(localStorage.sel||'[]'));
 function note(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',3500)}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
  const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');$('t-'+b.dataset.t).classList.add('on')});
-// Sends a control at most every 80 ms while it's dragged; the last value always goes
-const pend={};function throttled(key,fn){busy=Date.now();if(pend[key]){pend[key].fn=fn;return}pend[key]={fn};fn();setTimeout(function f(){const p=pend[key];delete pend[key];if(p&&p.fn!==fn)p.fn()},100)}
-const hex=v=>'#'+v.map(x=>x.toString(16).padStart(2,'0')).join(''),unhex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
-function ctlRow(key,v){return '<div class="row"><span class="lbl">Dim</span><input type="range" min="0" max="255" value="'+v[0]+'" data-k="'+key+'" data-c="dim">'+
- '<input type="color" value="'+hex([v[1],v[2],v[3]])+'" data-k="'+key+'" data-c="rgb"></div><div class="row"><span class="lbl">White</span><input type="range" min="0" max="255" value="'+v[4]+'" data-k="'+key+'" data-c="w"></div>'}
-function sendCtl(el){const k=el.dataset.k,c=el.dataset.c;const b={fade:0.15};if(c=='rgb'){[b.r,b.g,b.b]=unhex(el.value);}else b[c]=+el.value;
- if(k.startsWith('park')){delete b.fade;throttled(k+c,()=>api('/api/park/'+k.slice(4),b));return}throttled(k+c,()=>api('/api/fixture/'+k,b))}
-document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.c)sendCtl(e.target)});
-$('master').oninput=e=>{$('masterV').textContent=e.target.value+'%';throttled('m',()=>api('/api/master',{value:e.target.value/100}))};
+const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
+Q('nav button').forEach(b=>b.onclick=()=>{Q('nav button,.tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');$('t-'+b.dataset.t).classList.add('on');localStorage.tab=b.dataset.t});
+if(localStorage.tab&&$('t-'+localStorage.tab))document.querySelector('nav [data-t='+localStorage.tab+']').click();
+// One request in flight per control: the next waits for the node to answer, and only the newest
+// value is kept, so values can't arrive out of order and the rate follows what the node can take
+const q={};function push(k,fn){lastEdit=Date.now();if(q[k]){q[k].next=fn;return}q[k]={};run(k,fn)}
+async function run(k,fn){try{await fn()}catch(e){}const n=q[k].next;if(n){q[k].next=null;run(k,n)}else delete q[k]}
+const busy=()=>Object.keys(q).length||Date.now()-lastEdit<1500;
+const pct=v=>Math.round(v/2.55),hex=a=>'#'+a.map(x=>x.toString(16).padStart(2,'0')).join(''),unhex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+// What a light looks like (for the swatches): white LEDs when R=G=B=0, else colour with white mixed in
+function lookColour(v){if(!v)return 'transparent';let[d,r,g,b,w]=v;if(!r&&!g&&!b){r=255;g=236;b=200;d=d*w/255}else{r+=(255-r)*w/255;g+=(255-g)*w/255;b+=(255-b)*w/255}
+ const k=d/255;return 'rgb('+[r,g,b].map(x=>Math.round(x*k)).join(',')+')'}
+// ---- programmer ----
+const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White']],IX={dim:0,r:1,g:2,b:3,w:4};
+let prog=[0,0,0,0,0];
+$('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number" min="0" max="100"><span class="b"><button class="sm" data-d="-1">-</button><button class="sm" data-d="1">+</button></span></div>').join('');
+function showProg(){Q('.enc[data-c]').forEach(e=>{const v=prog[IX[e.dataset.c]];e.querySelector('[type=range]').value=v;if(document.activeElement!==e.querySelector('[type=number]'))e.querySelector('[type=number]').value=pct(v)});
+ $('picker').value=hex([prog[1],prog[2],prog[3]])}
+function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel({[c]:v},0.1)}
+Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
+ e.querySelector('[type=range]').oninput=ev=>setCh(c,+ev.target.value);
+ e.querySelector('[type=number]').onchange=ev=>setCh(c,+ev.target.value*2.55);
+ e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,prog[IX[c]]+(+b.dataset.d)*Math.ceil(2.55)));
+ e.addEventListener('wheel',ev=>{ev.preventDefault();setCh(c,prog[IX[c]]+(ev.deltaY<0?1:-1)*(ev.shiftKey?13:1))},{passive:false})});
+$('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
+const SW=[['#ffffff',[255,255,255,0],'Colour white'],['W',[0,0,0,255],'White LEDs'],['#ff0000',[255,0,0,0]],['#ff7a00',[255,122,0,0]],['#ffd000',[255,208,0,0]],['#00ff00',[0,255,0,0]],['#00ffff',[0,255,255,0]],['#0000ff',[0,0,255,0]],['#8000ff',[128,0,255,0]],['#ff00ff',[255,0,255,0]]];
+$('sw').innerHTML=SW.map((s,i)=>'<button title="'+(s[2]||s[0])+'" style="background:'+(s[0]=='W'?'#ffecc8':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
+function swatch(i){const[r,g,b,w]=SW[i][1];prog[1]=r;prog[2]=g;prog[3]=b;prog[4]=w;if(!prog[0])prog[0]=255;showProg();setSel({dim:prog[0],r,g,b,w},0.3)}
+function setMode(m){mode=localStorage.mode=m;Q('.seg button').forEach(b=>b.classList.toggle('on2',b.dataset.m==m));
+ Q('.enc.r,.enc.g,.enc.b').forEach(e=>e.style.display=m=='pick'?'none':'');$('pick').style.display=m=='pick'?'':'none'}
+Q('.seg button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));setMode(mode);
+function lightById(id){return st&&st.lights.find(l=>l.id==id)}
+// Send values to the selected lights: parked ones get a new park level, the rest local levels
+function setSel(b,fade){if(!sel.size)return note('Select a light first');const ids=[...sel],parked=ids.filter(i=>lightById(i)?.parked),loc=ids.filter(i=>!parked.includes(i));
+ if(loc.length)push('L'+loc.join(),()=>api('/api/fixture/'+loc.join(','),fade?{...b,fade}:b));
+ for(const i of parked)push('P'+i,()=>api('/api/park/'+i,b))}
+function parkSel(){if(!sel.size)return note('Select a light first');const ids=[...sel],all=ids.every(i=>lightById(i)?.parked);
+ Promise.all(ids.map(i=>api((all?'/api/unpark/':'/api/park/')+i))).then(tick)}
+function selChanged(){localStorage.sel=JSON.stringify([...sel]);Q('.card').forEach(c=>c.classList.toggle('sel',sel.has(+c.dataset.id)));loadProg(true)}
+function selectAll(){st.lights.forEach(l=>sel.add(l.id));selChanged()}function selectNone(){sel.clear();selChanged()}
+// The programmer shows the first selected light's level: what Live set it to, else its look
+function loadProg(force){if(!st||(!force&&busy()))return;const l=st.lights.find(l=>sel.has(l.id));
+ const n=[...sel].filter(i=>lightById(i)).length;$('selInfo').textContent=n?n+' selected':'nothing selected';
+ Q('#prog input,#prog .enc button').forEach(e=>e.disabled=!n);
+ const anyParked=[...sel].some(i=>lightById(i)?.parked),allParked=n&&[...sel].every(i=>lightById(i)?.parked);
+ $('parkBtn').textContent=allParked?'Unpark':'Park';$('parkBtn').classList.toggle('on2',anyParked);
+ if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0]).slice();showProg()}}
+// ---- light cards ----
+let cardIds='';
+function ctlTag(l){if(l.control=='identify')return '<span class="tag identify">identify</span>';if(l.parked)return '<span class="tag park">parked</span>';
+ if(l.control=='sacn'||l.control=='artnet')return '<span class="tag console" title="'+esc(l.source)+'">console</span>';
+ if(l.control=='local')return '<span class="tag local">local</span>';return '<span class="tag" title="Nothing is controlling it: it holds its last look">idle</span>'}
+function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').style.display=st.lights.length?'none':'';
+ if(ids!=cardIds){cardIds=ids;$('cards').innerHTML=st.lights.map(l=>'<div class="card" data-id="'+l.id+'"><div class="top"><span class="nm"></span><span class="t"></span></div><div class="sw"></div>'+
+  '<div class="row small"><span class="mute grow inf"></span><button class="sm" data-a="id" title="Flash it full white for 5 s">Identify</button></div></div>').join('');
+  Q('.card').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}
+   if(sel.has(id))sel.delete(id);else sel.add(id);selChanged()});selChanged()}
+ for(const l of st.lights){const c=document.querySelector('.card[data-id="'+l.id+'"]');if(!c)continue;
+  c.querySelector('.nm').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=ctlTag(l);c.classList.toggle('parked',!!l.parked);
+  const sw=c.querySelector('.sw');sw.style.background=lookColour(l.out);sw.style.color=l.out&&l.out[0]>150?'#000':'#fff';sw.textContent=l.out?pct(l.out[0])+'%':'';
+  c.querySelector('.inf').textContent='#'+l.id+' · DMX '+l.address+(l.control=='sacn'||l.control=='artnet'?' · '+(l.source||''):'')}}
+// ---- top bar and Live side ----
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
-function on(k,lvl){api('/api/fixture/'+k,{dim:lvl,fade:1})}
+function clearLocal(){api('/api/release').then(()=>{note('Local levels cleared');tick()})}
+$('master').oninput=e=>{$('masterV').textContent=e.target.value+'%';push('m',()=>api('/api/master',{value:e.target.value/100}))};
+function renderLive(){renderCards();loadProg(false);
+ if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)+'%'}
+ $('bo').className=(st.blackout?'lit':'bad')+' grow';$('bo').textContent=st.blackout?'Blackout ON':'Blackout';
+ const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
+ $('control').innerHTML=(con.length?'Console: '+con.map(s=>'<b>'+esc(s.name||s.kind)+'</b> ('+(s.kind=='sacn'?'sACN':'Art-Net')+', priority '+s.priority+')').join(', '):'No console sending.')+
+  ' Local priority '+st.localPriority+(con.length?(con.some(s=>s.priority>st.localPriority)?': the console wins.':': local wins.'):'.')}
+function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
+ f.push(st.mode=='access-point'?'<span class="pill warn">Own access point</span>':st.mode=='connecting'?'<span class="pill warn">Connecting...</span>':'');
+ if(st.receiving)f.push('<span class="pill ok">Console data</span>');if(st.blackout)f.push('<span class="pill bad">BLACKOUT</span>');
+ if(st.master<1)f.push('<span class="pill warn">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="pill warn">'+n+' parked</span>');
+ if(st.pairing.on)f.push('<span class="pill warn">Pairing</span>');$('flags').innerHTML=f.join('')}
+// ---- scenes ----
+async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues()}
+function sceneName(id){const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'}
+function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<tr><td><b>'+esc(s.name)+'</b><div class="mute small">Scene '+s.id+(show.powerUpScene==s.id?' · <span class="ok">at power-up</span>':'')+'</div></td>'+
+ '<td><span class="dots">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span></td><td>'+s.fade+' s</td>'+
+ '<td><div class="row" style="justify-content:flex-end"><button class="pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button onclick="renameScene('+s.id+')">Rename</button>'+
+ '<button onclick="powerUp('+s.id+')">'+(show.powerUpScene==s.id?'Not at power-up':'At power-up')+'</button><button class="bad" onclick="delScene('+s.id+')">Delete</button></div></td></tr>').join('')
+ :'<tr><td colspan="4" class="mute">No scenes yet. Set a look in Live (or from the console) and record it.</td></tr>'}
+function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded scene '+j.id);loadShow()})}
+function rerecord(id){if(confirm('Replace "'+sceneName(id)+'" with what is lit now?'))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
+function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=prompt('Scene name',s.name);if(n==null)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
+function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
+function delScene(id){if(confirm('Delete "'+sceneName(id)+'"? Cues using it are removed too.'))api('/api/scene/'+id+'/delete').then(loadShow)}
+// ---- cues ----
+function dirty(on){cuesDirty=on;$('dirty').textContent=on?'Unsaved changes':'';$('saveCues').disabled=!on}
+function renderCues(){const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+ const num=(i,f,v,w)=>'<input type="number" step="0.1" min="0" style="width:'+(w||70)+'px" data-i="'+i+'" data-f="'+f+'" value="'+v+'">';
+ $('cues').innerHTML=show.cues.length?show.cues.map((c,i)=>'<tr id="cue'+i+'"><td><button class="sm" onclick="api(\'/api/cue/'+(i+1)+'/go\')" title="Go to this cue">'+(i+1)+'</button></td>'+
+ '<td><input type="text" maxlength="32" data-i="'+i+'" data-f="name" value="'+esc(c.name)+'" placeholder="label"></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
+ '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
+ '<td><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'> '+num(i,'followWait',c.followWait,60)+'</td>'+
+ '<td><div class="row" style="justify-content:flex-end"><button class="sm" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="sm" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="sm bad" onclick="show.cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
+ :'<tr><td colspan="7" class="mute">No cues. Record scenes first, then add cues that recall them.</td></tr>';markCue()}
+function moveCue(i,d){const j=i+d;if(j<0||j>=show.cues.length)return;[show.cues[i],show.cues[j]]=[show.cues[j],show.cues[i]];dirty(true);renderCues()}
+$('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=show.cues[i];
+ if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
+function addCue(){if(!show.scenes.length)return note('Record a scene first');show.cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
+function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
+function cueGo(){if(cuesDirty)note('Unsaved cue list changes: GO runs the saved list');api('/api/cue/go').then(tick)}
+function cueBack(){api('/api/cue/back').then(tick)}
+function markCue(){if(!st)return;Q('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(st.playback.cue-1)))}
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
+// ---- lights tab ----
+let lightsKey='';
+function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';
+ $('pairInfo').textContent=st.pairing.on?'Listening ('+Math.ceil(st.pairing.secondsLeft/60)+' min left)':'';
+ $('seen').innerHTML=st.pairing.bulbs.length?'<p class="small">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
+ const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb]));if(key==lightsKey||document.activeElement.closest&&document.activeElement.closest('#lights'))return;lightsKey=key;
+ const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+esc(l.name||('Light '+l.id))+'</option>').join('');
+ $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td>'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
+  '<td><input type="number" min="1" max="508" style="width:80px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"> <span class="mute small">to '+l.last+'</span></td><td class="small mute">Dim, R, G, B, W</td>'+
+  '<td class="small mute">'+(l.bulb?'<code>'+esc(l.bulb)+'</code>':'not recorded')+'</td>'+
+  '<td><div class="row" style="justify-content:flex-end"><button class="sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
+  :'<tr><td colspan="6" class="mute">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
+function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
+function forget(id){if(!confirm('Remove light '+id+' from this node? The bulb stays paired to the key; pair it again to add it back.'))return;
+ sel.delete(id);api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}
+$('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
+const LED=['Red: colour LEDs only','Warm white LEDs only','Cold white LEDs only','Red and white in one command. Pink = it mixes them; red = colour wins; white = white wins','White made from the red, green and blue LEDs (compare with steps 2 and 3)'];
+function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
+function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz').value}).then(()=>note('Blinking for 5 s'))}
+function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. Which steps lit up, and what did step 4 look like?';delete b.dataset.on}return}
+ b.dataset.on=1;b.style.display='block';b.innerHTML='<b>Step '+t.step+' of '+t.of+':</b> '+LED[t.step-1]}
+// ---- setup ----
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
  $('multicast').checked=cfg.multicast;$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
- document.querySelectorAll('.nm').forEach(e=>e.textContent=cfg.name);
+ $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();
+ Q('.nm').forEach(e=>e.textContent=cfg.name);
  $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';
  $('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
-async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!editingCues)renderCues()}
-function sceneName(id){const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'}
-function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<tr><td><b>'+esc(s.name)+'</b><div class="mute small">Scene '+s.id+' &middot; '+s.fade+' s, '+s.lights.length+' lights'+(show.powerUpScene==s.id?' &middot; <span class="ok">power-up</span>':'')+'</div></td>'+
- '<td class="row" style="justify-content:flex-end"><button class="pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button onclick="rerecord('+s.id+')">Update</button>'+
- '<button onclick="powerUp('+s.id+')">'+(show.powerUpScene==s.id?'Not at power-up':'At power-up')+'</button><button class="bad" onclick="delScene('+s.id+')">x</button></td></tr>').join('')
- :'<tr><td class="mute">No scenes yet. Set a look in Live (or from Onyx) and record it.</td></tr>'}
-function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded scene '+j.id);loadShow()})}
-function rerecord(id){if(confirm('Replace "'+sceneName(id)+'" with what is lit now?'))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
-function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
-function delScene(id){if(confirm('Delete "'+sceneName(id)+'"? Cues using it are removed too.'))api('/api/scene/'+id+'/delete').then(loadShow)}
-function renderCues(){const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
- $('cues').innerHTML=show.cues.length?show.cues.map((c,i)=>'<tr id="cue'+i+'"><td><a href="#" onclick="api(\'/api/cue/'+(i+1)+'/go\');return false">'+(i+1)+'</a></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
- '<td><input type="number" step="0.1" min="0" style="width:64px" data-i="'+i+'" data-f="fade" value="'+(c.fade<0?'':c.fade)+'"></td><td><input type="number" step="0.1" min="0" style="width:64px" data-i="'+i+'" data-f="delay" value="'+c.delay+'"></td>'+
- '<td><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'> <input type="number" step="0.1" min="0" style="width:54px" data-i="'+i+'" data-f="followWait" value="'+c.followWait+'" title="wait (s)"></td>'+
- '<td><button class="bad" onclick="show.cues.splice('+i+',1);editingCues=true;renderCues()">x</button></td></tr>').join('')
- :'<tr><td colspan="6" class="mute">No cues. Record scenes first, then add cues that recall them.</td></tr>'}
-$('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;editingCues=true;const c=show.cues[i];
- if(f=='follow')c.follow=e.target.checked;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
-function addCue(){if(!show.scenes.length)return note('Record a scene first');show.cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});editingCues=true;renderCues()}
-function saveShow(){api('/api/show',show).then(()=>{editingCues=false;note('Cue list saved');loadShow()})}
+function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms';Q('.sendMs').forEach(e=>e.textContent=cfg?cfg.sendMs:v);Q('.maxRate').forEach(e=>e.textContent=Math.floor(1000/((cfg?cfg.sendMs:v)+10)/2))}
+$('sendMs').oninput=sendMsShow;
 async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json();const s=$('ssid');const cur=s.value;
  s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
-function saveInput(){api('/api/config',{universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked}).then(j=>note(j.restart?'Saved. Restarting...':'Saved'))}
+function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked})}
 function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
@@ -145,39 +305,20 @@ function saveAdmin(){if(!$('adminPass').value)return note('Type a password first
 function clearAdmin(){api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
 async function showToken(){const r=await fetch('/api/token');if(r.ok)$('token').value=(await r.json()).token}
 function newToken(){if(confirm('Make a new token? Companion buttons using the old one stop working.'))api('/api/token/new').then(j=>$('token').value=j.token)}
-function rename(id){const f=cfg.fixtures.find(x=>x.id==id);const n=prompt('Name for light '+id+' (where is it?)',f.name);if(n==null)return;f.name=n.slice(0,32);api('/api/config',{fixtures:cfg.fixtures}).then(loadCfg)}
-function forget(id){if(!confirm('Remove light '+id+' from this node? The bulb stays paired to the key; pair it again to add it back.'))return;
- api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}
-function park(id,p){p?api('/api/unpark/'+id):api('/api/park/'+id)}
-$('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
-function tag(l){if(l.parked)return '<span class="tag park">parked</span>';if(!l.control)return '<span class="tag">holding</span>';
- if(l.control=='playback')return '<span class="tag">node</span>';return '<span class="tag net">'+esc(l.control)+'</span>'}
-function renderLive(){const dragging=Date.now()-busy<1500||$('t-live').contains(document.activeElement)&&document.activeElement.tagName=='INPUT';
- if(!dragging||!$('live').children.length){
-  $('allL').innerHTML=ctlRow('all',[255,255,255,255,0])+'<div class="row" style="margin-top:6px"><button onclick="on(\'all\',255)">On</button><button onclick="on(\'all\',0)">Off</button></div>';
-  $('live').innerHTML=st.lights.length?st.lights.map(l=>{const v=l.out||[0,0,0,0,0];return '<div class="light"><div class="row" style="justify-content:space-between"><b>'+esc(l.name||('Light '+l.id))+'</b><span class="row">'+tag(l)+
-  '<button onclick="api(\'/api/identify/'+l.id+'\')">Flash</button><button onclick="park('+l.id+','+!!l.parked+')">'+(l.parked?'Unpark':'Park')+'</button></span></div>'+ctlRow(l.parked?'park'+l.id:String(l.id),v)+'</div>'}).join('')
-  :'<p class="mute">No lights yet: pair some in the Lights tab.</p>';
-  if(document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)+'%'}}
- $('bo').className=st.blackout?'lit':'bad';$('bo').textContent=st.blackout?'Blackout ON':'Blackout';
- const nodeCtl=st.lights.filter(l=>l.control=='playback').length,net=st.lights.filter(l=>l.control&&l.control!='playback').length;
- $('ctl').textContent=net?net+' light(s) on the network':nodeCtl?'node in control':''}
+function renderSetup(){const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+ $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="mute">no data</span>')+' ('+st.sacnPackets+' sACN, '+st.artnetPackets+' Art-Net packets)</span>'+
+  '<b>Bluetooth</b><span>'+st.btSends+' commands sent, '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Free memory</b><span>'+Math.round(st.heap/1024)+' KB (lowest '+Math.round(st.heapMin/1024)+' KB)</span>';
+ const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, scenes, cues)',park:'Park',identify:'Identify / tests',usb:'USB'};
+ $('sources').innerHTML='<table><thead><tr><th>Source</th><th>Type</th><th>Priority</th><th>Lights</th></tr></thead><tbody>'+(st.sources.length?st.sources.map(s=>'<tr><td>'+esc(s.kind=='sacn'||s.kind=='artnet'?s.name:K[s.kind])+'</td><td>'+(K[s.kind]&&(s.kind=='sacn'||s.kind=='artnet')?K[s.kind]:'node')+'</td><td>'+s.priority+'</td><td>'+s.lights+'</td></tr>').join(''):'<tr><td colspan="4" class="mute">Nothing is sending.</td></tr>')+'</tbody></table>'}
+// ---- changelog ----
+$('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('/api/changelog')).json();
+ $('logBody').innerHTML=c.releases.map(r=>'<h3>'+esc(r.version)+' '+esc(r.stage||'')+' <span class="mute small">'+esc(r.date||'')+'</span></h3><ul>'+r.entries.map(e=>'<li><span class="ty">'+esc(e.type)+'</span><b>'+esc(e.title)+'</b><div class="mute small">'+esc(e.detail||'')+'</div></li>').join('')+'</ul>').join('')}catch(e){$('logBody').textContent='Could not load the changelog.'}};
+// ---- poll ----
 async function tick(){try{st=await (await fetch('/api/status')).json();
- $('title').textContent=st.name;$('sub').textContent=(st.receiving?'receiving network data · ':'')+'AetherNode '+st.firmware;
- const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
- const inp=st.receiving?'<span class="ok">receiving</span> ('+st.sacnPackets+' sACN, '+st.artnetPackets+' Art-Net)':'<span class="mute">no data</span>';
- $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+inp+'</span>'+
-  '<b>Bluetooth</b><span>'+st.btSends+' sends, queue '+st.btQueue+'</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/60)+' min</span><b>Free memory</b><span>'+Math.round(st.heap/1024)+' KB (lowest '+Math.round(st.heapMin/1024)+' KB)</span>';
- renderLive();
- const pb=st.playback;$('cueNow').textContent=pb.cue?'Cue '+pb.cue+' of '+pb.cues+(pb.cueName?' ('+pb.cueName+')':'')+(pb.waiting?', waiting for its delay':pb.fading?', fading':''):(pb.cues?'Ready: GO runs cue 1':'');
- document.querySelectorAll('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(pb.cue-1)));
- $('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';
- $('pairInfo').textContent=st.pairing.on?'Listening ('+Math.ceil(st.pairing.secondsLeft/60)+' min left)':'';
- $('seen').innerHTML=st.pairing.bulbs.length?'<p class="mute small">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
+ $('title').textContent=st.name;document.title=st.name;$('ver').textContent='AetherNode '+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
- $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td>'+l.id+'</td><td><a href="#" onclick="rename('+l.id+');return false">'+esc(l.name||'(name)')+'</a></td><td>'+l.address+'-'+l.last+
-  '</td><td class="row" style="justify-content:flex-end"><button onclick="api(\'/api/identify/'+l.id+'\')">Flash</button><button class="bad" onclick="forget('+l.id+')">x</button></td></tr>').join('')
-  :'<tr><td colspan="4" class="mute">No lights yet. Start pairing, then power on the bulbs.</td></tr>';
-}catch(e){$('sub').textContent='Lost connection to the node...'}}
-loadCfg().then(loadShow).then(tick);setInterval(tick,1000);
+ flags();renderLive();renderLights();renderLedTest();renderSetup();
+ const pb=st.playback;$('cueNow').textContent=pb.cue?'Cue '+pb.cue+' of '+pb.cues+(pb.cueName?': '+pb.cueName:'')+(pb.waiting?' (waiting for its delay)':pb.fading?' (fading)':''):(pb.cues?'Ready: GO runs cue 1':'No cues yet');markCue();
+}catch(e){$('flags').innerHTML='<span class="pill bad">No connection to the node</span>'}}
+dirty(false);loadCfg().then(loadShow).then(tick);setInterval(tick,1000);
 </script></body></html>

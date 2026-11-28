@@ -102,6 +102,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["sacn"] = c.sacn;
   d["artnet"] = c.artnet;
   d["multicast"] = c.multicast;
+  d["localPriority"] = c.localPriority;
+  d["sendMs"] = c.sendMs;
   d["pairGroup"] = c.pairGroup;
   if (includeSecrets) {
     d["wifiPass"] = c.wifiPass;
@@ -121,6 +123,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["address"] = f.address;
     o["personality"] = personalityName(f.personality);
     o["name"] = f.name;
+    if (!f.bulb.empty()) o["bulb"] = f.bulb;
   }
   std::string out;
   serializeJson(d, out);
@@ -137,6 +140,8 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.universe < 1 || c.universe > 63999) return err = "universe must be 1-63999", false;
   if (c.startAddress < 1 || c.startAddress > 512) return err = "start address must be 1-512", false;
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
+  if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
+  if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
   Patch p;
   for (const FixtureConfig &f : c.fixtures) {
@@ -177,6 +182,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<bool>(o, "artnet", n.artnet, err)) return false;
   if (!readField<bool>(o, "multicast", n.multicast, err)) return false;
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
+  if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
+  if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
 
   // Write-only secrets: blank means "keep". A new Wi-Fi network takes the password given with it,
   // blank included (an open network).
@@ -215,6 +222,11 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
       if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch or 1ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
+      // The bulb code comes from pairing: a list sent back without it keeps it
+      for (const FixtureConfig &old : cfg.fixtures)
+        if (old.lightId == f.lightId) f.bulb = old.bulb;
+      if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
+      if (f.bulb.size() > 32) return err = "bulb code is too long", false;
       n.fixtures.push_back(f);
     }
   }

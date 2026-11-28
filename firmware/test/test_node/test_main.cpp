@@ -360,6 +360,40 @@ void test_identify_overrides_then_releases() {
   TEST_ASSERT_FALSE(r.node.identify(99, 1000));
 }
 
+void test_identify_keeps_a_park() {
+  // Flash on a parked light shows white, then the park comes back (it used to unpark it)
+  NodeRig r;
+  FixtureValues red;
+  red.dim = 255, red.r = 255;
+  TEST_ASSERT_TRUE(r.node.park(1, red));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  r.node.identify(1, 500);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
+  TEST_ASSERT_TRUE(r.node.merger().parked(0));  // still parked underneath
+  r.run(600);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->w);
+}
+
+void test_blink_test_alternates_then_stops() {
+  NodeRig r;
+  TEST_ASSERT_TRUE(r.node.blinkTest(1, 5, 1000));  // 100 ms on, 100 ms off
+  TEST_ASSERT_FALSE(r.node.blinkTest(1, 0, 1000));
+  TEST_ASSERT_TRUE(r.node.blinkTest(1, 5, 1000));
+  r.run(50);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  r.run(100);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  r.run(100);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  TEST_ASSERT_TRUE(r.node.blinkTesting());
+  r.run(1000);
+  TEST_ASSERT_FALSE(r.node.blinkTesting());
+}
+
 void test_patch_edit_keeps_state() {
   NodeRig r;
   std::vector<uint8_t> s(512, 0);
@@ -412,6 +446,8 @@ int main(int, char **) {
   RUN_TEST(test_artnet_dmx_and_poll);
   RUN_TEST(test_artnet_disabled);
   RUN_TEST(test_identify_overrides_then_releases);
+  RUN_TEST(test_identify_keeps_a_park);
+  RUN_TEST(test_blink_test_alternates_then_stops);
   RUN_TEST(test_patch_edit_keeps_state);
   RUN_TEST(test_removing_a_light_doesnt_shift_held_looks);
   return UNITY_END();

@@ -31,6 +31,14 @@ void test_map_color_and_brightness() {
   TEST_ASSERT_EQUAL(127, dmxToFastconBrightness(255));
 }
 
+void test_map_white_mixes_into_colour() {
+  // Colour and white go out together in one command (warm and cold both at W)
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0)) == LightCommand::color(127, 255, 0, 0));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) == LightCommand::color(127, 255, 0, 0, 127, 127));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128)) == LightCommand::color(127, 200, 0, 100, 64, 64));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) != LightCommand::color(127, 255, 0, 0));
+}
+
 void test_map_white_only() {
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255)) == LightCommand::white(127));
   // dimmer x white
@@ -162,6 +170,7 @@ int main(int, char **) {
   RUN_TEST(test_map_off_cases);
   RUN_TEST(test_map_color_and_brightness);
   RUN_TEST(test_map_white_only);
+  RUN_TEST(test_map_white_mixes_into_colour);
   RUN_TEST(test_parse_mesh_key);
   RUN_TEST(test_parse_targets);
   RUN_TEST(test_console_needs_key_and_never_prints_it);

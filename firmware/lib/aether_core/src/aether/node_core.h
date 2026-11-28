@@ -43,9 +43,14 @@ class NodeCore {
   // Merge and send changed lights to the driver. Call every loop.
   void tick();
 
-  // Flash a light at full white for `ms` (overrides every input), or stop
+  // Flash a light at full white for `ms` (overrides every input, park included), or stop
   bool identify(uint8_t lightId, uint32_t ms);
   void stopIdentify();
+
+  // Blink test: switch a light between full white and off `hz` times a second for `ms`, over
+  // every input, to see how fast the bulb really follows. hz 1-25.
+  bool blinkTest(uint8_t lightId, uint8_t hz, uint32_t ms);
+  bool blinkTesting() const { return blinkUntil_ != 0; }
 
   // Park: pin a light at a value over every input until released (SPEC: flagged in the UI)
   bool park(uint8_t lightId, const FixtureValues &v);
@@ -87,6 +92,8 @@ class NodeCore {
   // position), so a light isn't sent anything until a live source controls it again
   std::vector<bool> waitForSource_;
   std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
+  size_t blinkFixture_ = 0;
+  uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
 
   artnet::NodeInfo info_{};
   char shortName_[18] = "aethernode";

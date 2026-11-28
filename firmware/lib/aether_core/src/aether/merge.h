@@ -9,7 +9,9 @@
 // - A network source drops out after `timeoutMs` (2.5 s) of silence, or at once on stream
 //   terminated. Control passes to the next source through a crossfade, never a snap.
 // - With no source left the fixture holds its last look.
-// - Park overrides everything. Grand master and blackout apply after the merge.
+// - Park overrides everything but identify. Grand master and blackout apply after the merge.
+// - A local source (playback, park, identify) that takes over because of its own change snaps:
+//   it brings its own fade. Falling back to a source after one drops out crossfades.
 #pragma once
 
 #include <cstddef>
@@ -23,7 +25,7 @@
 
 namespace aether {
 
-enum class SourceKind : uint8_t { Sacn, ArtNet, Usb, Playback, Park };
+enum class SourceKind : uint8_t { Sacn, ArtNet, Usb, Playback, Park, Identify };
 
 // Default priorities (configurable)
 struct MergeConfig {
@@ -35,7 +37,8 @@ struct MergeConfig {
   bool htpDimmer = false;
 };
 
-constexpr int kParkPriority = 1000;  // above any sACN priority (max 200)
+constexpr int kParkPriority = 1000;      // above any sACN priority (max 200)
+constexpr int kIdentifyPriority = 1100;  // above park, so Flash works on a parked light
 
 struct SourceId {
   uint8_t bytes[16] = {0};  // sACN CID, or IP for Art-Net, or a fixed tag
@@ -75,12 +78,24 @@ class Merger {
   bool tick();
 
   size_t fixtureCount() const { return out_.size(); }
+  // What goes to the light: after grand master and blackout
   const FixtureValues &output(size_t fixture) const { return out_[fixture].finalV; }
+  // The merge result before grand master and blackout (what a scene records)
+  const FixtureValues &merged(size_t fixture) const { return out_[fixture].merged; }
   // Name of the source controlling a fixture ("" = holding last look)
   const char *controller(size_t fixture) const;
   SourceKind controllerKind(size_t fixture) const;
   bool parked(size_t fixture) const;
   size_t activeSources() const;
+
+  // The sources sending right now, for the status page
+  struct SourceView {
+    const char *name;
+    SourceKind kind;
+    int priority;
+    size_t fixtures;  // fixtures this source has a live value for
+  };
+  size_t sourceViews(SourceView *out, size_t cap) const;
 
  private:
   struct Entry {
@@ -106,6 +121,7 @@ class Merger {
   };
   struct Out {
     int controller = -1;  // source index
+    SourceKind controllerKind = SourceKind::Sacn;
     uint32_t controllerGen = 0;
     FixtureValues merged;  // before grand master
     FixtureValues finalV;

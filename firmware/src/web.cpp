@@ -19,6 +19,24 @@ WebServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
 float g_master = 1.0f;
+
+// LED test: one light through colour-only, warm-only, cold-only, colour+white in one command and
+// white made from RGB, 2.5 s each, so you can see which LEDs a bulb has and whether it mixes
+constexpr uint32_t kLedStepMs = 2500;
+constexpr int kLedSteps = 5;
+uint8_t g_ledLight = 0;
+int g_ledStep = -1;  // -1 = not running
+uint32_t g_ledStepAt = 0;
+
+LightCommand ledTestCommand(int step) {
+  switch (step) {
+    case 0: return LightCommand::color(127, 255, 0, 0);            // red, colour LEDs only
+    case 1: return LightCommand::white(127, 127, 0);               // warm white LEDs only
+    case 2: return LightCommand::white(127, 0, 127);               // cold white LEDs only
+    case 3: return LightCommand::color(127, 255, 0, 0, 127, 127);  // red and white together
+    default: return LightCommand::color(127, 255, 255, 255);       // white from the RGB LEDs
+  }
+}
 bool g_blackout = false;
 
 // ---- helpers ---------------------------------------------------------------------------------
@@ -85,18 +103,43 @@ int32_t fadeArgMs(const Params &p) {
   return s < 0 ? -1 : static_cast<int32_t>(std::lround((s > 600 ? 600 : s) * 1000));
 }
 
-// A light's current look, with the channels the request gives replaced
-FixtureValues valuesFrom(const Params &p, uint8_t lightId) {
+// The look to edit: the light's local level if it has one, else what it's showing (before the
+// grand master, which is applied after). The channels the request gives replace it.
+FixtureValues baseLook(uint8_t lightId) {
   FixtureValues v;
+  if (g_ctx.playback->target(lightId, v)) return v;
   const int i = g_ctx.node->patch().indexOfLight(lightId);
   if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount())
-    v = g_ctx.node->merger().output(static_cast<size_t>(i));
+    v = g_ctx.node->merger().merged(static_cast<size_t>(i));
+  return v;
+}
+
+FixtureValues valuesFrom(const Params &p, uint8_t lightId, FixtureValues v) {
   if (p.has("dim")) v.dim = clamp255(p.num("dim", 0));
   if (p.has("r")) v.r = clamp255(p.num("r", 0));
   if (p.has("g")) v.g = clamp255(p.num("g", 0));
   if (p.has("b")) v.b = clamp255(p.num("b", 0));
   if (p.has("w")) v.w = clamp255(p.num("w", 0));
   return v;
+}
+
+FixtureValues valuesFrom(const Params &p, uint8_t lightId) { return valuesFrom(p, lightId, baseLook(lightId)); }
+
+const char *kindName(SourceKind k) {
+  switch (k) {
+    case SourceKind::Sacn: return "sacn";
+    case SourceKind::ArtNet: return "artnet";
+    case SourceKind::Usb: return "usb";
+    case SourceKind::Playback: return "local";
+    case SourceKind::Park: return "park";
+    case SourceKind::Identify: return "identify";
+  }
+  return "";
+}
+
+void addValues(JsonObject o, const char *key, const FixtureValues &v) {
+  JsonArray a = o[key].to<JsonArray>();
+  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w);
 }
 
 int pathLight() {
@@ -131,8 +174,29 @@ void handleStatus() {
   const DriverStatus ds = g_ctx.drv->status();
   d["btSends"] = ds.sends;
   d["btQueue"] = ds.queueDepth;
+  d["sendMs"] = c.sendMs;
+  d["localPriority"] = c.localPriority;
   d["master"] = g_master;
   d["blackout"] = g_blackout;
+  d["blinkTest"] = g_ctx.node->blinkTesting();
+  if (g_ledStep >= 0) {
+    JsonObject lt = d["ledTest"].to<JsonObject>();
+    lt["light"] = g_ledLight;
+    lt["step"] = g_ledStep + 1;
+    lt["of"] = kLedSteps;
+  }
+
+  // Who's sending: the console(s) and the node's own layers
+  JsonArray srcs = d["sources"].to<JsonArray>();
+  Merger::SourceView views[Merger::kMaxSources];
+  const size_t nv = g_ctx.node->merger().sourceViews(views, Merger::kMaxSources);
+  for (size_t i = 0; i < nv; i++) {
+    JsonObject o = srcs.add<JsonObject>();
+    o["name"] = views[i].name;
+    o["kind"] = kindName(views[i].kind);
+    o["priority"] = views[i].priority;
+    o["lights"] = views[i].fixtures;
+  }
 
   JsonObject pb = d["playback"].to<JsonObject>();
   const int cue = g_ctx.playback->currentCue();
@@ -161,16 +225,22 @@ void handleStatus() {
     JsonObject o = lights.add<JsonObject>();
     o["id"] = f.lightId;
     o["name"] = f.name;
+    if (!f.bulb.empty()) o["bulb"] = f.bulb;
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
     const int i = patch.indexOfLight(f.lightId);
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
       const size_t k = static_cast<size_t>(i);
       o["parked"] = m.parked(k);
-      o["control"] = m.controller(k);
-      const FixtureValues &v = m.output(k);
-      JsonArray out = o["out"].to<JsonArray>();
-      out.add(v.dim), out.add(v.r), out.add(v.g), out.add(v.b), out.add(v.w);
+      // Who controls it: "" (nobody: holding its last look), local, park, identify, or a
+      // console (sacn/artnet, with its name)
+      const bool held = m.controller(k)[0] == '\0';
+      o["control"] = held ? "" : kindName(m.controllerKind(k));
+      if (!held) o["source"] = m.controller(k);
+      addValues(o, "out", m.output(k));    // what the light gets, after master
+      addValues(o, "look", m.merged(k));   // before master
+      FixtureValues lv;
+      if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
     }
   }
   sendJson(200, d);
@@ -277,18 +347,28 @@ void handleCueGoTo() {
   sendOk();
 }
 
+// /api/fixture/3, /api/fixture/1,2,5 or /api/fixture/all
 void handleFixture() {
   if (!authorised()) return;
   Params p;
   const int32_t fade = fadeArgMs(p);
   const uint32_t ms = fade < 0 ? 0 : static_cast<uint32_t>(fade);
-  if (g_server.pathArg(0) == "all") {
+  const String arg = g_server.pathArg(0);
+  if (arg == "all") {
     for (const FixtureConfig &f : g_ctx.cfg->fixtures) g_ctx.playback->setLight(f.lightId, valuesFrom(p, f.lightId), ms);
     return sendOk();
   }
-  const int id = pathLight();
-  if (id < 0 || !g_ctx.playback->setLight(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id)), ms))
-    return sendError(404, "no such light");
+  int from = 0, done = 0;
+  while (from <= static_cast<int>(arg.length())) {
+    int comma = arg.indexOf(',', from);
+    if (comma < 0) comma = arg.length();
+    const long id = arg.substring(from, comma).toInt();
+    if (id < 1 || id > 255 || !g_ctx.playback->setLight(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id)), ms))
+      return sendError(404, "no such light");
+    done++;
+    from = comma + 1;
+  }
+  if (!done) return sendError(404, "no such light");
   sendOk();
 }
 
@@ -314,7 +394,11 @@ void handlePark() {
   if (!authorised()) return;
   Params p;
   const int id = pathLight();
-  if (id < 0 || !g_ctx.node->park(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id))))
+  // Parks at what the light shows now (or a parked light's level), with any channels given replaced
+  FixtureValues base;
+  const int i = id < 0 ? -1 : g_ctx.node->patch().indexOfLight(static_cast<uint8_t>(id));
+  if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount()) base = g_ctx.node->merger().merged(static_cast<size_t>(i));
+  if (id < 0 || !g_ctx.node->park(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id), base)))
     return sendError(404, "no such light");
   sendOk();
 }
@@ -339,6 +423,33 @@ void handleIdentify() {
   int id = pathLight();
   if (g_server.pathArg(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
   if (id < 1 || id > 255 || !g_ctx.node->identify(static_cast<uint8_t>(id), 5000)) return sendError(404, "no such light");
+  sendOk();
+}
+
+void handleBlinkTest() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  const long hz = static_cast<long>(p.num("hz", 5));
+  if (p.num("stop", 0) != 0) {
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  if (id < 0 || hz < 1 || hz > 25 || !g_ctx.node->blinkTest(static_cast<uint8_t>(id), static_cast<uint8_t>(hz), 5000))
+    return sendError(400, "light and 1-25 blinks a second needed");
+  sendOk();
+}
+
+void handleLedTest() {
+  if (!authorised()) return;
+  const int id = pathLight();
+  // Flash holds the light over every input for the whole test; the node won't send it anything
+  // else meanwhile, and when Flash ends the light goes back to its look
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200))
+    return sendError(404, "no such light");
+  g_ledLight = static_cast<uint8_t>(id);
+  g_ledStep = 0;
+  g_ledStepAt = millis();
   sendOk();
 }
 
@@ -412,6 +523,11 @@ void Web::begin(const WebContext &ctx) {
     g_server.sendHeader("Content-Encoding", "gzip");
     g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
   });
+  g_server.on("/api/changelog", HTTP_GET, [] {
+    g_server.sendHeader("Content-Encoding", "gzip");
+    g_server.sendHeader("Cache-Control", "max-age=3600");
+    g_server.send_P(200, "application/json", reinterpret_cast<const char *>(kChangelogGz), kChangelogGzLen);
+  });
   g_server.on("/api/status", HTTP_GET, handleStatus);
   g_server.on("/api/config", HTTP_GET, handleGetConfig);
   g_server.on("/api/config", HTTP_POST, handlePostConfig);
@@ -435,6 +551,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/release", HTTP_POST, handleRelease);
   g_server.on("/api/identify", HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
+  g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
+  g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
@@ -444,6 +562,23 @@ void Web::begin(const WebContext &ctx) {
 
 void Web::loop() {
   g_server.handleClient();
+  if (g_ledStep >= 0) {
+    // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
+    // once when the test starts) and again at 1 s, in case the bulb missed it
+    static uint8_t sent = 0;
+    uint32_t in = millis() - g_ledStepAt;
+    if (in >= kLedStepMs) {
+      g_ledStepAt = millis();
+      in = 0;
+      sent = 0;
+      if (++g_ledStep >= kLedSteps) g_ledStep = -1;
+    }
+    if (g_ledStep >= 0 && ((sent == 0 && in >= 150) || (sent == 1 && in >= 1000))) {
+      sent++;
+      g_ctx.drv->send(g_ledLight, ledTestCommand(g_ledStep), true);
+    }
+    if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
+  }
   if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
 }
 

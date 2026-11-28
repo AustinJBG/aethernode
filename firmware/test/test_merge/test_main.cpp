@@ -141,6 +141,38 @@ void test_crossfade_on_handover() {
   TEST_ASSERT_EQUAL(200, r.out(0).r);
 }
 
+void test_park_snaps_and_release_crossfades() {
+  // A local source taking over by its own change snaps (it has its own fades); falling back to
+  // the console after it's released crossfades
+  Rig r;
+  r.merger.config().crossfadeMs = 1000;
+  r.set(0, 255, 0);
+  r.sacn(1, 100);
+  r.step(1100);
+  FixtureValues red;
+  red.dim = 255, red.r = 200;
+  r.merger.setDirect(SourceKind::Park, 0, red);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.out(0).r);  // at once
+  r.merger.releaseDirect(SourceKind::Park, 0);
+  r.sacn(1, 100);
+  r.step(500);
+  TEST_ASSERT_TRUE(r.out(0).r > 80 && r.out(0).r < 120);  // halfway back
+  r.sacn(1, 100);
+  r.step(600);
+  TEST_ASSERT_EQUAL(0, r.out(0).r);
+}
+
+void test_merged_is_before_grand_master() {
+  Rig r;
+  r.set(0, 200, 10);
+  r.sacn(1, 100);
+  r.merger.setGrandMaster(128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(0).dim);
+  TEST_ASSERT_EQUAL(100, r.out(0).dim);
+}
+
 void test_per_address_priority() {
   Rig r;
   std::vector<uint8_t> pap(512, 0);
@@ -224,6 +256,8 @@ int main(int, char **) {
   RUN_TEST(test_timeout_falls_through_then_holds);
   RUN_TEST(test_stream_terminated_drops_at_once);
   RUN_TEST(test_crossfade_on_handover);
+  RUN_TEST(test_park_snaps_and_release_crossfades);
+  RUN_TEST(test_merged_is_before_grand_master);
   RUN_TEST(test_per_address_priority);
   RUN_TEST(test_park_overrides_and_master_after_merge);
   RUN_TEST(test_playback_below_network_and_no_timeout);

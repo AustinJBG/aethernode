@@ -88,6 +88,8 @@ size_t lightData(const LightCommand &cmd, uint8_t out[6]) {
     out[1] = cmd.b;  // byte order is blue, red, green
     out[2] = cmd.r;
     out[3] = cmd.g;
+    out[4] = cmd.warm;  // 0 unless white is mixed in
+    out[5] = cmd.cold;
   } else {  // White
     out[4] = cmd.warm;
     out[5] = cmd.cold;

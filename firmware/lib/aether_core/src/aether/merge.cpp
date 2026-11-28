@@ -56,6 +56,7 @@ int Merger::findOrAddSource(const SourceId &id, SourceKind kind, const char *nam
     case SourceKind::Usb: s.basePriority = cfg_.usbPriority; break;
     case SourceKind::Playback: s.basePriority = cfg_.playbackPriority; break;
     case SourceKind::Park: s.basePriority = kParkPriority; break;
+    case SourceKind::Identify: s.basePriority = kIdentifyPriority; break;
   }
   s.timesOut = kind == SourceKind::Sacn || kind == SourceKind::ArtNet || kind == SourceKind::Usb;
   s.entries.resize(patch_.size());
@@ -132,10 +133,14 @@ static uint8_t tagFor(SourceKind k) { return static_cast<uint8_t>(k); }
 
 void Merger::setDirect(SourceKind kind, size_t fixture, const FixtureValues &v) {
   if (fixture >= patch_.size()) return;
-  const char *name = kind == SourceKind::Park ? "park" : kind == SourceKind::Playback ? "playback" : "direct";
+  const char *name = kind == SourceKind::Park       ? "park"
+                     : kind == SourceKind::Playback ? "local"
+                     : kind == SourceKind::Identify ? "identify"
+                                                    : "direct";
   const int si = findOrAddSource(SourceId::fixed(tagFor(kind)), kind, name);
   if (si < 0) return;
   Source &s = sources_[si];
+  if (kind == SourceKind::Playback) s.basePriority = cfg_.playbackPriority;  // can change live
   const uint32_t now = clock_.millis();
   Entry &e = s.entries[fixture];
   if (!e.valid || !sameValues(e.v, v)) e.changedMs = now;
@@ -200,12 +205,19 @@ bool Merger::tick() {
       FixtureValues target = sources_[best].entries[f].v;
       if (cfg_.htpDimmer && bestPrio < kParkPriority) target.dim = htpDim;
       if (best != o.controller || sources_[best].gen != o.controllerGen) {
-        // A new source takes over (or one takes over a held look): crossfade from what's showing
+        // A new source takes over (or one takes over a held look): crossfade from what's showing,
+        // unless it's a local source taking over because it just changed (a fader, a GO, a park:
+        // it brings its own fade), or the light is coming back from Flash
+        const Source &nb = sources_[best];
+        const bool local = nb.kind == SourceKind::Playback || nb.kind == SourceKind::Park || nb.kind == SourceKind::Identify;
+        const bool snap = (local && now - nb.entries[f].changedMs <= 50) ||  // changed this loop or the last few
+                          (o.controller >= 0 && o.controllerKind == SourceKind::Identify);
         o.fadeFrom = o.merged;
         o.fadeStartMs = now;
-        o.fading = cfg_.crossfadeMs > 0;
+        o.fading = cfg_.crossfadeMs > 0 && !snap;
         o.controller = best;
-        o.controllerGen = sources_[best].gen;
+        o.controllerGen = nb.gen;
+        o.controllerKind = nb.kind;
       }
       FixtureValues m = target;
       if (o.fading) {
@@ -243,8 +255,23 @@ SourceKind Merger::controllerKind(size_t fixture) const {
 }
 
 bool Merger::parked(size_t fixture) const {
-  const int c = out_[fixture].controller;
-  return c >= 0 && sources_[c].kind == SourceKind::Park;
+  // Parked even while Flash is showing over it
+  for (const Source &s : sources_)
+    if (s.used && s.kind == SourceKind::Park && fixture < s.entries.size() && s.entries[fixture].valid) return true;
+  return false;
+}
+
+size_t Merger::sourceViews(SourceView *out, size_t cap) const {
+  const uint32_t now = clock_.millis();
+  size_t n = 0;
+  for (const Source &s : sources_) {
+    if (!s.used || n >= cap) continue;
+    SourceView v{s.name, s.kind, s.basePriority, 0};
+    for (const Entry &e : s.entries) v.fixtures += entryLive(s, e, now) ? 1 : 0;
+    if (v.fixtures == 0 && !s.timesOut) continue;  // a local source with nothing to say
+    out[n++] = v;
+  }
+  return n;
 }
 
 size_t Merger::activeSources() const {

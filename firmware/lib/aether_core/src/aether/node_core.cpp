@@ -35,6 +35,7 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
 
   buildPatch(cfg, patch_);
   merger_.resize();
+  merger_.config().playbackPriority = cfg.localPriority;
   universe_ = cfg.universe;
   sacnOn_ = cfg.sacn;
   artnetOn_ = cfg.artnet;
@@ -43,6 +44,7 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
   everPushed_.assign(patch_.size(), false);
   waitForSource_.assign(patch_.size(), true);
   identifyUntil_.assign(patch_.size(), 0);
+  blinkUntil_ = 0;
   for (size_t i = 0; i < patch_.size(); i++)
     for (size_t j = 0; j < oldIds.size(); j++)
       if (oldIds[j] == patch_[i].lightId && j < oldPushed.size()) {
@@ -154,7 +156,7 @@ bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
   FixtureValues white;
   white.dim = 255;
   white.w = 255;
-  merger_.setDirect(SourceKind::Park, static_cast<size_t>(i), white);
+  merger_.setDirect(SourceKind::Identify, static_cast<size_t>(i), white);
   uint32_t until = clock_.millis() + ms;
   if (until == 0) until = 1;
   identifyUntil_[static_cast<size_t>(i)] = until;
@@ -162,17 +164,26 @@ bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
 }
 
 void NodeCore::stopIdentify() {
-  for (size_t i = 0; i < identifyUntil_.size(); i++)
-    if (identifyUntil_[i]) {
-      merger_.releaseDirect(SourceKind::Park, i);
-      identifyUntil_[i] = 0;
-    }
+  merger_.releaseAll(SourceKind::Identify);
+  for (uint32_t &u : identifyUntil_) u = 0;
+  blinkUntil_ = 0;
+}
+
+bool NodeCore::blinkTest(uint8_t lightId, uint8_t hz, uint32_t ms) {
+  const int i = patch_.indexOfLight(lightId);
+  if (i < 0 || hz < 1 || hz > 25) return false;
+  stopIdentify();
+  blinkFixture_ = static_cast<size_t>(i);
+  blinkHalfMs_ = 500 / hz;
+  blinkStart_ = clock_.millis();
+  blinkUntil_ = blinkStart_ + ms;
+  if (blinkUntil_ == 0) blinkUntil_ = 1;
+  return true;
 }
 
 bool NodeCore::park(uint8_t lightId, const FixtureValues &v) {
   const int i = patch_.indexOfLight(lightId);
   if (i < 0) return false;
-  identifyUntil_[static_cast<size_t>(i)] = 0;  // a park replaces an identify
   merger_.setDirect(SourceKind::Park, static_cast<size_t>(i), v);
   return true;
 }
@@ -180,15 +191,11 @@ bool NodeCore::park(uint8_t lightId, const FixtureValues &v) {
 bool NodeCore::unpark(uint8_t lightId) {
   const int i = patch_.indexOfLight(lightId);
   if (i < 0) return false;
-  identifyUntil_[static_cast<size_t>(i)] = 0;
   merger_.releaseDirect(SourceKind::Park, static_cast<size_t>(i));
   return true;
 }
 
-void NodeCore::releaseParks() {
-  merger_.releaseAll(SourceKind::Park);
-  for (uint32_t &u : identifyUntil_) u = 0;
-}
+void NodeCore::releaseParks() { merger_.releaseAll(SourceKind::Park); }
 
 bool NodeCore::receiving(uint32_t withinMs) const {
   return stats_.lastPacketMs != 0 && clock_.millis() - stats_.lastPacketMs < withinMs;
@@ -198,9 +205,19 @@ void NodeCore::tick() {
   const uint32_t now = clock_.millis();
   for (size_t i = 0; i < identifyUntil_.size(); i++)
     if (identifyUntil_[i] && static_cast<int32_t>(now - identifyUntil_[i]) >= 0) {
-      merger_.releaseDirect(SourceKind::Park, i);
+      merger_.releaseDirect(SourceKind::Identify, i);
       identifyUntil_[i] = 0;
     }
+  if (blinkUntil_) {
+    if (static_cast<int32_t>(now - blinkUntil_) >= 0) {
+      merger_.releaseDirect(SourceKind::Identify, blinkFixture_);
+      blinkUntil_ = 0;
+    } else if (blinkFixture_ < patch_.size()) {
+      FixtureValues v;
+      if (((now - blinkStart_) / blinkHalfMs_) % 2 == 0) v.dim = 255, v.w = 255;
+      merger_.setDirect(SourceKind::Identify, blinkFixture_, v);
+    }
+  }
 
   merger_.tick();
   for (size_t i = 0; i < patch_.size() && i < merger_.fixtureCount(); i++) {

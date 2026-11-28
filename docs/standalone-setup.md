@@ -44,20 +44,47 @@ sequence: see the bulb's manual).
 
 ## 4. Run a show from the node (no console)
 
-The control page has five tabs: **Live**, **Scenes**, **Cues**, **Lights** and **Setup**.
+The control page has five tabs: **Live**, **Scenes**, **Cues**, **Lights** and **Setup**. It fills
+whatever screen it's on: phone, tablet or laptop. Tap the version at the top right for what's new.
 
-- **Live:** a dimmer, colour and white control for every light and for all lights at once, a
-  master, **Blackout** and **Release to network**. **Park** pins a light at its current look over
-  every input (Onyx included) until you unpark it.
+- **Live** works like a console's programmer. Tap lights to select them (tap again to deselect,
+  **All** / **None**), then set them with the encoders: **Intensity**, **Red**, **Green**, **Blue**
+  and **White**, each with a fader, a level in %, **-**/**+** buttons and the mouse wheel (fine
+  steps; Shift for coarse). **Colour picker** mode swaps the R/G/B encoders for a picker that sets
+  the same values, so the two always agree. Swatches, **Full** and **Out** are shortcuts.
+  - Each light's card shows what it's outputting (colour and %) and who controls it: **console**
+    (Onyx or another sACN/Art-Net source), **local** (set here, or by a scene or cue), **parked**,
+    or **idle** (nothing is controlling it, so it holds its last look).
+  - **Grand master** and **Blackout** act on everything, after the merge, parks included.
+  - **Clear local** forgets every level set here and stops the cue list. Lights go back to the
+    console if it's sending, or hold their look.
+  - **Park** locks the selected lights at their level: nothing else (console, cues, Live) can
+    change them until you unpark. While a light is parked the encoders change its parked level.
+    Park only matters when something else is also trying to control the light: on a node with no
+    console running it looks no different from setting a level.
+  - **Identify** flashes a light full white for 5 s. It goes over a park without removing it.
 - **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
   its fade; **Update** records over it; **At power-up** makes it the look the node starts with
-  after a power cut.
-- **Cues:** a cue list built from scenes, each with its own fade, delay and optional follow (run
-  the next cue by itself). Big **GO** and **BACK** buttons at the top. Remember **Save cue list**.
+  after a power cut. The dots show each light's colour in the scene.
+- **Cues:** a cue list built from scenes, each with a label, fade, delay and optional follow (run
+  the next cue by itself). Big **GO** and **BACK** buttons; the space bar is GO while the tab is
+  open. **Save cue list** lights up when there are unsaved changes.
 
-The node's playback sits *under* the network: as soon as Onyx sends, Onyx is in control; when it
-stops, control comes back to the node's playback. **Release to network** stops the node's
-playback altogether.
+**Who wins.** Every source has a priority, sACN-style, and the highest wins each light: Identify
+(1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and
+local control (Live, scenes, cues: 50 by default). So out of the box the node is a backup: as
+soon as Onyx sends, Onyx is in control, and when it stops, control comes back to local, with a
+1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
+control priority** above the console's. The Sources table shows everything sending right now.
+
+**White.** The bulbs have colour LEDs and white LEDs. With R, G and B all at 0, White drives the
+white LEDs. With a colour set too, white is sent in the same command, and whether the bulb mixes
+them is being tested: **Lights > Bulb tests > LED test** shows it.
+
+**Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
+so the node sends about 16 commands a second, shared by every light that's changing. Shorter is
+faster but bulbs may miss commands. **Lights > Bulb tests > Blink test** blinks a light at a set
+rate to find where it stops keeping up.
 
 Scenes and cues are stored on the board and survive a restart.
 
@@ -70,12 +97,12 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
 | Jump to cue 3 | `.../api/cue/3/go` |
 | Scene 2 with a 3 s fade | `.../api/scene/2/go?fade=3` (leave out `fade` for the scene's own) |
-| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`all` for every light) |
+| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `all` for every light) |
 | Master to 80% | `.../api/master?value=0.8` |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` |
-| Release to network | `.../api/release` |
-| Flash light 4 | `.../api/identify/4` |
+| Clear local | `.../api/release` |
+| Identify light 4 | `.../api/identify/4` |
 
 Each scene's number is shown under its name in the Scenes tab. Once an admin
 password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
@@ -115,4 +142,4 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
 secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
-`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release`.
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear local).
