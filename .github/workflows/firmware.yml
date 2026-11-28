@@ -73,3 +73,7 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The report artifact upload assumes the workspace is under $HOME, which isn't true on
+          # this runner (HOME=/root, workspace /_work). Findings still fail the job and show in
+          # the log and job summary.
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
