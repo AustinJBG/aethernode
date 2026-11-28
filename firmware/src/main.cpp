@@ -26,10 +26,37 @@ static uint32_t hwRandom() { return esp_random(); }
 static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
 
 static std::string g_line;
+
+// Status LED (the blue LED on the DevKit; the red one is power and always on). Patterns:
+//   short blink every 2 s = running, idle
+//   steady 2 Hz blink     = scanning for unpaired bulbs
+//   fast 8 Hz flicker     = sending pairing packets to a bulb
+//   brief flash           = a light command went on air
+#ifndef AETHER_STATUS_LED
+#define AETHER_STATUS_LED 2
+#endif
+static void updateLed() {
+  static uint32_t lastSends = 0, flashUntil = 0;
+  const uint32_t now = millis();
+  const uint32_t sends = g_driver.status().sends;
+  if (sends != lastSends) {
+    lastSends = sends;
+    flashUntil = now + 40;
+  }
+  bool pairing = false;
+  for (const auto &b : g_pairing.bulbs()) pairing = pairing || b.pairing;
+  bool on;
+  if (pairing) on = (now / 62) % 2;
+  else if (g_scanner.scanning()) on = (now / 250) % 2;
+  else on = (now % 2000) < 60;
+  if (!pairing && now < flashUntil) on = !on;
+  digitalWrite(AETHER_STATUS_LED, on ? HIGH : LOW);
+}
 static uint32_t g_lastAsyncErrors = 0;
 
 void setup() {
   Serial.begin(115200);
+  pinMode(AETHER_STATUS_LED, OUTPUT);
   delay(200);
   g_log.printf("\nAetherNode %s (phase 1 protocol proof), reset reason %d\n", AETHER_FW_LABEL,
                (int)esp_reset_reason());
@@ -77,6 +104,7 @@ void loop() {
   g_console.syncPairedLights();
   g_test.tick();
   g_driver.tick();
+  updateLed();
 
   static uint32_t lastDropped = 0;
   if (g_scanner.dropped() != lastDropped) {
