@@ -45,4 +45,9 @@ bool ShowStore::saveNow(const Show &show) {
   return true;
 }
 
+void ShowStore::erase() {
+  if (mounted_) LittleFS.remove(kPath);
+  dirty_ = false;
+}
+
 }  // namespace aether

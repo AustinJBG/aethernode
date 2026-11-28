@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <deque>
 
+#include "channel_map.h"
 #include "fastcon_codec.h"
 #include "hal.h"
 #include "light_command.h"
@@ -45,6 +46,9 @@ class BrMeshDriver : public OutputDriver {
   // Queue a command for one light. force=false skips it if the light already has (or is about
   // to get) this exact state.
   void send(uint8_t lightId, const LightCommand &cmd, bool force);
+
+  // Where a light's white comes from (default: its RGB LEDs)
+  void setWhiteSource(uint8_t lightId, WhiteSource w) { white_[lightId] = w; }
 
   BrMeshTunables &tunables() { return tun_; }
   const BrMeshTunables &tunables() const { return tun_; }
@@ -92,6 +96,12 @@ class BrMeshDriver : public OutputDriver {
   BrMeshTunables tun_;
 
   std::array<Slot, 256> slots_{};
+  std::array<WhiteSource, 256> white_ = makeWhite();
+  static std::array<WhiteSource, 256> makeWhite() {
+    std::array<WhiteSource, 256> a;
+    a.fill(WhiteSource::Rgb);
+    return a;
+  }
   std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
 
   struct RawPacket {

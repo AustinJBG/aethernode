@@ -13,7 +13,7 @@ bool BrMeshDriver::begin() {
 
 void BrMeshDriver::setFixture(uint16_t id, const FixtureValues &values) {
   if (id == 0 || id > 255) return;
-  send(static_cast<uint8_t>(id), mapBrMesh5ch(values), false);
+  send(static_cast<uint8_t>(id), mapBrMesh5ch(values, white_[id]), false);
 }
 
 void BrMeshDriver::send(uint8_t lightId, const LightCommand &cmd, bool force) {

@@ -3,12 +3,16 @@
 #include <ArduinoJson.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <Update.h>
+#include <esp_task_wdt.h>
 #include <uri/UriBraces.h>
 
 #include <cmath>
 #include <string>
 
 #include "aether/version.h"
+#include "backup.h"
+#include "ota_guard.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
@@ -19,25 +23,28 @@ WebServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
 float g_master = 1.0f;
+bool g_blackout = false;
 
-// LED test: one light through colour-only, warm-only, cold-only, colour+white in one command and
-// white made from RGB, 2.5 s each, so you can see which LEDs a bulb has and whether it mixes
-constexpr uint32_t kLedStepMs = 2500;
-constexpr int kLedSteps = 5;
+// LED test: one light through each kind of command, 2 s each, so you can see which LEDs a bulb has
+// and which commands it obeys (raw commands: the light's white setting doesn't apply)
+constexpr uint32_t kLedStepMs = 2000;
+constexpr int kLedSteps = 8;
 uint8_t g_ledLight = 0;
 int g_ledStep = -1;  // -1 = not running
 uint32_t g_ledStepAt = 0;
 
 LightCommand ledTestCommand(int step) {
   switch (step) {
-    case 0: return LightCommand::color(127, 255, 0, 0);            // red, colour LEDs only
-    case 1: return LightCommand::white(127, 127, 0);               // warm white LEDs only
-    case 2: return LightCommand::white(127, 0, 127);               // cold white LEDs only
-    case 3: return LightCommand::color(127, 255, 0, 0, 127, 127);  // red and white together
+    case 0: return LightCommand::color(127, 255, 0, 0);            // red
+    case 1: return LightCommand::color(127, 0, 255, 0);            // green
+    case 2: return LightCommand::color(127, 0, 0, 255);            // blue
+    case 3: return LightCommand::white(127, 127, 0);               // warm white LEDs
+    case 4: return LightCommand::white(127, 0, 127);               // cold white LEDs
+    case 5: return LightCommand::white(127, 127, 127);             // both: the BR Mesh app's own white
+    case 6: return LightCommand::color(127, 255, 0, 0, 127, 127);  // red with white LEDs together
     default: return LightCommand::color(127, 255, 255, 255);       // white from the RGB LEDs
   }
 }
-bool g_blackout = false;
 
 // ---- helpers ---------------------------------------------------------------------------------
 
@@ -62,14 +69,26 @@ void sendOk(bool restart = false) {
 }
 
 // Every change needs the admin password or the API token, if a password is set
-bool authorised() {
+bool credentialsOk() {
   const NodeConfig &c = *g_ctx.cfg;
   if (c.adminPass.empty()) return true;
   if (!c.apiToken.empty()) {
     if (g_server.arg("token") == c.apiToken.c_str()) return true;
     if (g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str())) return true;
   }
-  if (g_server.authenticate("admin", c.adminPass.c_str())) return true;
+  return g_server.authenticate("admin", c.adminPass.c_str());
+}
+
+bool authorised() {
+  if (credentialsOk()) return true;
+  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  return false;
+}
+
+// Admin only (not the API token): backups, updates, factory reset
+bool adminOnly() {
+  const NodeConfig &c = *g_ctx.cfg;
+  if (c.adminPass.empty() || g_server.authenticate("admin", c.adminPass.c_str())) return true;
   g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
   return false;
 }
@@ -167,6 +186,9 @@ void handleStatus() {
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
+  d["resetReason"] = static_cast<int>(esp_reset_reason());  // 6/7 = watchdog
+  if (ota_guard::onTrial()) d["updateTrial"] = true;
+  if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
   const InputStats &in = g_ctx.node->stats();
   d["receiving"] = g_ctx.node->receiving();
@@ -228,6 +250,7 @@ void handleStatus() {
     o["id"] = f.lightId;
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
+    o["white"] = f.whiteLeds ? "leds" : "rgb";
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
     const int i = patch.indexOfLight(f.lightId);
@@ -285,6 +308,7 @@ void handleReboot() {
 }
 
 void handleScan() {
+  esp_task_wdt_reset();
   const int n = WiFi.scanNetworks();  // blocks for a few seconds
   JsonDocument d;
   JsonArray a = d.to<JsonArray>();
@@ -455,6 +479,87 @@ void handleLedTest() {
   sendOk();
 }
 
+// ---- system: update, backup, restore, factory reset ----------------------------------------
+
+bool g_updateAllowed = false;
+std::string g_updateError;
+
+void handleUpdateChunk() {
+  HTTPUpload &u = g_server.upload();
+  esp_task_wdt_reset();  // the whole upload runs inside one handleClient() call
+  if (u.status == UPLOAD_FILE_START) {
+    g_updateError.clear();
+    g_updateAllowed = credentialsOk();
+    if (!g_updateAllowed) return;
+    g_ctx.drv->clearQueue();
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
+      g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    g_updateError = "upload interrupted";
+  }
+}
+
+void handleUpdateDone() {
+  if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
+  if (!g_updateError.empty()) {
+    Update.abort();
+    return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
+  }
+  if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
+  if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
+  ota_guard::startTrial();
+  g_restartAt = millis() + 800;
+  sendOk(true);
+}
+
+void handleBackup() {
+  if (!adminOnly()) return;
+  Params p;
+  const std::string pw = p.str("password");
+  if (pw.size() < 6) return sendError(400, "backup password: at least 6 characters");
+  esp_task_wdt_reset();
+  const std::string b = makeBackup(*g_ctx.cfg, *g_ctx.show, pw);
+  if (b.empty()) return sendError(500, "couldn't encrypt the backup");
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(200, "application/json", b.c_str());
+}
+
+void handleRestore() {
+  if (!adminOnly()) return;
+  JsonDocument d;
+  if (deserializeJson(d, g_server.arg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
+  std::string backupJson;
+  serializeJson(d["backup"], backupJson);
+  const std::string pw = d["password"] | "";
+  NodeConfig cfg;
+  Show show;
+  std::string err;
+  esp_task_wdt_reset();
+  if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
+  *g_ctx.cfg = cfg;
+  *g_ctx.show = show;
+  g_ctx.store->saveNow(cfg);
+  g_ctx.showStore->saveNow(show);
+  g_restartAt = millis() + 1000;
+  sendOk(true);
+}
+
+void handleFactoryReset() {
+  if (!adminOnly()) return;
+  Params p;
+  if (p.str("confirm") != "RESET") return sendError(400, "send confirm=RESET");
+  g_ctx.store->erase();
+  g_ctx.showStore->erase();
+  g_ctx.store->markClean();
+  g_restartAt = millis() + 800;
+  sendOk(true);
+}
+
 // ---- show editing ----------------------------------------------------------------------------
 
 void handleGetShow() {
@@ -558,6 +663,10 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
+  g_server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
+  g_server.on("/api/backup", HTTP_POST, handleBackup);
+  g_server.on("/api/restore", HTTP_POST, handleRestore);
+  g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
   g_server.onNotFound(handleNotFound);
   g_server.begin();
 }

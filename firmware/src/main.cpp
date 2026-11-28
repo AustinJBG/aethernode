@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <esp_mac.h>
+#include <esp_task_wdt.h>
 
 #include <cstring>
 #include <string>
@@ -24,6 +25,7 @@
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
 #include "net.h"
+#include "ota_guard.h"
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
@@ -78,6 +80,8 @@ static void configChanged() {
   g_console.setLightIds(lightIds(g_cfg));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_driver.tunables().advDurationMs = g_cfg.sendMs;
+  for (const FixtureConfig &f : g_cfg.fixtures)
+    g_driver.setWhiteSource(f.lightId, f.whiteLeds ? WhiteSource::Leds : WhiteSource::Rgb);
   g_store.markDirty(millis());
   g_configVersion++;
 }
@@ -311,6 +315,7 @@ static bool nodeCommand(const std::string &line) {
 
 void setup() {
   Serial.begin(115200);
+  ota_guard::onBoot();  // after a failed update: back to the previous firmware
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
@@ -359,6 +364,7 @@ void setup() {
 }
 
 void loop() {
+  ota_guard::loop(millis());
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {

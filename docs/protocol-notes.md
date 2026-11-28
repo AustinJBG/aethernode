@@ -12,6 +12,11 @@ What we've learned about the protocol and its timing. Facts only; sources in bra
 - Light data: `00` = off; `80|bri` = on keeping colour; `80|bri, B, R, G, warm, cold` = colour or
   white. Brightness is 0–127; colour byte order is blue, red, green.
 - White mode payload `ff 00 00 00 7f 7f` was captured from the app (esphome-fastcon).
+- **Tested 2026-11-28 on light C-2 (LED test):** red, green and blue work, and white made from RGB
+  works. Warm-only, cold-only and the app's warm+cold white did nothing, and a colour command with
+  the warm/cold bytes non-zero was dropped completely (the light kept its last colour). So this
+  bulb is RGB only, or its white needs a command we don't know. The node now makes white from RGB
+  unless a light is set to use its white LEDs.
 - Sequence number counts 0..254 then wraps to 1. Repeats of the same value reuse the same packet.
 - **Open question:** esphome-fastcon declares the manufacturer-data AD length as payload + 2 (0x1A),
   one less than the strict BLE length (payload + 3, 0x1B). A capture of the app's packets shows

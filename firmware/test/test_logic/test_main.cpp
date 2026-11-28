@@ -39,6 +39,15 @@ void test_map_white_mixes_into_colour() {
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) != LightCommand::color(127, 255, 0, 0));
 }
 
+void test_map_white_from_rgb() {
+  const auto R = WhiteSource::Rgb;
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255), R) == LightCommand::color(127, 255, 255, 255));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 128), R) == LightCommand::color(127, 128, 128, 128));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0), R) == LightCommand::color(127, 255, 0, 0));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128), R) == LightCommand::color(127, 228, 128, 178));  // pastel
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(0, 0, 0, 0, 255), R) == LightCommand::off());
+}
+
 void test_map_white_only() {
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255)) == LightCommand::white(127));
   // dimmer x white
@@ -171,6 +180,7 @@ int main(int, char **) {
   RUN_TEST(test_map_color_and_brightness);
   RUN_TEST(test_map_white_only);
   RUN_TEST(test_map_white_mixes_into_colour);
+  RUN_TEST(test_map_white_from_rgb);
   RUN_TEST(test_parse_mesh_key);
   RUN_TEST(test_parse_targets);
   RUN_TEST(test_console_needs_key_and_never_prints_it);

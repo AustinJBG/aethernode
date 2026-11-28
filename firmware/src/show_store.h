@@ -11,6 +11,7 @@ class ShowStore {
   bool begin();  // mounts the filesystem (formats it on first use)
   bool load(Show &show);
   bool saveNow(const Show &show);
+  void erase();  // factory reset: removes the stored show
   void markDirty(uint32_t nowMs) {
     dirty_ = true;
     dirtyAt_ = nowMs;

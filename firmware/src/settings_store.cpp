@@ -42,6 +42,15 @@ bool SettingsStore::saveNow(const NodeConfig &cfg) {
   return ok;
 }
 
+void SettingsStore::erase() {
+  Preferences p;
+  if (p.begin(kNamespace, false)) {
+    p.clear();
+    p.end();
+  }
+  dirty_ = false;
+}
+
 void SettingsStore::loop(const NodeConfig &cfg, uint32_t now, uint32_t quietMs) {
   if (dirty_ && now - dirtyAt_ >= quietMs) saveNow(cfg);
 }

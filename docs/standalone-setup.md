@@ -49,8 +49,8 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
 
 - **Live** works like a console's programmer. Tap lights to select them (tap again to deselect,
   **All** / **None**), then set them with the encoders: **Intensity**, **Red**, **Green**, **Blue**
-  and **White**, each with a fader, a level in %, **-**/**+** buttons and the mouse wheel (fine
-  steps; Shift for coarse). **Colour picker** mode swaps the R/G/B encoders for a picker that sets
+  and **White**, each with a fader, a value box, **-**/**+** buttons and the mouse wheel (fine
+  steps; Shift for coarse). The **% / 0-255** toggle shows levels as percent or DMX values. **Colour picker** mode swaps the R/G/B encoders for a picker that sets
   the same values, so the two always agree. Swatches, **Full** and **Out** are shortcuts.
   - Each light's card shows what it's outputting (colour and %) and who controls it: **console**
     (Onyx or another sACN/Art-Net source), **local** (set here, or by a scene or cue), **parked**,
@@ -77,9 +77,13 @@ soon as Onyx sends, Onyx is in control, and when it stops, control comes back to
 1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
 control priority** above the console's. The Sources table shows everything sending right now.
 
-**White.** The bulbs have colour LEDs and white LEDs. With R, G and B all at 0, White drives the
-white LEDs. With a colour set too, white is sent in the same command, and whether the bulb mixes
-them is being tested: **Lights > Bulb tests > LED test** shows it.
+**White.** Each light's **White from** setting (Lights tab) says where white comes from:
+
+- **RGB LEDs** (the default): white is mixed from red, green and blue. White alone gives white;
+  with a colour it pales it toward pastel. Works on every bulb.
+- **White LEDs**: the bulb's own white LEDs. The first bulb tested (C-2) ignores every white-LED
+  command and drops any command that carries one, colour included, so only use this for a bulb
+  the **LED test** shows lighting up on steps 4 to 6.
 
 **Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
 so the node sends about 16 commands a second, shared by every light that's changing. Shorter is
@@ -88,7 +92,24 @@ rate to find where it stops keeping up.
 
 Scenes and cues are stored on the board and survive a restart.
 
-## 5. Companion
+## 5. Firmware, backup and reset (Setup tab)
+
+- **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it. If the new
+  firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
+  previous firmware by itself. Lights hold their look while it restarts.
+- **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
+  the settings, lights, scenes and cues; the mesh key and passwords inside are encrypted with that
+  password. Keep a backup of every node, and the password.
+- **Restore:** choose a backup file, type its password, tap **Restore**. It replaces everything on
+  the node and restarts it: a spare node takes over without re-pairing any bulb.
+- **Factory reset** erases everything, mesh key included, after you type RESET. Bulbs paired to
+  that key would need resetting and pairing again, so download a backup first.
+- A **watchdog** restarts the node by itself if it ever freezes for 10 seconds.
+
+Updates, backups, restores and factory reset need the admin password once one is set (the API
+token isn't enough).
+
+## 6. Companion
 
 Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 
@@ -108,7 +129,7 @@ Each scene's number is shown under its name in the Scenes tab. Once an admin
 password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
 OSC isn't built yet.
 
-## 6. Onyx
+## 7. Onyx
 
 - Output **sACN** to the node's IP (unicast), on the node's universe (1 unless you changed it
   under **Input**). Art-Net also works: Onyx's Art-Net universe 0 is the node's universe 1.

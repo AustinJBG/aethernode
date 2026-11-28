@@ -13,6 +13,8 @@ class SettingsStore {
   // unreadable; cfg is left at its defaults then, and `corrupt` says which.
   bool load(NodeConfig &cfg, bool &corrupt);
   bool saveNow(const NodeConfig &cfg);
+  // Factory reset: removes the stored settings (next boot starts from defaults)
+  void erase();
 
   void markDirty(uint32_t nowMs) {
     dirty_ = true;
