@@ -25,6 +25,7 @@
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
+#include "sidus_test.h"
 #include "net.h"
 #include "ota_guard.h"
 #include "settings_store.h"
@@ -356,6 +357,7 @@ void setup() {
   g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
 
   const bool ok = g_driver.begin();
+  if (ok) sidus::begin(g_adv);
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
@@ -404,7 +406,7 @@ void loop() {
     if (c == '\r' || c == '\n') {
       if (!g_line.empty()) {
         g_log.write("\n");
-        if (!nodeCommand(g_line)) g_console.handleLine(g_line);
+        if (!nodeCommand(g_line) && !sidus::command(g_line)) g_console.handleLine(g_line);
         g_line.clear();
         g_log.write("> ");
       }
@@ -466,7 +468,7 @@ void loop() {
   g_playback.tick();
   g_node.tick();
   g_test.tick();
-  g_driver.tick();
+  if (sidus::loop()) g_driver.tick();  // the Sidus test has the radio otherwise
   g_web.loop();
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);

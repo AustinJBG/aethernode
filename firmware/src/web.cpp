@@ -19,6 +19,7 @@
 #include "aether/version.h"
 #include "backup.h"
 #include "ota_guard.h"
+#include "sidus_test.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
@@ -554,6 +555,14 @@ void handleRelease() {
   sendOk();
 }
 
+// Sidus Mesh test: POST /api/sidus?cmd=... runs a "sidus" command, GET returns the recent output
+void handleSidusGet() { g_server.send(200, "text/plain", sidus::output().c_str()); }
+void handleSidusPost() {
+  if (!authorised()) return;
+  sidus::command(std::string("sidus ") + g_server.arg("cmd").c_str());
+  sendOk();
+}
+
 void handleIdentify() {
   if (!authorised()) return;
   Params p;
@@ -922,6 +931,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on(UriBraces("/api/unpark/{}"), HTTP_POST, handleUnpark);
   g_server.on("/api/release", HTTP_POST, handleRelease);
   g_server.on("/api/identify", HTTP_POST, handleIdentify);
+  g_server.on("/api/sidus", HTTP_GET, handleSidusGet);
+  g_server.on("/api/sidus", HTTP_POST, handleSidusPost);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
