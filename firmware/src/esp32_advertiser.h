@@ -1,4 +1,4 @@
-// ESP32 Bluedroid implementation of aether::Advertiser (raw, non-connectable advertising).
+// ESP32 implementation of aether::Advertiser (raw, non-connectable advertising) over HCI.
 #pragma once
 
 #include "aether/hal.h"
@@ -13,7 +13,7 @@ class Esp32Advertiser : public Advertiser {
   bool setTxPower(int level) override;
   int txPower() const override { return txLevel_; }
 
-  // Errors the controller reported asynchronously (the API calls can still return OK)
+  // Commands the controller answered with an error status
   static volatile uint32_t asyncErrors;
 
  private:

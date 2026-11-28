@@ -1,70 +1,52 @@
 #include "esp32_advertiser.h"
 
 #include <Arduino.h>
-#include <esp32-hal-bt.h>
 #include <esp_bt.h>
-#include <esp_bt_main.h>
-#include <esp_gap_ble_api.h>
 
-#include "esp32_scanner.h"
+#include "esp32_hci.h"
 
 namespace aether {
 
 volatile uint32_t Esp32Advertiser::asyncErrors = 0;
 
-static void gapHandler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
-  Esp32Scanner::onGapEvent(event, param);
-  switch (event) {
-    case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
-      if (param->adv_data_raw_cmpl.status != ESP_BT_STATUS_SUCCESS) Esp32Advertiser::asyncErrors++;
-      break;
-    case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
-      if (param->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) Esp32Advertiser::asyncErrors++;
-      break;
-    case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
-      if (param->adv_stop_cmpl.status != ESP_BT_STATUS_SUCCESS) Esp32Advertiser::asyncErrors++;
-      break;
-    default:
-      break;
-  }
-}
+bool Esp32Advertiser::begin() { return hci::begin(); }
 
-bool Esp32Advertiser::begin() {
-  // BLE only. Arduino's BLE library starts the controller in dual mode (Classic + BLE); we never use
-  // Classic, so its memory goes back to the heap, where Wi-Fi and the web server need it.
-  // (btStarted() also keeps the core's Bluetooth support linked in, so the Arduino start-up code
-  // doesn't free all Bluetooth memory before we get here.)
-  if (!btStarted()) esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
-  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
-    esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    cfg.mode = ESP_BT_MODE_BLE;
-    if (esp_bt_controller_init(&cfg) != ESP_OK) return false;
-  }
-  if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED &&
-      esp_bt_controller_enable(ESP_BT_MODE_BLE) != ESP_OK)
-    return false;
-  if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED && esp_bluedroid_init() != ESP_OK) return false;
-  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED && esp_bluedroid_enable() != ESP_OK) return false;
-  return esp_ble_gap_register_callback(gapHandler) == ESP_OK;
-}
-
+// Advertising is always off here (stop() runs between commands), so the parameters can be set
+// every time, as Bluedroid did.
 bool Esp32Advertiser::start(const uint8_t *advData, size_t len, const AdvParams &params) {
-  esp_ble_adv_params_t p = {};
-  p.adv_int_min = params.intervalMin;
-  p.adv_int_max = params.intervalMax;
-  p.adv_type = ADV_TYPE_NONCONN_IND;
-  p.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
-  p.channel_map = ADV_CHNL_ALL;
-  p.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
-
-  if (esp_ble_gap_config_adv_data_raw(const_cast<uint8_t *>(advData), len) != ESP_OK) return false;
-  if (esp_ble_gap_start_advertising(&p) != ESP_OK) return false;
+  if (len > 31) return false;
+  if (advertising_) stop();
+  const uint8_t p[15] = {
+      static_cast<uint8_t>(params.intervalMin), static_cast<uint8_t>(params.intervalMin >> 8),
+      static_cast<uint8_t>(params.intervalMax), static_cast<uint8_t>(params.intervalMax >> 8),
+      0x03,                    // ADV_NONCONN_IND
+      0x00,                    // own address: public
+      0x00, 0, 0, 0, 0, 0, 0,  // peer address (unused)
+      0x07,                    // all three channels
+      0x00,                    // no filter
+  };
+  int st = hci::command(hci::kLeSetAdvParams, p, sizeof(p));
+  if (st >= 0x100) return false;
+  if (st) asyncErrors++;
+  uint8_t d[32] = {0};
+  d[0] = static_cast<uint8_t>(len);
+  memcpy(d + 1, advData, len);
+  st = hci::command(hci::kLeSetAdvData, d, sizeof(d));
+  if (st >= 0x100) return false;
+  if (st) asyncErrors++;
+  const uint8_t on = 1;
+  st = hci::command(hci::kLeSetAdvEnable, &on, 1);
+  if (st >= 0x100) return false;
+  if (st) asyncErrors++;
   advertising_ = true;
   return true;
 }
 
 void Esp32Advertiser::stop() {
-  if (advertising_) esp_ble_gap_stop_advertising();
+  if (!advertising_) return;
+  const uint8_t off = 0;
+  const int st = hci::command(hci::kLeSetAdvEnable, &off, 1);
+  if (st && st < 0x100) asyncErrors++;
   advertising_ = false;
 }
 

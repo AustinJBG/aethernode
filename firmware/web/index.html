@@ -87,6 +87,15 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
 .rail{position:sticky;top:76px}
 @media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
+/* Show mode: run the show, nothing to edit */
+body.run nav{display:none}body.run .tab{display:none!important}body.run #t-run{display:block!important}
+.run{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}.run-side{display:grid;gap:16px;position:sticky;top:76px}
+.run-main{display:grid;gap:16px}.run-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.rl-n{display:grid;grid-template-columns:44px 1fr;gap:4px 10px;margin:2px 0 14px;align-items:baseline}.rl-n b{font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl-n span:last-child{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.run-looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.run-looks .btn{height:64px;font-size:16px;font-weight:600;white-space:normal;line-height:1.2}
+@media(max-width:900px){.run{grid-template-columns:1fr}.run-side{position:static}}
+@media(max-width:520px){.run-looks{grid-template-columns:1fr 1fr}}
 .gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
 .sel-n{font:600 12px var(--mono);color:var(--acc)}
 .sw{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.sw button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;font:700 10px var(--mono);color:#3a2a00}
@@ -145,9 +154,13 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
 <header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
 <nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
-<div id="flags"></div><button id="ver" title="What's new">v-</button></header>
+<div id="flags"></div><button id="runBtn" class="btn sm" title="Show mode: just GO, looks, master and blackout, nothing to edit">Show mode</button><button id="ver" title="What's new">v-</button></header>
 <main>
 
+<div class="tab" id="t-run"><div class="run"><div class="run-side" id="runSide"></div>
+<div class="run-main"><div class="run-lists" id="runLists"></div>
+<div class="pn" id="runLooksPn"><div class="ph"><h2>Looks</h2><span class="sp"></span><span class="faint small">tap to recall with its fade</span></div><div class="run-looks" id="runLooks"></div></div>
+<p class="tips">Show mode: GO and BACK for every cue list, the looks, master and blackout. Space is GO for the first list. Nothing can be edited or recorded here; leave show mode to program.</p></div></div></div>
 <div class="tab on" id="t-live"><div class="live">
 <div class="rail">
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
@@ -231,7 +244,8 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
 <label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
-<p class="tips">Saved in this browser.</p></div>
+<label class="f">Fader scroll</label><span class="seg" id="wheels"><button data-w="up">Wheel up raises</button><button data-w="flip">Wheel up lowers</button></span>
+<p class="tips">Saved in this browser. Fader scroll applies to every fader and encoder; Shift+wheel takes bigger steps.</p></div>
 <div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
 <label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
 <p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
@@ -250,6 +264,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
 <div class="pn"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
+<p class="tips">Built-in name: <b id="builtIn"></b>. It comes from the board and never changes, even after a factory reset, so it's the one to put on the label.</p>
 <label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
@@ -305,11 +320,17 @@ $('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span
 function showProg(){Q('.enc[data-c]').forEach(e=>{const v=prog[IX[e.dataset.c]];e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=toU(v)});
  $('picker').value=hex([prog[1],prog[2],prog[3]])}
 function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel({[c]:v},0.1)}
+// One wheel rule for every fader: wheel up raises it, wheel down lowers it (or the other way
+// round with Setup > Appearance > Fader scroll). Shift+wheel (coarse) arrives as a sideways
+// scroll in most browsers, so read deltaX then; plain sideways swipes are ignored.
+function wheelDir(ev){const d=ev.shiftKey&&!ev.deltaY?ev.deltaX:ev.deltaY;const v=d<0?1:d>0?-1:0;return localStorage.wheel=='flip'?-v:v}
+function wheelRange(r,ev,coarse){const d=wheelDir(ev);if(!d)return;const st=+r.step||1;
+ r.value=Math.max(+r.min,Math.min(+r.max,+r.value+d*(ev.shiftKey?coarse:st)));r.dispatchEvent(new Event('input'))}
 Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
  e.querySelector('[type=range]').oninput=ev=>setCh(c,+ev.target.value);
  e.querySelector('[type=number]').onchange=ev=>setCh(c,fromU(+ev.target.value));
  e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
- e.addEventListener('wheel',ev=>{ev.preventDefault();setCh(c,prog[IX[c]]+(ev.deltaY<0?1:-1)*(ev.shiftKey?13:1))},{passive:false})});
+ e.addEventListener('wheel',ev=>{ev.preventDefault();const d=wheelDir(ev);if(d)setCh(c,prog[IX[c]]+d*(ev.shiftKey?13:1))},{passive:false})});
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
@@ -387,7 +408,7 @@ function renderSubs(){const g=groups();$('subsPn').style.display=g.length?'':'no
  if(key!=subsKey){subsKey=key;$('subs').innerHTML=g.map(x=>'<div class="enc" data-g="'+x.id+'"><span class="l" title="'+esc(x.name)+'">'+esc(x.name)+'</span><input type="range" min="0" max="100" value="100"><b class="num">100</b></div>').join('');
   Q('#subs .enc').forEach(e=>{const id=e.dataset.g,r=e.querySelector('input'),b=e.querySelector('b');
    r.oninput=()=>{b.textContent=r.value;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
-   e.addEventListener('wheel',ev=>{ev.preventDefault();r.value=Math.max(0,Math.min(100,+r.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));r.oninput()},{passive:false})})}
+   e.addEventListener('wheel',ev=>{ev.preventDefault();wheelRange(r,ev,10)},{passive:false})})}
  const lv=st&&st.groupMasters||[];Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r)return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
 function subsFull(){groups().forEach(x=>api('/api/group/'+x.id+'/master',{value:1}));setTimeout(tick,300)}
 function fxTargets(){const cur=$('fxOn').value,o=[['sel','Selected lights'],['all','All lights'],...groups().map(x=>['g'+x.id,x.name])];
@@ -401,7 +422,7 @@ function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.disp
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
 function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
-$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();const m=$('master');m.value=Math.max(0,Math.min(100,+m.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));m.dispatchEvent(new Event('input'))},{passive:false});
+$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();wheelRange($('master'),ev,10)},{passive:false});
 function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
@@ -415,7 +436,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
 // ---- scenes ----
-async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists()}
+async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
@@ -494,7 +515,7 @@ let listsKey='';
 function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.lists||[]).map(l=>[l.id,l.cue]));if(k!=listsKey){listsKey=k;renderLists()}
  const pb=Object.assign({},listNow(),{fading:st.playback.fading}),c=pb.cue,lab=i=>{const x=show&&CL().cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
  $('cueCur').textContent=c?lab(c):'-';$('cueNext').textContent=c<pb.cues?lab(c+1):pb.cues?'end of list':'-';$('cueState').textContent=pb.waiting?'delay':pb.fading?'fading':c?'complete':pb.cues?'ready':'no cues';markCue()}
-document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!document.body.classList.contains('run')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
 // ---- lights tab ----
 let lightsKey='';
 function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
@@ -543,6 +564,9 @@ async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGro
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
 function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms';const s=cfg?cfg.sendMs:v;Q('.sendMs').forEach(e=>e.textContent=s);Q('.maxRate').forEach(e=>e.textContent=Math.floor(1000/(s+10)/2))}
 $('sendMs').oninput=sendMsShow;
+$('sendMs').addEventListener('wheel',ev=>{ev.preventDefault();wheelRange($('sendMs'),ev,20)},{passive:false});
+function setWheel(w){localStorage.wheel=w;Q('#wheels button').forEach(b=>b.classList.toggle('on',b.dataset.w==w))}
+Q('#wheels button').forEach(b=>b.onclick=()=>setWheel(b.dataset.w));setWheel(localStorage.wheel||'up');
 async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json(),s=$('ssid'),cur=s.value;
  s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
 const TZ=[['UTC0','UTC'],['GMT0BST,M3.5.0/1,M10.5.0','London, Dublin, Lisbon'],['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Paris, Berlin)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Athens, Kyiv)'],
@@ -575,7 +599,7 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';
@@ -590,6 +614,33 @@ $('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('
   '<span class="grow"></span><span class="faint small">'+esc(new Date(r.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}))+'</span></div><ul class="cl">'+
   r.entries.map((e,i)=>({e,i})).sort((a,b)=>CLO.indexOf(a.e.type)-CLO.indexOf(b.e.type)||a.i-b.i).map(({e})=>'<li><button class="cl-e"'+(e.detail?' aria-expanded="false" onclick="clToggle(this)"':' disabled')+'><span class="cl-b cl-'+esc(e.type)+'">'+(CLT[e.type]||esc(e.type))+'</span><span class="cl-t">'+esc(e.title)+'</span>'+(e.detail?'<span class="cl-c">+</span>':'')+'</button>'+(e.detail?'<p class="cl-d" hidden>'+esc(e.detail)+'</p>':'')+'</li>').join('')+'</ul></section>').join('');$('clAll').textContent='Expand all'}
  catch(e){$('logBody').textContent='Could not load the changelog.'}};
+// ---- show mode ----
+// Moves the Output and Submasters panels into the show view (same controls, no copies) and
+// back on the way out.
+let runKey='';
+function runMode(on){const b=document.body;if(b.classList.contains('run')==on&&runKey)return;b.classList.toggle('run',on);localStorage.run=on?'1':'';
+ const out=$('master').closest('.pn'),subs=$('subsPn'),rail=$('prog').parentNode;
+ if(on){$('runSide').append(out,subs)}else{rail.prepend(out,subs)}
+ $('runBtn').textContent=on?'Exit show':'Show mode';$('runBtn').classList.toggle('pri',on);runKey='';renderRun()}
+$('runBtn').onclick=async()=>{if(!document.body.classList.contains('run'))return runMode(true);
+ if(await ask('Leave show mode?','Back to programming: every tab, editing and recording.',{ok:'Leave'}))runMode(false)};
+function runGo(l){api('/api/list/'+l+'/go').then(tick)}
+function runBack(l){api('/api/list/'+l+'/back').then(tick)}
+function renderRun(){if(!document.body.classList.contains('run')||!show||!st)return;
+ const lists=show.lists.filter(l=>l.cues.length),k=JSON.stringify([lists.map(l=>[l.id,l.name]),show.scenes.map(x=>[x.id,x.name])]);
+ if(k!=runKey){runKey=k;
+  $('runLists').innerHTML=lists.length?lists.map(l=>'<div class="pn" data-l="'+l.id+'"><div class="ph"><h2>'+esc(l.name)+'</h2><span class="sp"></span><span class="chip" data-s></span></div>'+
+   '<div class="rl-n"><span class="faint small">NOW</span><b data-n>-</b><span class="faint small">NEXT</span><span data-x>-</span></div>'+
+   '<div class="go"><button class="btn" onclick="runBack('+l.id+')">BACK</button><button class="btn pri" onclick="runGo('+l.id+')">GO</button></div></div>').join('')
+   :'<div class="pn"><p class="empty">No cues yet. Leave show mode and record some on the Cues tab.</p></div>';
+  $('runLooksPn').style.display=show.scenes.length?'':'none';
+  $('runLooks').innerHTML=show.scenes.map(x=>'<button class="btn" onclick="api(\'/api/scene/'+x.id+'/go\').then(tick)">'+esc(x.name||'Look '+x.id)+'</button>').join('')}
+ const pb=st.playback.lists||[];
+ Q('#runLists [data-l]').forEach(e=>{const id=+e.dataset.l,l=show.lists.find(x=>x.id==id),p=pb.find(x=>x.id==id)||{cue:0,cues:l.cues.length},c=p.cue,n=l.cues.length,
+  lab=i=>{const x=l.cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
+  e.querySelector('[data-n]').textContent=c?lab(c):'-';e.querySelector('[data-x]').textContent=c<n?lab(c+1):n?'end of list':'-';
+  const sEl=e.querySelector('[data-s]'),busy=p.waiting||(id==1&&st.playback.fading);sEl.textContent=p.waiting?'delay':id==1&&st.playback.fading?'fading':c?c+' of '+n:'ready';sEl.className='chip'+(busy?' warn':c?' ok':'')})}
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&document.body.classList.contains('run')&&!$('ask').open&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();const l=show&&show.lists.find(x=>x.cues.length);if(l)runGo(l.id)}});
 // ---- poll ----
 async function tick(){try{await paint(await (await fetch('/api/status')).json())}catch(e){if(!wsOk)$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
 // Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
@@ -601,7 +652,7 @@ let painting=false;
 async function paint(s){if(painting)return;painting=true;try{st=s;
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
- flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();
+ flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();renderRun();
 }finally{painting=false}}
-setMode(mode);setUnits(units);dirty(false);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
+setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
 </script></body></html>

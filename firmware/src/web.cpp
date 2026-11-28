@@ -6,6 +6,7 @@
 #include <Update.h>
 #include <esp_task_wdt.h>
 #include <time.h>
+#include <esp_mac.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
 #include <uri/UriBraces.h>
@@ -181,6 +182,15 @@ void showChanged() { g_ctx.showStore->markDirty(millis()); }
 void buildStatus(JsonDocument &d) {
   const NodeConfig &c = *g_ctx.cfg;
   d["name"] = c.name;
+  {
+    // Built-in name: what the node is called out of the box, from its MAC. It never changes,
+    // so it's the one to put on the label.
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char b[24];
+    snprintf(b, sizeof(b), "aethernode-%02x%02x", mac[4], mac[5]);
+    d["builtIn"] = b;
+  }
   d["firmware"] = AETHER_FW_LABEL;
   d["mode"] = g_ctx.net->modeName();
   d["ip"] = g_ctx.net->ip().toString();

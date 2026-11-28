@@ -1,7 +1,5 @@
-// ESP32 Bluedroid implementation of aether::Scanner: passive scan, FastCon advertisements only.
+// ESP32 implementation of aether::Scanner over HCI: passive scan, FastCon advertisements only.
 #pragma once
-
-#include <esp_gap_ble_api.h>
 
 #include "aether/hal.h"
 
@@ -18,10 +16,8 @@ class Esp32Scanner : public Scanner {
   uint32_t fastconHeard() const override { return fastcon_; }
   int startStatus() const override { return startStatus_; }
 
-  // Called from the shared GAP handler (Bluetooth task)
-  static void onGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param);
-
  private:
+  static void onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t len);
   static volatile bool want_;
   static volatile uint32_t dropped_;
   static volatile uint32_t reports_;
