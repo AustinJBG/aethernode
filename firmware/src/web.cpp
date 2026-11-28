@@ -21,6 +21,7 @@
 #include "cluster_link.h"
 #include "ota_guard.h"
 #include "sidus_mesh.h"
+#include "wifi_trial.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
@@ -402,6 +403,12 @@ void buildStatus(JsonDocument &d) {
       if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
       if (g_ctx.playback->inProgrammer(f.lightId)) o["prog"] = true;
     }
+  }
+  if (wifi_trial::state() != wifi_trial::State::None) {
+    static const char *const kTrial[] = {"", "trying", "joined", "reverted"};
+    JsonObject wt = d["wifiTrial"].to<JsonObject>();
+    wt["state"] = kTrial[static_cast<int>(wifi_trial::state())];
+    wt["ssid"] = wifi_trial::ssid();
   }
   {
     JsonObject pr2 = d["programmer"].to<JsonObject>();
@@ -788,6 +795,22 @@ void handleClusterJoin() {
   g_ctx.store->saveNow(next);
   if (restart) g_restartAt = millis() + 1500;
   sendOk(restart);
+}
+
+// POST /api/wifi/try {"ssid","pass"}: restart onto this network, going back to the current one by
+// itself if it isn't joined in 90 s. Sent to every member when a cluster moves network.
+void handleWifiTry() {
+  addCors();
+  if (!adminOnly()) return;
+  Params p;
+  std::string err;
+  NodeConfig next = *g_ctx.cfg;
+  if (!wifi_trial::start(next, p.str("ssid"), p.str("pass"), err)) return sendError(400, err);
+  *g_ctx.cfg = next;
+  g_ctx.store->saveNow(next);
+  if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
+  g_restartAt = millis() + 1500;
+  sendOk(true);
 }
 
 void handleClusterLeave() {
@@ -1209,6 +1232,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);
   g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);
+  g_server.on("/api/wifi/try", HTTP_POST, handleWifiTry);
+  g_server.on("/api/wifi/try", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);

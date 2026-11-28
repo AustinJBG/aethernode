@@ -34,6 +34,7 @@
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
+#include "wifi_trial.h"
 
 using namespace aether;
 
@@ -480,6 +481,10 @@ void setup() {
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
+  wifi_trial::onBoot();
+  if (wifi_trial::state() == wifi_trial::State::Trying)
+    g_log.printf("Wi-Fi: trying %s; back to the old network if it isn't joined in %lu s\n", wifi_trial::ssid().c_str(),
+                 (unsigned long)(wifi_trial::kTryMs / 1000));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
   const bool imported = ok && importTestLight();
@@ -585,6 +590,21 @@ void loop() {
   if (g_pairingMode && static_cast<int32_t>(now - g_pairingUntil) >= 0) setPairingMode(false);
 
   g_net.loop();
+  switch (wifi_trial::loop(g_cfg, WiFi.status() == WL_CONNECTED, now)) {
+    case 1:
+      g_log.printf("Wi-Fi: joined %s, keeping it\n", wifi_trial::ssid().c_str());
+      if (!g_cfg.clusterName.empty()) g_cfg.clusterChannel = cluster_link::wifiChannel();  // the cluster moved with it
+      g_store.saveNow(g_cfg);
+      break;
+    case -1:
+      g_log.printf("WARN Wi-Fi: couldn't join %s, going back to the old network\n", wifi_trial::ssid().c_str());
+      g_store.saveNow(g_cfg);
+      delay(300);
+      ESP.restart();
+      break;
+    default:
+      break;
+  }
   if (g_net.generation() != g_netGen) {
     g_netGen = g_net.generation();
     restartUdp();

@@ -16,6 +16,11 @@
           "detail": "In a cluster, each node's universe, start address, sACN/Art-Net/OSC settings, local priority and time zone are its own, so a change on one node can't cut another off what it listens to. Lights, groups, looks, cues, schedule and output settings are still shared."
         },
         {
+          "type": "added",
+          "title": "Move a whole cluster to another Wi-Fi",
+          "detail": "Setup > Network > Use on every member moves every member of the cluster to the network chosen there, this node last. Each tries it and goes back to its old network by itself if it can't join within 90 seconds, so a wrong password can't strand any node. Companion and scripts: /api/wifi/try."
+        },
+        {
           "type": "changed",
           "title": "Nodes list",
           "detail": "Nodes not in a cluster are marked standalone, and Open opens the node in a new tab."

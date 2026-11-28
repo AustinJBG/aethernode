@@ -26,6 +26,8 @@
 // Cluster:  POST /api/cluster/create {name}, GET /api/cluster/invite (admin, this page only),
 //            POST /api/cluster/join {name,key,channel} (from a member's page), POST /api/cluster/leave.
 //            Status "cluster": members, leader, version, synced. See cluster_link.h.
+//            POST /api/wifi/try {ssid,pass}: move to another Wi-Fi, back to the old one by itself
+//            if it isn't joined in 90 s (the page sends it to every member). Status "wifiTrial".
 // Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
 //            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token

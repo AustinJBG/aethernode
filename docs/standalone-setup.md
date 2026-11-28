@@ -189,7 +189,10 @@ the run stops at the first node that fails. If the nodes have an admin password 
 settings, so a change on any one of them reaches the others within a few seconds (the newest
 change wins), and any member's page controls every light. Each keeps its own name, network,
 passwords, inputs (universe, sACN/Art-Net/OSC), sources and clock, so a change there can't cut
-another node off.
+another node off. Every member must still be on the same Wi-Fi network: to move the cluster to
+another one, pick it (and its password) in **Setup > Network** on any member and tap **Use on every
+member**. Each node restarts onto it, this one last; one that can't join it within 90 s goes back
+to its old network by itself.
 
 1. On one node, **Setup > Nodes > Cluster**: type a name and tap **Create**. Its lights and show
    become the cluster's.

@@ -283,7 +283,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
-<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button></div><p class="tips">Saving network settings restarts the node.</p></div>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><p class="tips">Saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself.</p></div>
 <div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
@@ -627,6 +627,19 @@ $('tzPick').onchange=()=>{if($('tzPick').value)$('tz').value=$('tzPick').value};
 $('tz').oninput=()=>{$('tzPick').value=TZ.some(t=>t[0]==$('tz').value)?$('tz').value:''};
 function saveClock(){saveCfg({tz:$('tz').value.trim(),ntp:$('ntp').value.trim()})}
 function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked,osc:$('osc').checked,oscPort:+$('oscPort').value})}
+// Moves every cluster member to the Wi-Fi chosen here, this node last. Each goes back to its old
+// network by itself if it can't join the new one in 90 s.
+async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wifiPass').value;if(!c)return;if(!ssid)return note('Choose a Wi-Fi network');
+ let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
+ const ms=d.nodes.filter(n=>n.cluster==c.name);
+ if(!await ask('Move all '+(ms.length+1)+' members of '+c.name+' to '+ssid+'?','Each node restarts onto '+ssid+(pass?'':' (no password: an open network)')+'. One that can\'t join it within 90 s goes back to its current network by itself, so a wrong password can\'t strand it. This node goes last; reconnect to it on the new network afterwards.',{ok:'Move all'}))return;
+ const body=JSON.stringify({ssid,pass});let auth=null,moved=[],failed=[];
+ for(let i=0;i<ms.length;i++){const n=ms[i];let r,j={};
+  try{r=await fetch('http://'+n.ip+'/api/wifi/try',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},auth?{Authorization:auth}:{}),body});j=await r.json().catch(()=>({}))}catch(e){failed.push(n.name+" (didn't answer)");continue}
+  if(r.status==401||r.status==403){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this change only.',password:true,max:64});if(pw==null){failed.push(n.name+' (skipped)');continue}auth='Basic '+btoa('admin:'+pw);i--;continue}
+  r.ok?moved.push(n.name):failed.push(n.name+' ('+(j.error||r.status)+')')}
+ if(failed.length&&!await ask('Not every member took it','Moving: '+(moved.join(', ')||'none')+'. Not moved: '+failed.join(', ')+'. Move this node too?',{ok:'Move this node'}))return;
+ api('/api/wifi/try',{ssid,pass}).then(()=>note('Moving to '+ssid+': reconnect to '+st.name+'.local on it in a minute'))}
 function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
@@ -714,7 +727,7 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){renderCluster();$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){renderCluster();$('clWifiBtn').style.display=st.cluster?'':'none';{const w=st.wifiTrial,b=$('wifiTrial');b.style.display=w&&w.state!='joined'?'block':'none';if(w)b.textContent=w.state=='trying'?'Trying '+w.ssid+'...':w.state=='reverted'?"Couldn't join "+w.ssid+': back on the previous network.':''}$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';
