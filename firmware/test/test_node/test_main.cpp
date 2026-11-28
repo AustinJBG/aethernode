@@ -77,6 +77,18 @@ void test_blank_secrets_keep_their_value() {
   TEST_ASSERT_EQUAL_STRING("", c.adminPass.c_str());
 }
 
+// Settings from 0.9.0-0.9.1 can hold DMX lights: they load without them
+void test_old_dmx_lights_dropped() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"dmxOut":"sacn","fixtures":[{"id":1,"address":1},
+    {"id":200,"address":6,"type":"dmx","outAddress":1,"layout":"dim,r,g,b"},{"id":2,"address":11,"type":"mesh"}]})", c, err),
+                           err.c_str());
+  TEST_ASSERT_EQUAL(2, c.fixtures.size());
+  TEST_ASSERT_EQUAL(1, c.fixtures[0].lightId);
+  TEST_ASSERT_EQUAL(2, c.fixtures[1].lightId);
+}
+
 void test_bad_config_rejected_and_unchanged() {
   NodeConfig c;
   std::string err;
@@ -495,6 +507,7 @@ int main(int, char **) {
   RUN_TEST(test_public_json_hides_secrets);
   RUN_TEST(test_blank_secrets_keep_their_value);
   RUN_TEST(test_bad_config_rejected_and_unchanged);
+  RUN_TEST(test_old_dmx_lights_dropped);
   RUN_TEST(test_next_free_address_fills_gaps);
   RUN_TEST(test_reset_network_keeps_lights_and_key);
   RUN_TEST(test_button_gestures);

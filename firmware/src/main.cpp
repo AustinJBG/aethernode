@@ -15,13 +15,11 @@
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
 #include "aether/config.h"
-#include "aether/dmx_out.h"
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
-#include "aether/artnet.h"
 #include "aether/throughput_test.h"
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
@@ -55,10 +53,7 @@ static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
 
 static NodeConfig g_cfg;
 static SettingsStore g_store;
-// DMX fixtures go to the DMX output universe, everything else to BR Mesh
-static DmxUniverse g_dmx;
-static RoutingDriver g_router(g_driver, g_dmx);
-static NodeCore g_node(g_router, g_clock);
+static NodeCore g_node(g_driver, g_clock);
 static Show g_show;
 static ShowStore g_showStore;
 static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
@@ -67,7 +62,6 @@ static Web g_web;
 static ButtonGesture g_button;
 static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
-static WiFiUDP g_outUdp;  // DMX output (sACN / Art-Net)
 static uint32_t g_netGen = 0;
 static std::string g_ntpApplied;  // tz + server the clock was last started with
 static uint32_t g_configVersion = 1;
@@ -82,7 +76,6 @@ static uint32_t g_lastAsyncErrors = 0;
 // ---- settings -------------------------------------------------------------------------------
 
 static void configChanged() {
-  g_dmx.configure(dmxFixtures(g_cfg));
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -220,45 +213,6 @@ static uint32_t pairingSecondsLeft() {
 }
 
 // ---- network --------------------------------------------------------------------------------
-
-// DMX output: sends the DMX fixtures' universe over sACN or Art-Net, on change (up to 40 a
-// second) and once a second to keep receivers from timing out.
-static void dmxOutLoop(uint32_t now) {
-  if (g_cfg.dmxOut == "off" || !g_net.up() || !g_dmx.fixtureCount() || !g_dmx.due(now)) return;
-  static uint8_t buf[126 + 512];
-  static uint8_t seq = 0;
-  static uint8_t cid[16] = {0};
-  if (!cid[0]) {
-    // A fixed CID per board: "AetherNode" + the MAC
-    memcpy(cid, "AetherNode", 10);
-    esp_read_mac(cid + 10, ESP_MAC_WIFI_STA);
-  }
-  const bool sacnOut = g_cfg.dmxOut == "sacn";
-  size_t n = 0;
-  if (sacnOut)
-    n = sacn::buildData(buf, sizeof(buf), cid, g_cfg.name.c_str(), g_cfg.dmxPriority, g_cfg.dmxUniverse, seq, g_dmx.slots(),
-                        g_dmx.slotCount());
-  else
-    n = artnet::buildDmx(buf, sizeof(buf), static_cast<uint8_t>(seq ? seq : 1), static_cast<uint16_t>(g_cfg.dmxUniverse - 1),
-                         g_dmx.slots(), g_dmx.slotCount());
-  seq++;
-  if (!n) return;
-  IPAddress to;
-  uint8_t ip[4];
-  if (!g_cfg.dmxDest.empty() && parseIpv4(g_cfg.dmxDest, ip)) {
-    to = IPAddress(ip[0], ip[1], ip[2], ip[3]);
-  } else if (sacnOut) {
-    sacn::multicastAddress(g_cfg.dmxUniverse, ip);
-    to = IPAddress(ip[0], ip[1], ip[2], ip[3]);
-  } else {
-    to = IPAddress(255, 255, 255, 255);
-  }
-  if (g_outUdp.beginPacket(to, sacnOut ? sacn::kPort : artnet::kPort)) {
-    g_outUdp.write(buf, n);
-    g_outUdp.endPacket();
-  }
-  g_dmx.sent(now);
-}
 
 static void restartUdp() {
   g_sacnUdp.stop();
@@ -424,7 +378,6 @@ void setup() {
   ctx.store = &g_store;
   ctx.node = &g_node;
   ctx.drv = &g_driver;
-  ctx.dmx = &g_dmx;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;
   ctx.playback = &g_playback;
@@ -494,7 +447,6 @@ void loop() {
     g_ntpApplied.clear();  // new network: start NTP again
   }
   clockLoop(now);
-  dmxOutLoop(now);
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {

@@ -51,49 +51,6 @@ bool sequenceAccepted(uint8_t last, uint8_t seq) {
   return !(diff <= 0 && diff > -20);
 }
 
-static void put16(uint8_t *p, uint16_t v) {
-  p[0] = static_cast<uint8_t>(v >> 8);
-  p[1] = static_cast<uint8_t>(v);
-}
-static void put32(uint8_t *p, uint32_t v) {
-  put16(p, static_cast<uint16_t>(v >> 16));
-  put16(p + 2, static_cast<uint16_t>(v));
-}
-
-size_t buildData(uint8_t *out, size_t cap, const uint8_t cid[16], const char *sourceName, uint8_t priority,
-                 uint16_t universe, uint8_t sequence, const uint8_t *slots, uint16_t slotCount) {
-  if (slotCount < 1 || slotCount > 512 || universe < 1 || universe > 63999) return 0;
-  const size_t len = 126u + slotCount;
-  if (cap < len) return 0;
-  memset(out, 0, 126);
-  // Root layer
-  put16(out, 0x0010);
-  put16(out + 2, 0x0000);
-  memcpy(out + 4, kAcnId, 12);
-  put16(out + 16, static_cast<uint16_t>(0x7000 | (len - 16)));
-  put32(out + 18, 0x00000004);
-  memcpy(out + 22, cid, 16);
-  // Framing layer
-  put16(out + 38, static_cast<uint16_t>(0x7000 | (len - 38)));
-  put32(out + 40, 0x00000002);
-  if (sourceName) strncpy(reinterpret_cast<char *>(out + 44), sourceName, 63);
-  out[108] = priority > 200 ? 200 : priority;
-  put16(out + 109, 0);  // sync address: none
-  out[111] = sequence;
-  out[112] = 0;  // options
-  put16(out + 113, universe);
-  // DMP layer
-  put16(out + 115, static_cast<uint16_t>(0x7000 | (len - 115)));
-  out[117] = 0x02;
-  out[118] = 0xa1;
-  put16(out + 119, 0x0000);
-  put16(out + 121, 0x0001);
-  put16(out + 123, static_cast<uint16_t>(slotCount + 1));
-  out[125] = kStartCodeDmx;
-  memcpy(out + 126, slots, slotCount);
-  return len;
-}
-
 void multicastAddress(uint16_t universe, uint8_t out[4]) {
   out[0] = 239;
   out[1] = 255;

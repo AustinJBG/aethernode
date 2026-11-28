@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.9.2",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "removed",
+          "title": "DMX lights and DMX output",
+          "detail": "AetherNode is a wireless node: for now its only output is the BR Mesh bulbs, with Aputure (Sidus Mesh) lights next. + DMX light and Setup > DMX output are gone. Settings or a backup with DMX lights load without them."
+        }
+      ]
+    },
+    {
       "version": "0.9.1",
       "stage": "InDev",
       "date": "2026-11-28",

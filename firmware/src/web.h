@@ -38,7 +38,6 @@ struct WebContext {
   SettingsStore *store;
   NodeCore *node;
   BrMeshDriver *drv;
-  const DmxUniverse *dmx;  // DMX output universe (DMX fixtures)
   Pairing *pairing;
   Net *net;
   Playback *playback;
