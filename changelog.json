@@ -2,7 +2,7 @@
   "releases": [
     {
       "version": "0.11.0",
-      "stage": "Alpha",
+      "stage": "InDev",
       "date": "2026-11-28",
       "entries": [
         {
@@ -19,11 +19,6 @@
           "type": "added",
           "title": "Aputure keys in backups",
           "detail": "The node makes its own Sidus network keys when it pairs its first Aputure light. They're kept with the settings and in backups, so a restored or spare node runs the same lights with no re-pairing."
-        },
-        {
-          "type": "changed",
-          "title": "Alpha",
-          "detail": "AetherNode is now Alpha: it does the whole job on real lights (BR Mesh bulbs and Aputure lights, console input, looks, cues and Show mode), and it will keep changing as clusters and more Aputure features arrive."
         }
       ]
     },
