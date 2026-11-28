@@ -169,6 +169,27 @@ void NodeCore::stopIdentify() {
     }
 }
 
+bool NodeCore::park(uint8_t lightId, const FixtureValues &v) {
+  const int i = patch_.indexOfLight(lightId);
+  if (i < 0) return false;
+  identifyUntil_[static_cast<size_t>(i)] = 0;  // a park replaces an identify
+  merger_.setDirect(SourceKind::Park, static_cast<size_t>(i), v);
+  return true;
+}
+
+bool NodeCore::unpark(uint8_t lightId) {
+  const int i = patch_.indexOfLight(lightId);
+  if (i < 0) return false;
+  identifyUntil_[static_cast<size_t>(i)] = 0;
+  merger_.releaseDirect(SourceKind::Park, static_cast<size_t>(i));
+  return true;
+}
+
+void NodeCore::releaseParks() {
+  merger_.releaseAll(SourceKind::Park);
+  for (uint32_t &u : identifyUntil_) u = 0;
+}
+
 bool NodeCore::receiving(uint32_t withinMs) const {
   return stats_.lastPacketMs != 0 && clock_.millis() - stats_.lastPacketMs < withinMs;
 }

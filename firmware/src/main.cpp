@@ -16,6 +16,7 @@
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/playback.h"
 #include "aether/sacn.h"
 #include "aether/throughput_test.h"
 #include "aether/version.h"
@@ -24,6 +25,7 @@
 #include "esp32_scanner.h"
 #include "net.h"
 #include "settings_store.h"
+#include "show_store.h"
 #include "web.h"
 
 using namespace aether;
@@ -49,6 +51,9 @@ static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
 static NodeConfig g_cfg;
 static SettingsStore g_store;
 static NodeCore g_node(g_driver, g_clock);
+static Show g_show;
+static ShowStore g_showStore;
+static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
@@ -107,6 +112,12 @@ static void loadSettings() {
     g_log.write("Mesh key: copied from config/lights.local.json into the board's settings\n");
   }
 #endif
+  if (g_cfg.apiToken.empty()) {  // for Companion; shown on the control page
+    char t[17];
+    snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    g_cfg.apiToken = t;
+    save = true;
+  }
   if (save) g_store.saveNow(g_cfg);
 }
 
@@ -131,7 +142,7 @@ static void syncPairedLights() {
     if (addLight(g_cfg, id)) {
       for (const FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id)
-          g_log.printf("LIGHT %u added at DMX %u-%u, universe %u. Power-cycle the bulb so it takes the key.\n", id,
+          g_log.printf("LIGHT %u added at DMX %u-%u, universe %u\n", id,
                        f.address, f.address + footprint(f.personality) - 1, g_cfg.universe);
       changed = true;
     } else {
@@ -255,6 +266,19 @@ static bool nodeCommand(const std::string &line) {
   if (line == "net") return printNet(), true;
   if (line == "pairmode on") return setPairingMode(true), true;
   if (line == "pairmode off") return setPairingMode(false), true;
+  if (line.rfind("go ", 0) == 0) {  // go <scene>
+    const long id = strtol(line.c_str() + 3, nullptr, 10);
+    g_log.write(g_playback.goScene(static_cast<uint16_t>(id)) ? "OK\n" : "ERR no such scene\n");
+    return true;
+  }
+  if (line == "cue go") return g_log.write(g_playback.cueGo() ? "OK\n" : "ERR no next cue\n"), true;
+  if (line == "cue back") return g_log.write(g_playback.cueBack() ? "OK\n" : "ERR no previous cue\n"), true;
+  if (line == "release") {
+    g_playback.release();
+    g_node.releaseParks();
+    g_log.write("OK released to the network\n");
+    return true;
+  }
   if (line == "config") {
     g_log.printf("%s\n", configToJson(g_cfg, false).c_str());
     return true;
@@ -295,6 +319,13 @@ void setup() {
   g_store.markClean();  // loading isn't a change
   g_pairedSeen = g_pairing.pairedIds().size();
 
+  // Show (scenes, cues); the power-up scene gives a known look until a console sends
+  if (!g_showStore.begin()) g_log.write("WARN show storage didn't mount: scenes won't be saved\n");
+  if (g_showStore.load(g_show))
+    g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)g_show.cues.size());
+  if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
+    g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
+
   g_net.begin(g_cfg);
   WebContext ctx;
   ctx.cfg = &g_cfg;
@@ -303,6 +334,9 @@ void setup() {
   ctx.drv = &g_driver;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;
+  ctx.playback = &g_playback;
+  ctx.show = &g_show;
+  ctx.showStore = &g_showStore;
   ctx.configVersion = &g_configVersion;
   ctx.setPairingMode = setPairingMode;
   ctx.pairingMode = [] { return g_pairingMode; };
@@ -314,7 +348,7 @@ void setup() {
                g_cfg.name.c_str(), g_cfg.universe, (unsigned)g_cfg.fixtures.size(), g_cfg.name.c_str());
   g_log.write("BOOT button: press = pairing mode, hold 3 s = access point, hold 10 s = reset network settings\n");
   g_console.printStatus();
-  g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off' too).\n> ");
+  g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off', 'go <scene>', 'cue go/back', 'release' too).\n> ");
 }
 
 void loop() {
@@ -371,11 +405,13 @@ void loop() {
   g_console.syncPairedLights();
   syncPairedLights();
   syncKeyFromConsole();
+  g_playback.tick();
   g_node.tick();
   g_test.tick();
   g_driver.tick();
   g_web.loop();
   g_store.loop(g_cfg, now);
+  g_showStore.loop(g_show, now);
   updateLed();
 
   static uint32_t lastDropped = 0;

@@ -107,6 +107,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     d["wifiPass"] = c.wifiPass;
     d["apPass"] = c.apPass;
     d["adminPass"] = c.adminPass;
+    d["apiToken"] = c.apiToken;
     if (c.hasMeshKey) d["meshKey"] = hexKey(c.meshKey);
   } else {
     d["wifiPassSet"] = !c.wifiPass.empty();
@@ -132,6 +133,7 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (!c.wifiPass.empty() && !validWpa(c.wifiPass)) return err = "Wi-Fi password: 8-63 characters", false;
   if (!validWpa(c.apPass)) return err = "access point password: 8-63 characters", false;
   if (c.adminPass.size() > 64) return err = "admin password is longer than 64 characters", false;
+  if (c.apiToken.size() > 64) return err = "API token is longer than 64 characters", false;
   if (c.universe < 1 || c.universe > 63999) return err = "universe must be 1-63999", false;
   if (c.startAddress < 1 || c.startAddress > 512) return err = "start address must be 1-512", false;
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
@@ -187,6 +189,9 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   s.clear();
   if (!readField<const char *>(o, "adminPass", s, err)) return false;
   if (!s.empty()) n.adminPass = s;
+  s.clear();
+  if (!readField<const char *>(o, "apiToken", s, err)) return false;
+  if (!s.empty()) n.apiToken = s;
   if (o["clearAdminPass"].is<bool>() && o["clearAdminPass"].as<bool>()) n.adminPass.clear();
   s.clear();
   if (!readField<const char *>(o, "meshKey", s, err)) return false;

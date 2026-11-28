@@ -1,14 +1,19 @@
-// Setup page and JSON API, served by the node itself (no internet needed).
+// Control page and HTTP API, served by the node itself (no internet needed).
 //
-//   GET  /                 setup page
-//   GET  /api/status       live status (no login)
-//   GET  /api/config       settings, secrets left out (no login)
-//   POST /api/config       change settings (JSON, fields as in aether/config.h)
-//   POST /api/pairing      {"on": true|false}
-//   POST /api/identify     {"id": 3}
-//   POST /api/reboot
-//   GET  /api/wifi/scan    nearby Wi-Fi networks
-// With an admin password set, every POST needs it (HTTP basic auth, user "admin").
+// Setup:     GET /, GET /api/status, GET|POST /api/config, POST /api/pairing {"on":true},
+//            POST /api/reboot, GET /api/wifi/scan, GET /api/token, POST /api/token/new
+// Playback (SPEC "API for Companion"); values as query args (?dim=255&fade=2) or a JSON body:
+//   POST /api/scene/{id}/go?fade=2      recall a scene (fade in seconds; default the scene's)
+//   POST /api/cue/go, /api/cue/back     cue list GO / BACK; /api/cue/{n}/go jumps to cue n (1-based)
+//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade
+//   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
+//   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
+//   POST /api/release                   playback and parks hand back to the network
+//   POST /api/identify/{id}             flash white for 5 s
+// Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
+//            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
+// With an admin password set, every POST needs it (basic auth, user "admin") or the API token
+// (?token=... or "Authorization: Bearer ...").
 #pragma once
 
 #include <functional>
@@ -17,8 +22,10 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/playback.h"
 #include "net.h"
 #include "settings_store.h"
+#include "show_store.h"
 
 namespace aether {
 
@@ -29,6 +36,9 @@ struct WebContext {
   BrMeshDriver *drv;
   Pairing *pairing;
   Net *net;
+  Playback *playback;
+  Show *show;
+  ShowStore *showStore;
   const uint32_t *configVersion;  // bumped on every settings change, so open pages reload them
   std::function<void(bool)> setPairingMode;
   std::function<bool()> pairingMode;

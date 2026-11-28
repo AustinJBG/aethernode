@@ -47,6 +47,11 @@ class NodeCore {
   bool identify(uint8_t lightId, uint32_t ms);
   void stopIdentify();
 
+  // Park: pin a light at a value over every input until released (SPEC: flagged in the UI)
+  bool park(uint8_t lightId, const FixtureValues &v);
+  bool unpark(uint8_t lightId);
+  void releaseParks();
+
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
 

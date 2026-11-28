@@ -69,6 +69,21 @@
           "type": "added",
           "title": "Ethernet board",
           "detail": "Builds for the WT32-ETH01, which joins a wired network on its own."
+        },
+        {
+          "type": "added",
+          "title": "Live control on the node",
+          "detail": "Dimmer, colour and white for each light and for all lights, a master, blackout, park and release, from any phone or laptop on the node's page."
+        },
+        {
+          "type": "added",
+          "title": "Scenes and cue list",
+          "detail": "Record what's lit as a scene, recall it with a fade, and build a cue list with fades, delays, follow and big GO/BACK buttons. Pick a scene for the node to start with after a power cut. Stored on the board."
+        },
+        {
+          "type": "added",
+          "title": "Companion control",
+          "detail": "Companion's Generic HTTP module can fire cues and scenes, set lights, the master and blackout, park and release, with an API token once a password is set."
         }
       ]
     }

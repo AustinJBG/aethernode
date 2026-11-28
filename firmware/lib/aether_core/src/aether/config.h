@@ -35,6 +35,7 @@ struct NodeConfig {
   bool multicast = false;  // also join the sACN multicast group (wired links only)
   // Security
   std::string adminPass;  // empty = no login needed for changes
+  std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
   // Lights
   bool hasMeshKey = false;
   uint8_t meshKey[4] = {0, 0, 0, 0};

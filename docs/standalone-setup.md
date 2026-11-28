@@ -34,7 +34,7 @@ http://aethernode-xxxx.local.
    twice a second: the node is listening for 5 minutes.
 2. Power on the new bulbs. Each one the node hears is paired to the site's mesh key and added as
    the next light: light 1 on DMX 1-5, light 2 on 6-10 and so on.
-3. **Power-cycle the bulbs** once they're paired, so they take the new key.
+3. New bulbs obey straight away (no power-cycle was needed on the first one).
 4. Press BOOT again to stop, or let it time out.
 5. On the setup page, tap **Flash** next to each light to find it, then tap its name to say where
    it is.
@@ -42,7 +42,46 @@ http://aethernode-xxxx.local.
 A bulb that was paired somewhere else needs a factory reset first (usually a power-cycle
 sequence: see the bulb's manual).
 
-## 4. Onyx
+## 4. Run a show from the node (no console)
+
+The control page has five tabs: **Live**, **Scenes**, **Cues**, **Lights** and **Setup**.
+
+- **Live:** a dimmer, colour and white control for every light and for all lights at once, a
+  master, **Blackout** and **Release to network**. **Park** pins a light at its current look over
+  every input (Onyx included) until you unpark it.
+- **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
+  its fade; **Update** records over it; **At power-up** makes it the look the node starts with
+  after a power cut.
+- **Cues:** a cue list built from scenes, each with its own fade, delay and optional follow (run
+  the next cue by itself). Big **GO** and **BACK** buttons at the top. Remember **Save cue list**.
+
+The node's playback sits *under* the network: as soon as Onyx sends, Onyx is in control; when it
+stops, control comes back to the node's playback. **Release to network** stops the node's
+playback altogether.
+
+Scenes and cues are stored on the board and survive a restart.
+
+## 5. Companion
+
+Use Companion's **Generic HTTP** module and send **POST** requests to the node:
+
+| Button | URL |
+| --- | --- |
+| GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
+| Jump to cue 3 | `.../api/cue/3/go` |
+| Scene 2 with a 3 s fade | `.../api/scene/2/go?fade=3` (leave out `fade` for the scene's own) |
+| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`all` for every light) |
+| Master to 80% | `.../api/master?value=0.8` |
+| Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
+| Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` |
+| Release to network | `.../api/release` |
+| Flash light 4 | `.../api/identify/4` |
+
+Each scene's number is shown under its name in the Scenes tab. Once an admin
+password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
+OSC isn't built yet.
+
+## 6. Onyx
 
 - Output **sACN** to the node's IP (unicast), on the node's universe (1 unless you changed it
   under **Input**). Art-Net also works: Onyx's Art-Net universe 0 is the node's universe 1.
@@ -75,5 +114,5 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 ## USB console
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
-secrets left out), `wifi <name> <password>` (join a network; no spaces in the name) and
-`pairmode on/off`.
+secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release`.
