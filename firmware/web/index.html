@@ -196,7 +196,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 
 <div class="tab" id="t-lights">
-<div class="pn"><div class="ph"><h2>Lights</h2></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
+<div class="pn"><div class="ph"><h2>Lights</h2><span class="sp"></span><button class="btn sm" onclick="findLights()" title="Flash each light in turn and name it">Find lights</button></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
 <p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. <b>White from</b>: Auto uses the bulb's white LEDs for white alone and adds white through the RGB LEDs when there's a colour (the bulbs can't run both at once); RGB only always mixes white from red, green and blue.</p></div>
 <div class="bar-h"><h2>Bulb tools</h2><span class="sp"></span><span class="faint small">Test light</span><select id="testLight" style="min-width:200px"></select></div>
 <div class="cols">
@@ -456,6 +456,12 @@ function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'S
   '<td class="num small faint">'+(l.bulb?esc(l.bulb):'not recorded')+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
+// Find lights: flash each light in turn and ask for its name
+async function findLights(){const ls=st.lights.slice();if(!ls.length)return note('No lights yet');
+ for(let i=0;i<ls.length;i++){const l=ls[i];await api('/api/identify/'+l.id,{ms:120000});
+  const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
+  await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
+ lightsKey='';note('Find lights done');tick()}
 function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
 async function forget(id){if(!await ask('Remove light '+id+'?','The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
  sel.delete(id);api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}

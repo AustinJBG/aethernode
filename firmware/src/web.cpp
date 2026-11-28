@@ -496,7 +496,14 @@ void handleIdentify() {
   Params p;
   int id = pathLight();
   if (g_server.pathArg(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
-  if (id < 1 || id > 255 || !g_ctx.node->identify(static_cast<uint8_t>(id), 5000)) return sendError(404, "no such light");
+  if (p.num("stop", 0)) {
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  // ms: how long it flashes, 0.5-120 s (default 5 s)
+  double ms = p.num("ms", 5000);
+  ms = ms < 500 ? 500 : ms > 120000 ? 120000 : ms;
+  if (id < 1 || id > 255 || !g_ctx.node->identify(static_cast<uint8_t>(id), static_cast<uint32_t>(ms))) return sendError(404, "no such light");
   sendOk();
 }
 
