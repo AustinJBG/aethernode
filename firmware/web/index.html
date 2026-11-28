@@ -251,6 +251,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
 <div class="pn"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
+<p class="tips">Built-in name: <b id="builtIn"></b>. It comes from the board and never changes, even after a factory reset, so it's the one to put on the label.</p>
 <label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
@@ -585,7 +586,7 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';

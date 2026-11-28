@@ -14,6 +14,11 @@
           "type": "added",
           "title": "Fader scroll setting",
           "detail": "Setup > Appearance > Fader scroll flips the wheel direction for every fader, saved in this browser."
+        },
+        {
+          "type": "added",
+          "title": "Built-in name on Setup",
+          "detail": "Setup > Network shows the node's built-in name (aethernode-xxxx, from its MAC). It never changes, even after a factory reset, so it's the one to put on a label."
         }
       ]
     },
