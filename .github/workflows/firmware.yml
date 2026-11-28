@@ -30,11 +30,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
-
+      # The runner keeps ~/.platformio (toolchains, ~400 MB) on an Unraid volume, so it's
+      # downloaded once rather than on every run.
       - run: pip install --upgrade platformio
 
       # The native tests compile with the host's g++
