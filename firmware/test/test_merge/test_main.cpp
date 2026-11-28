@@ -156,6 +156,7 @@ void test_park_snaps_and_release_crossfades() {
   TEST_ASSERT_EQUAL(200, r.out(0).r);  // at once
   r.merger.releaseDirect(SourceKind::Park, 0);
   r.sacn(1, 100);
+  r.step(1);    // the console takes back over: crossfade starts
   r.step(500);
   TEST_ASSERT_TRUE(r.out(0).r > 80 && r.out(0).r < 120);  // halfway back
   r.sacn(1, 100);

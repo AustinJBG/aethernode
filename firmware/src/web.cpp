@@ -111,6 +111,8 @@ FixtureValues baseLook(uint8_t lightId) {
   const int i = g_ctx.node->patch().indexOfLight(lightId);
   if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount())
     v = g_ctx.node->merger().merged(static_cast<size_t>(i));
+  // No colour and no white (a light nothing has set yet): open white, so intensity alone lights it
+  if (!v.r && !v.g && !v.b && !v.w) v.w = 255;
   return v;
 }
 
