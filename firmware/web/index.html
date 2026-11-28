@@ -36,6 +36,7 @@ input[type=file]{color:var(--mute);font-size:13px;min-width:0}
 .btn:hover:not(:disabled){background:var(--p3);border-color:#454b55}.btn:disabled{opacity:.4;cursor:default}
 .btn.sm{padding:4px 10px;font-size:12px;border-radius:7px}.btn.pri{background:var(--acc);border-color:var(--acc);color:#1a1200}.btn.pri:hover:not(:disabled){background:#ffc04d}
 .btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.lit{background:var(--bad);border-color:var(--bad);color:#1a0505}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}.grp .gn{font:600 11px var(--mono);letter-spacing:.06em;color:var(--faint);margin-right:4px}.grp .sp{flex:1}
 .btn.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}.btn.ghost{background:none;border-color:transparent;color:var(--mute)}.btn.ghost:hover{color:var(--ink)}
 .seg{display:inline-flex;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:2px}.seg button{border:0;background:none;padding:4px 10px;border-radius:6px;color:var(--mute);cursor:pointer;font:500 12px system-ui}
 .seg button.on{background:var(--p3);color:var(--ink)}
@@ -119,9 +120,9 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <div class="row" style="margin-top:10px"><button class="btn grow" onclick="setSel({dim:255},pFade())">Full</button><button class="btn grow" onclick="setSel({dim:0},pFade())">Out</button>
 <select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
 <button class="btn grow" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
-<p class="tips">Tap lights to select, then set them here. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
+<p class="tips">Tap lights to select, then set them here. Groups above the lights select several at once (Shift adds); <b>+ Group</b> saves the selection as one. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
 </div>
-<div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
+<div><div class="grp" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
 
 <div class="tab" id="t-scenes">
@@ -252,7 +253,22 @@ function setSel(b,fade){const ids=[...sel].filter(lightById);if(!ids.length)retu
  for(const i of parked)push('P'+i,()=>api('/api/park/'+i,b))}
 function parkSel(){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select a light first');const all=ids.every(i=>lightById(i).parked);
  Promise.all(ids.map(i=>api((all?'/api/unpark/':'/api/park/')+i))).then(tick)}
-function selChanged(){localStorage.sel=JSON.stringify([...sel]);Q('.fx').forEach(c=>c.classList.toggle('sel',sel.has(+c.dataset.id)));loadProg(true)}
+function selChanged(){localStorage.sel=JSON.stringify([...sel]);renderGroups();Q('.fx').forEach(c=>c.classList.toggle('sel',sel.has(+c.dataset.id)));loadProg(true)}
+// ---- groups: tap to select its lights (Shift or Ctrl adds them); the edit buttons act on the last one tapped ----
+let curGroup=0;
+const groups=()=>(cfg&&cfg.groups)||[];
+const sameSet=(a,b)=>a.length==b.length&&a.every(x=>b.includes(x));
+function renderGroups(){const g=groups(),box=$('groups');if(!box)return;const s=[...sel].filter(lightById),cur=g.find(x=>x.id==curGroup);if(!cur)curGroup=0;
+ box.innerHTML=(g.length?'<span class="gn">GROUPS</span>':'')+g.map(x=>'<button class="btn sm'+(x.lights.length&&sameSet(x.lights,s)?' on':'')+'" data-g="'+x.id+'" title="'+x.lights.length+' light'+(x.lights.length==1?'':'s')+': '+x.lights.join(', ')+' (API target g'+x.id+')">'+esc(x.name)+'</button>').join('')+
+ '<span class="sp"></span>'+(cur?'<span class="faint small">'+esc(cur.name)+':</span><button class="btn sm ghost" onclick="groupUpdate()" title="Make the group the lights selected now">Update</button><button class="btn sm ghost" onclick="groupRename()">Rename</button><button class="btn sm ghost" onclick="groupDelete()">Delete</button>':'')+
+ '<button class="btn sm" onclick="groupNew()" title="Save the selected lights as a group">+ Group</button>';
+ Q('#groups [data-g]').forEach(b=>b.onclick=e=>{const x=g.find(y=>y.id==+b.dataset.g);curGroup=x.id;if(!(e.shiftKey||e.ctrlKey||e.metaKey))sel.clear();x.lights.forEach(i=>sel.add(i));selChanged()})}
+function saveGroups(list,msg){return api('/api/config',{groups:list}).then(()=>{note(msg);loadCfg()})}
+function groupNew(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');const g=groups();if(g.length>=32)return note('32 groups at most');
+ const n=prompt('Group name','Group '+(g.length+1));if(!n||!n.trim())return;let id=1;while(g.some(x=>x.id==id))id++;curGroup=id;saveGroups([...g,{id,name:n.trim().slice(0,32),lights:s}],'Group saved')}
+function groupUpdate(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');saveGroups(groups().map(x=>x.id==curGroup?{...x,lights:s}:x),'Group updated')}
+function groupRename(){const x=groups().find(y=>y.id==curGroup),n=x&&prompt('Group name',x.name);if(!n||!n.trim())return;saveGroups(groups().map(y=>y.id==curGroup?{...y,name:n.trim().slice(0,32)}:y),'Group renamed')}
+function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!confirm('Delete group "'+x.name+'"? Its lights stay.'))return;curGroup=0;saveGroups(groups().filter(y=>y.id!=x.id),'Group deleted')}
 function selectAll(){st.lights.forEach(l=>sel.add(l.id));selChanged()}function selectNone(){sel.clear();selChanged()}
 // The programmer shows the first selected light: what Live set it to, else its look
 function loadProg(force){if(!st||(!force&&busy()))return;const ids=[...sel].filter(lightById),l=ids.length&&lightById(ids[0]);
@@ -352,7 +368,7 @@ function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz'
 function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
  b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}
 // ---- setup ----
-async function loadCfg(){cfg=await (await fetch('/api/config')).json();
+async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
  $('multicast').checked=cfg.multicast;$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);

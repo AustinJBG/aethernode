@@ -63,6 +63,10 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
     Park only matters when something else is also trying to control the light: on a node with no
     console running it looks no different from setting a level.
   - **Identify** flashes a light white and off, twice a second, for 5 s. It goes over a park without removing it.
+- **Groups:** the row above the lights. Tap a group to select its lights (Shift adds them to the
+  selection). **+ Group** saves the selected lights as a group; tap a group, then **Update**,
+  **Rename** or **Delete** to change it. Each group is also an API target, `g<number>` (hover a
+  group to see its number), so a Companion button can set a whole group.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
 - **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
@@ -129,10 +133,10 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
 | Jump to cue 3 | `.../api/cue/3/go` |
 | Scene 2 with a 3 s fade | `.../api/scene/2/go?fade=3` (leave out `fade` for the scene's own) |
-| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `all` for every light) |
+| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `g2` for group 2, mixes like `1,g2`, `all` for every light) |
 | Master to 80% | `.../api/master?value=0.8` |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
-| Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` |
+| Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
 | Clear local | `.../api/release` |
 | Identify light 4 | `.../api/identify/4` |
 

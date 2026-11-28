@@ -7,6 +7,7 @@
 #include <esp_task_wdt.h>
 #include <uri/UriBraces.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -374,27 +375,47 @@ void handleCueGoTo() {
 }
 
 // /api/fixture/3, /api/fixture/1,2,5 or /api/fixture/all
+// A target in a path: "all", or a comma list of light IDs and groups (g<id>), e.g. "1,4,g2".
+// Each light appears once. False (with a message) if any part names nothing.
+bool parsePathTargets(const String &arg, std::vector<uint8_t> &ids, const char *&err) {
+  ids.clear();
+  auto add = [&](uint8_t id) {
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+  };
+  if (arg == "all") {
+    for (const FixtureConfig &f : g_ctx.cfg->fixtures) add(f.lightId);
+    return true;
+  }
+  int from = 0;
+  while (from <= static_cast<int>(arg.length())) {
+    int comma = arg.indexOf(',', from);
+    if (comma < 0) comma = arg.length();
+    String part = arg.substring(from, comma);
+    part.trim();
+    from = comma + 1;
+    if (part.startsWith("g") || part.startsWith("G")) {
+      const long gid = part.substring(1).toInt();
+      const GroupConfig *g = gid >= 1 && gid <= 255 ? findGroup(*g_ctx.cfg, static_cast<uint8_t>(gid)) : nullptr;
+      if (!g) return err = "no such group", false;
+      for (uint8_t id : g->lights) add(id);
+      continue;
+    }
+    const long id = part.toInt();
+    if (id < 1 || id > 255 || g_ctx.node->patch().indexOfLight(static_cast<uint8_t>(id)) < 0) return err = "no such light", false;
+    add(static_cast<uint8_t>(id));
+  }
+  return true;
+}
+
 void handleFixture() {
   if (!authorised()) return;
   Params p;
   const int32_t fade = fadeArgMs(p);
   const uint32_t ms = fade < 0 ? 0 : static_cast<uint32_t>(fade);
-  const String arg = g_server.pathArg(0);
-  if (arg == "all") {
-    for (const FixtureConfig &f : g_ctx.cfg->fixtures) g_ctx.playback->setLight(f.lightId, valuesFrom(p, f.lightId), ms);
-    return sendOk();
-  }
-  int from = 0, done = 0;
-  while (from <= static_cast<int>(arg.length())) {
-    int comma = arg.indexOf(',', from);
-    if (comma < 0) comma = arg.length();
-    const long id = arg.substring(from, comma).toInt();
-    if (id < 1 || id > 255 || !g_ctx.playback->setLight(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id)), ms))
-      return sendError(404, "no such light");
-    done++;
-    from = comma + 1;
-  }
-  if (!done) return sendError(404, "no such light");
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.playback->setLight(id, valuesFrom(p, id), ms);
   sendOk();
 }
 
@@ -419,20 +440,25 @@ void handleBlackout() {
 void handlePark() {
   if (!authorised()) return;
   Params p;
-  const int id = pathLight();
-  // Parks at what the light shows now (or a parked light's level), with any channels given replaced
-  FixtureValues base;
-  const int i = id < 0 ? -1 : g_ctx.node->patch().indexOfLight(static_cast<uint8_t>(id));
-  if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount()) base = g_ctx.node->merger().merged(static_cast<size_t>(i));
-  if (id < 0 || !g_ctx.node->park(static_cast<uint8_t>(id), valuesFrom(p, static_cast<uint8_t>(id), base)))
-    return sendError(404, "no such light");
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) {
+    // Parks at what the light shows now (or a parked light's level), with any channels given replaced
+    FixtureValues base;
+    const int i = g_ctx.node->patch().indexOfLight(id);
+    if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount()) base = g_ctx.node->merger().merged(static_cast<size_t>(i));
+    g_ctx.node->park(id, valuesFrom(p, id, base));
+  }
   sendOk();
 }
 
 void handleUnpark() {
   if (!authorised()) return;
-  const int id = pathLight();
-  if (id < 0 || !g_ctx.node->unpark(static_cast<uint8_t>(id))) return sendError(404, "no such light");
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->unpark(id);
   sendOk();
 }
 

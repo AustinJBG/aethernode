@@ -76,6 +76,11 @@
           "detail": "Each scene card has its fade time: change it any time after recording."
         },
         {
+          "type": "added",
+          "title": "Light groups",
+          "detail": "Save selected lights as a named group, then tap it on the Live tab to select them all at once (Shift adds). Groups are API targets too: /api/fixture/g2 sets group 2 from Companion."
+        },
+        {
           "type": "changed",
           "title": "Release to network is now Clear local",
           "detail": "It clears everything set on the page and stops the cue list. Lights are labelled console, local, parked or idle."

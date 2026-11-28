@@ -126,6 +126,14 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
   }
+  JsonArray gs = d["groups"].to<JsonArray>();
+  for (const GroupConfig &g : c.groups) {
+    JsonObject o = gs.add<JsonObject>();
+    o["id"] = g.id;
+    o["name"] = g.name;
+    JsonArray l = o["lights"].to<JsonArray>();
+    for (uint8_t id : g.lights) l.add(id);
+  }
   std::string out;
   serializeJson(d, out);
   return out;
@@ -144,6 +152,14 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
+  if (c.groups.size() > kMaxGroups) return err = "at most " + std::to_string(kMaxGroups) + " groups", false;
+  for (size_t i = 0; i < c.groups.size(); i++) {
+    const GroupConfig &g = c.groups[i];
+    if (g.id == 0) return err = "group ID must be 1-255", false;
+    if (g.name.empty() || g.name.size() > 32) return err = "group name: 1-32 characters", false;
+    for (size_t j = 0; j < i; j++)
+      if (c.groups[j].id == g.id) return err = "group " + std::to_string(g.id) + " is listed twice", false;
+  }
   Patch p;
   for (const FixtureConfig &f : c.fixtures) {
     if (f.lightId == 0) return err = "light ID must be 1-255", false;
@@ -238,9 +254,45 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
     }
   }
 
+  JsonVariantConst gs = o["groups"];
+  if (!gs.isNull()) {
+    if (!gs.is<JsonArrayConst>()) return err = "groups must be a list", false;
+    n.groups.clear();
+    for (JsonVariantConst e : gs.as<JsonArrayConst>()) {
+      if (!e.is<JsonObjectConst>()) return err = "each group must be an object", false;
+      JsonObjectConst go = e.as<JsonObjectConst>();
+      GroupConfig g;
+      if (!go["id"].is<long>()) return err = "group needs an id", false;
+      if (!readUint(go, "id", g.id, 1, 255, err)) return false;
+      if (!readField<const char *>(go, "name", g.name, err)) return false;
+      JsonVariantConst ls = go["lights"];
+      if (!ls.isNull() && !ls.is<JsonArrayConst>()) return err = "group lights must be a list", false;
+      for (JsonVariantConst l : ls.as<JsonArrayConst>()) {
+        if (!l.is<long>() || l.as<long>() < 1 || l.as<long>() > 255) return err = "group lights must be light IDs 1-255", false;
+        const uint8_t id = static_cast<uint8_t>(l.as<long>());
+        if (std::find(g.lights.begin(), g.lights.end(), id) == g.lights.end()) g.lights.push_back(id);
+      }
+      n.groups.push_back(g);
+    }
+  }
+  // A group only holds lights that are patched (a removed light leaves its groups)
+  for (GroupConfig &g : n.groups)
+    g.lights.erase(std::remove_if(g.lights.begin(), g.lights.end(),
+                                  [&](uint8_t id) {
+                                    return std::none_of(n.fixtures.begin(), n.fixtures.end(),
+                                                        [&](const FixtureConfig &f) { return f.lightId == id; });
+                                  }),
+                   g.lights.end());
+
   if (!validateConfig(n, err)) return false;
   cfg = n;
   return true;
+}
+
+const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id) {
+  for (const GroupConfig &g : cfg.groups)
+    if (g.id == id) return &g;
+  return nullptr;
 }
 
 bool networkChanged(const NodeConfig &a, const NodeConfig &b) {
@@ -284,6 +336,7 @@ bool removeLight(NodeConfig &cfg, uint8_t lightId) {
                          [&](const FixtureConfig &f) { return f.lightId == lightId; });
   if (it == cfg.fixtures.end()) return false;
   cfg.fixtures.erase(it);
+  for (GroupConfig &g : cfg.groups) g.lights.erase(std::remove(g.lights.begin(), g.lights.end(), lightId), g.lights.end());
   return true;
 }
 

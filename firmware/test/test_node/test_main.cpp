@@ -115,6 +115,35 @@ void test_next_free_address_fills_gaps() {
   TEST_ASSERT_EQUAL(2, c.fixtures.size());
 }
 
+void test_groups_round_trip_and_follow_lights() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1},{"id":2,"address":6},{"id":3,"address":11}],
+    "groups":[{"id":1,"name":"Stage","lights":[3,1,1]},{"id":4,"name":"House","lights":[2]}]})", c, err));
+  TEST_ASSERT_EQUAL(2, c.groups.size());
+  TEST_ASSERT_EQUAL(2, c.groups[0].lights.size());  // listed twice: once
+  TEST_ASSERT_EQUAL(3, c.groups[0].lights[0]);      // order kept
+  TEST_ASSERT_NOT_NULL(findGroup(c, 4));
+  TEST_ASSERT_NULL(findGroup(c, 2));
+  // Survives the stored form
+  NodeConfig d;
+  TEST_ASSERT_TRUE(applyConfigJson(configToJson(c, true), d, err));
+  TEST_ASSERT_EQUAL(2, d.groups.size());
+  TEST_ASSERT_EQUAL_STRING("House", d.groups[1].name.c_str());
+  // A removed light leaves its groups, also when the page sends the fixture list
+  TEST_ASSERT_TRUE(removeLight(c, 3));
+  TEST_ASSERT_EQUAL(1, c.groups[0].lights.size());
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1}]})", c, err));
+  TEST_ASSERT_EQUAL(0, c.groups[1].lights.size());
+  // Bad groups are refused and change nothing
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":1,"name":"A"},{"id":1,"name":"B"}]})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":2,"name":""}]})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":2,"name":"A","lights":[0]}]})", c, err));
+  TEST_ASSERT_EQUAL(2, c.groups.size());
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[]})", c, err));
+  TEST_ASSERT_EQUAL(0, c.groups.size());
+}
+
 void test_reset_network_keeps_lights_and_key() {
   NodeConfig c;
   c.name = "aethernode-7";
@@ -452,5 +481,6 @@ int main(int, char **) {
   RUN_TEST(test_blink_test_alternates_then_stops);
   RUN_TEST(test_patch_edit_keeps_state);
   RUN_TEST(test_removing_a_light_doesnt_shift_held_looks);
+  RUN_TEST(test_groups_round_trip_and_follow_lights);
   return UNITY_END();
 }

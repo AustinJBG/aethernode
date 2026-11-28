@@ -23,6 +23,15 @@ struct FixtureConfig {
   std::string bulb;
 };
 
+// A named set of lights: selected together on the Live tab, and a target for the API
+// (/api/fixture/g<id>). Lights are kept in order; ones no longer patched are dropped.
+struct GroupConfig {
+  uint8_t id = 0;  // 1-255
+  std::string name;
+  std::vector<uint8_t> lights;
+};
+constexpr size_t kMaxGroups = 32;
+
 struct NodeConfig {
   std::string name = "aethernode";  // mDNS host name and access-point name
   // Network
@@ -50,13 +59,17 @@ struct NodeConfig {
   uint8_t meshKey[4] = {0, 0, 0, 0};
   uint8_t pairGroup = 1;
   std::vector<FixtureConfig> fixtures;
+  std::vector<GroupConfig> groups;
 };
+
+// The group with this id, or nullptr
+const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id);
 
 // JSON for storage and backup (includeSecrets) or for the setup page (secrets left out).
 std::string configToJson(const NodeConfig &cfg, bool includeSecrets);
 
 // Applies the fields present in `json` over `cfg`. Fields left out keep their value; a
-// "fixtures" array replaces the whole list. Empty secret strings are ignored (write-only fields
+// "fixtures" array replaces the whole list, and so does a "groups" array. Empty secret strings are ignored (write-only fields
 // in the page are blank unless you type a new value), except "wifiPass" when "wifiSsid" changes.
 // On any error `cfg` is left unchanged and `err` says what's wrong.
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
