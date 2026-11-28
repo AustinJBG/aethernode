@@ -215,6 +215,39 @@ void test_latency_stats() {
   TEST_ASSERT_EQUAL_UINT32(3, st.maxQueueDepth);
 }
 
+void test_refresh_resends_settled_value() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  r.run(200);  // first refresh 120 ms after the send
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+  r.run(1100);  // second refresh 1 s after that
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  r.run(3000);  // and no more
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  TEST_ASSERT_EQUAL(2, r.drv.refreshes());
+  TEST_ASSERT_EQUAL(1, r.drv.status().valuesSent);
+  r.drv.send(1, LightCommand::off(), false);  // a new value goes out at once
+  r.run(10);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+}
+
+void test_refresh_waits_for_new_values() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 1;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(1);
+  for (uint8_t id = 2; id <= 4; id++) r.drv.send(id, LightCommand::on(127), false);
+  r.run(180);  // lights 2-4 go first; light 1's refresh only after them
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.refreshes());
+  r.run(60);
+  TEST_ASSERT_EQUAL(1, r.drv.refreshes());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -229,5 +262,7 @@ int main(int, char **) {
   RUN_TEST(test_no_key_drops_with_error);
   RUN_TEST(test_start_failure_retries);
   RUN_TEST(test_latency_stats);
+  RUN_TEST(test_refresh_resends_settled_value);
+  RUN_TEST(test_refresh_waits_for_new_values);
   return UNITY_END();
 }

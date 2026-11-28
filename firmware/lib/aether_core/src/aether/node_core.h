@@ -92,6 +92,7 @@ class NodeCore {
   // position), so a light isn't sent anything until a live source controls it again
   std::vector<bool> waitForSource_;
   std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
+  std::vector<uint32_t> identifyStart_;
   size_t blinkFixture_ = 0;
   uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
 

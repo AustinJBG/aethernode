@@ -5,6 +5,11 @@
 // its queued value in place (newest wins, stale values are discarded). A per-light minimum
 // interval stops one busy light starving the rest. Each value can be sent `repeat` times,
 // interleaved with the other lights.
+//
+// Refresh: a bulb misses the odd command, and a light that then stops changing (Out, the end of a
+// fade, a blink) would stay wrong. So once a light's value has settled, it goes out again
+// refresh1Ms and then refresh2Ms after its last send. Refreshes only use air time nothing else
+// wants: they go out when no new value is waiting.
 #pragma once
 
 #include <array>
@@ -26,6 +31,8 @@ struct BrMeshTunables {
   uint16_t advIntervalMin = 0x20;     // 0.625 ms units
   uint16_t advIntervalMax = 0x40;
   uint8_t repeat = 1;                 // transmissions per value (1-5)
+  uint16_t refresh1Ms = 0;            // resend a settled value this long after its last send (0 = off)
+  uint16_t refresh2Ms = 0;            // and again this long after that (0 = off)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
@@ -47,7 +54,7 @@ class BrMeshDriver : public OutputDriver {
   // to get) this exact state.
   void send(uint8_t lightId, const LightCommand &cmd, bool force);
 
-  // Where a light's white comes from (default: its RGB LEDs)
+  // Where a light's white comes from (default: auto)
   void setWhiteSource(uint8_t lightId, WhiteSource w) { white_[lightId] = w; }
 
   BrMeshTunables &tunables() { return tun_; }
@@ -63,6 +70,7 @@ class BrMeshDriver : public OutputDriver {
   bool isPending(uint8_t lightId) const { return slots_[lightId].pending; }
   bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
+  uint32_t refreshes() const { return refreshes_; }
   void clearQueue();
   void resetStats();
 
@@ -82,12 +90,19 @@ class BrMeshDriver : public OutputDriver {
     uint8_t adv[fastcon::kMaxAdvSize] = {0};
     uint8_t advLen = 0;
 
+    bool refreshing = false;  // the pending send is a refresh
+    uint8_t refreshStage = 0;  // 0 none due, 1 first refresh due, 2 second due
+    uint32_t refreshAtMs = 0;
+
     bool everSent = false;
     LightCommand lastSent;
     uint32_t lastSendAtMs = 0;
   };
 
   bool pickNext(uint32_t now, uint8_t &id);
+  void queueRefresh(uint32_t now);
+  void settled(Slot &s, uint32_t now);
+  uint8_t refreshCursor_ = 1;
   void startSend(uint8_t id, uint32_t now);
 
   Advertiser &adv_;
@@ -99,7 +114,7 @@ class BrMeshDriver : public OutputDriver {
   std::array<WhiteSource, 256> white_ = makeWhite();
   static std::array<WhiteSource, 256> makeWhite() {
     std::array<WhiteSource, 256> a;
-    a.fill(WhiteSource::Rgb);
+    a.fill(WhiteSource::Auto);
     return a;
   }
   std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
@@ -117,6 +132,7 @@ class BrMeshDriver : public OutputDriver {
   bool begun_ = false;
 
   // stats
+  uint32_t refreshes_ = 0;
   uint32_t sends_ = 0, valuesSent_ = 0, superseded_ = 0, skipped_ = 0, errors_ = 0, maxDepth_ = 0;
   uint32_t latMin_ = 0, latMax_ = 0;
   uint64_t latSum_ = 0;

@@ -14,9 +14,15 @@ What we've learned about the protocol and its timing. Facts only; sources in bra
 - White mode payload `ff 00 00 00 7f 7f` was captured from the app (esphome-fastcon).
 - **Tested 2026-11-28 on light C-2 (LED test):** red, green and blue work, and white made from RGB
   works. Warm-only, cold-only and the app's warm+cold white did nothing, and a colour command with
-  the warm/cold bytes non-zero was dropped completely (the light kept its last colour). So this
-  bulb is RGB only, or its white needs a command we don't know. The node now makes white from RGB
-  unless a light is set to use its white LEDs.
+  the warm/cold bytes non-zero was dropped completely (the light kept its last colour).
+  **Correction, same day:** a white-mode command at brightness x with warm=cold=0x7f (the app's
+  white) does give a neutral white on C-2, so it has white LEDs; RGB white looks slightly purple.
+  The bulb is colour mode or white mode, never both in one command. The node's default (Auto)
+  sends white mode for white alone and folds W into RGB as a pastel when a colour is set.
+- **Blink test, 2 Hz:** some changes were missed with each value sent once for 50 ms at a 20-40 ms
+  advertising interval (1-2 advertising events). Now the interval is fixed at 20 ms (2-3 events
+  per burst) and settled values are resent after 120 ms and 1 s. Still to measure: which blink
+  rate stays clean with these, and whether a longer send time beats the resends.
 - Sequence number counts 0..254 then wraps to 1. Repeats of the same value reuse the same packet.
 - **Open question:** esphome-fastcon declares the manufacturer-data AD length as payload + 2 (0x1A),
   one less than the strict BLE length (payload + 3, 0x1B). A capture of the app's packets shows

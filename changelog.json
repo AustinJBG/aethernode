@@ -42,8 +42,8 @@
         },
         {
           "type": "added",
-          "title": "White from RGB or white LEDs, per light",
-          "detail": "Lights tab, White from: RGB LEDs (the default, works on every bulb and makes pastels with a colour) or the bulb's own white LEDs."
+          "title": "White from Auto or RGB only, per light",
+          "detail": "Lights tab, White from: Auto (the default) uses the bulb's white LEDs for white alone and makes pastels through the RGB LEDs when a colour is set; RGB only always mixes white from red, green and blue, for a bulb without white LEDs."
         },
         {
           "type": "added",
@@ -59,6 +59,16 @@
           "type": "added",
           "title": "What's new",
           "detail": "Tap the version at the top right to see this changelog."
+        },
+        {
+          "type": "added",
+          "title": "Fade time for Full, Out and swatches",
+          "detail": "A fade selector beside Full and Out on the programmer: Snap, 0.5, 1, 2, 3 or 5 s. Encoders still change at once."
+        },
+        {
+          "type": "added",
+          "title": "Edit a scene's fade",
+          "detail": "Each scene card has its fade time: change it any time after recording."
         },
         {
           "type": "changed",
@@ -88,12 +98,12 @@
         {
           "type": "fixed",
           "title": "White did nothing, and blocked colour changes",
-          "detail": "The tested bulbs ignore white-LED commands and drop any command carrying them, so white did nothing and colour changes were lost while white was up. White now comes from the RGB LEDs."
+          "detail": "The bulbs drop any command that carries colour and white-LED levels together, so white did nothing and colour changes were lost while white was up. White and colour now never go in the same command."
         },
         {
           "type": "fixed",
           "title": "Identify and scenes with white did nothing",
-          "detail": "Same cause: they used the white LEDs. Both now light up."
+          "detail": "Same cause: they mixed colour and white. Both now light up."
         },
         {
           "type": "fixed",
@@ -104,6 +114,26 @@
           "type": "fixed",
           "title": "Scenes recorded with the master down",
           "detail": "Scenes and fades now use the look itself, not the output after the grand master."
+        },
+        {
+          "type": "fixed",
+          "title": "Identify seemed to do nothing",
+          "detail": "It set the light to full white, which shows nothing on a light already white. It now flashes white and off twice a second."
+        },
+        {
+          "type": "fixed",
+          "title": "Missed commands: Out left lights on, blinks skipped",
+          "detail": "A bulb misses the odd command and nothing sent it again. Commands now advertise more often, and once a light settles its value goes out twice more (after 0.12 s and 1 s), in air time nothing else needs."
+        },
+        {
+          "type": "fixed",
+          "title": "Fading from a colour to white didn't work",
+          "detail": "The steps in between carried colour and white together, which the bulbs drop. They now go as pastels."
+        },
+        {
+          "type": "fixed",
+          "title": "What's new showed an old changelog",
+          "detail": "The browser kept the changelog for an hour, so after an update it showed the previous firmware's."
         }
       ]
     },

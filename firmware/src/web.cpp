@@ -250,7 +250,7 @@ void handleStatus() {
     o["id"] = f.lightId;
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
-    o["white"] = f.whiteLeds ? "leds" : "rgb";
+    o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
     const int i = patch.indexOfLight(f.lightId);
@@ -632,7 +632,7 @@ void Web::begin(const WebContext &ctx) {
   });
   g_server.on("/api/changelog", HTTP_GET, [] {
     g_server.sendHeader("Content-Encoding", "gzip");
-    g_server.sendHeader("Cache-Control", "max-age=3600");
+    g_server.sendHeader("Cache-Control", "no-cache");  // a new firmware brings a new changelog
     g_server.send_P(200, "application/json", reinterpret_cast<const char *>(kChangelogGz), kChangelogGzLen);
   });
   g_server.on("/api/status", HTTP_GET, handleStatus);

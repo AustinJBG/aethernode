@@ -32,11 +32,12 @@ void test_map_color_and_brightness() {
 }
 
 void test_map_white_mixes_into_colour() {
-  // Colour and white go out together in one command (warm and cold both at W)
+  // The bulbs drop colour + white-LED commands, so with a colour W pales it through the RGB LEDs
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0)) == LightCommand::color(127, 255, 0, 0));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) == LightCommand::color(127, 255, 0, 0, 127, 127));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128)) == LightCommand::color(127, 200, 0, 100, 64, 64));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) != LightCommand::color(127, 255, 0, 0));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) == LightCommand::color(127, 255, 255, 255));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128)) == LightCommand::color(127, 228, 128, 178));
+  const LightCommand c = mapBrMesh5ch(fv(255, 255, 0, 0, 255));
+  TEST_ASSERT_TRUE(c == LightCommand::color(c.brightness, c.r, c.g, c.b));  // never any white-LED bytes
 }
 
 void test_map_white_from_rgb() {

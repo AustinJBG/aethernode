@@ -41,7 +41,41 @@ void BrMeshDriver::send(uint8_t lightId, const LightCommand &cmd, bool force) {
   s.sendsLeft = std::max<uint8_t>(1, tun_.repeat);
   s.encoded = false;
   s.firstSendDone = false;
+  s.refreshing = false;
+  s.refreshStage = 0;
   s.setAtMs = now;
+}
+
+// A value's last transmission went out: schedule its next refresh, if any
+void BrMeshDriver::settled(Slot &s, uint32_t now) {
+  const bool wasRefresh = s.refreshing;
+  s.refreshing = false;
+  const uint8_t done = wasRefresh ? s.refreshStage : 0;  // refreshes done so far
+  s.refreshStage = 0;
+  if (done < 1 && tun_.refresh1Ms) {
+    s.refreshStage = 1;
+    s.refreshAtMs = now + tun_.refresh1Ms;
+  } else if (done < 2 && tun_.refresh2Ms) {
+    s.refreshStage = 2;
+    s.refreshAtMs = now + tun_.refresh2Ms;
+  }
+}
+
+// Nothing new is waiting: queue the next light whose refresh is due (round-robin from a cursor)
+void BrMeshDriver::queueRefresh(uint32_t now) {
+  for (int n = 0; n < 255; n++) {
+    const uint8_t id = refreshCursor_;
+    refreshCursor_ = refreshCursor_ == 255 ? 1 : refreshCursor_ + 1;
+    Slot &s = slots_[id];
+    if (s.refreshStage && !s.pending && s.encoded && static_cast<int32_t>(now - s.refreshAtMs) >= 0) {
+      s.pending = true;
+      s.refreshing = true;
+      s.sendsLeft = 1;
+      order_.push_back(id);
+      refreshes_++;
+      return;
+    }
+  }
 }
 
 bool BrMeshDriver::pickNext(uint32_t now, uint8_t &id) {
@@ -102,6 +136,7 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
     order_.push_back(id);  // repeat, interleaved with the other lights
   } else {
     s.pending = false;
+    settled(s, now);
   }
 
   state_ = State::Advertising;
@@ -118,6 +153,7 @@ void BrMeshDriver::tick() {
   }
   if (state_ == State::Gap && now - stateStartMs_ >= tun_.gapMs) state_ = State::Idle;
   if (state_ != State::Idle) return;
+  if (order_.empty() && raw_.empty() && (tun_.refresh1Ms || tun_.refresh2Ms)) queueRefresh(now);
   const bool rawFirst = !raw_.empty() && (rawTurn_ || order_.empty());
   if (rawFirst) {
     rawTurn_ = false;
@@ -164,11 +200,13 @@ void BrMeshDriver::startRaw(uint32_t now) {
 
 void BrMeshDriver::clearQueue() {
   for (uint8_t id : order_) slots_[id].pending = false;
+  for (Slot &s : slots_) s.refreshStage = 0, s.refreshing = false;
   order_.clear();
   raw_.clear();
 }
 
 void BrMeshDriver::resetStats() {
+  refreshes_ = 0;
   sends_ = valuesSent_ = superseded_ = skipped_ = errors_ = 0;
   maxDepth_ = static_cast<uint32_t>(order_.size());
   latMin_ = latMax_ = 0;

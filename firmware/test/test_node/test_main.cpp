@@ -373,6 +373,8 @@ void test_identify_keeps_a_park() {
   TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
   TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
   TEST_ASSERT_TRUE(r.node.merger().parked(0));  // still parked underneath
+  r.run(260);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);  // identify flashes: off for its second 250 ms
   r.run(600);
   TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
   TEST_ASSERT_EQUAL(0, r.drv.last(1)->w);

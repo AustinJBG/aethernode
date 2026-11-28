@@ -116,9 +116,10 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <div id="encs"></div>
 <div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px;padding:0;border:1px solid var(--line2);border-radius:8px;background:none;cursor:pointer"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
-<div class="row" style="margin-top:10px"><button class="btn grow" onclick="setSel({dim:255},0)">Full</button><button class="btn grow" onclick="setSel({dim:0},0)">Out</button>
+<div class="row" style="margin-top:10px"><button class="btn grow" onclick="setSel({dim:255},pFade())">Full</button><button class="btn grow" onclick="setSel({dim:0},pFade())">Out</button>
+<select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
 <button class="btn grow" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
-<p class="tips">Tap lights to select, then set them here. Wheel over an encoder for fine steps, Shift+wheel for coarse.</p></div>
+<p class="tips">Tap lights to select, then set them here. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
 </div>
 <div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
@@ -150,7 +151,7 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <p class="tips"><b>LED test</b>: 8 steps, 2 s each: red, green, blue, the white LEDs three ways, red with white, and white from RGB. Shows which LEDs the bulb has and which commands it obeys.<br><b>Blink test</b>: blinks for 5 s; raise the rate until blinks smear or skip. Each blink is 2 commands; at <span class="sendMs">50</span> ms per command the node manages about <span class="maxRate">8</span> blinks/s.</p></div>
 </div>
 <div class="pn" style="margin-top:14px"><div class="ph"><h2>Lights</h2></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
-<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. <b>White from</b> RGB LEDs mixes white from red, green and blue (works on every bulb, and pales a colour toward pastel); White LEDs uses the bulb's own, if the LED test shows it has them. The bulb code is what the bulb sent when it paired.</p></div>
+<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. These bulbs are in colour mode or white mode, never both at once. <b>White from</b> Auto uses the bulb's white LEDs for white alone (a clean neutral white) and, with a colour, pales the colour toward pastel through the RGB LEDs. RGB only always mixes white from red, green and blue, for a bulb without white LEDs. The bulb code is what the bulb sent when it paired.</p></div>
 </div>
 
 <div class="tab" id="t-setup"><div class="g2">
@@ -228,7 +229,8 @@ Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
-function swatch(i){const[r,g,b,w]=SW[i][1];prog[1]=r;prog[2]=g;prog[3]=b;prog[4]=w;if(!prog[0])prog[0]=255;showProg();setSel({dim:prog[0],r,g,b,w},0.3)}
+function swatch(i){const[r,g,b,w]=SW[i][1];prog[1]=r;prog[2]=g;prog[3]=b;prog[4]=w;if(!prog[0])prog[0]=255;showProg();setSel({dim:prog[0],r,g,b,w},pFade())}
+const pFade=()=>+$('pFade').value;
 function setMode(m){mode=localStorage.mode=m;Q('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.m==m));Q('.enc.r,.enc.g,.enc.b').forEach(e=>e.style.display=m=='pick'?'none':'');$('pick').style.display=m=='pick'?'':'none'}
 Q('#modes button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
 function setUnits(u){units=localStorage.units=u;Q('#units button').forEach(b=>b.classList.toggle('on',b.dataset.u==u));showProg();if(st)renderCards()}
@@ -282,13 +284,14 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
 async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
- '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small num">'+s.fade+' s</span></div>'+
+ '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this scene is recalled"><span class="faint small">s</span></div>'+
  '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No scenes yet. Set a look in Live (or from the console) and record it.</div>'}
 function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded scene '+j.id);loadShow()})}
 function rerecord(id){if(confirm('Replace "'+sceneName(id)+'" with what is lit now?'))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
 function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=prompt('Scene name',s.name);if(n==null)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
+function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
 function delScene(id){if(confirm('Delete "'+sceneName(id)+'"? Cues using it are removed too.'))api('/api/scene/'+id+'/delete').then(loadShow)}
 // ---- cues ----
@@ -321,7 +324,7 @@ function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'S
  const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
-  '<td><select onchange="editLight('+l.id+',{white:this.value})"><option value="rgb"'+(l.white!='leds'?' selected':'')+'>RGB LEDs</option><option value="leds"'+(l.white=='leds'?' selected':'')+'>White LEDs</option></select></td>'+
+  '<td><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select></td>'+
   '<td class="num small faint">'+(l.bulb?esc(l.bulb):'not recorded')+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
@@ -332,7 +335,7 @@ $('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
 function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
 function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz').value}).then(()=>note('Blinking for 5 s'))}
-function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If steps 4 to 7 stayed blue, this bulb has no usable white LEDs: keep its <b>White from</b> on RGB LEDs.';delete b.dataset.on}return}
+function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
  b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}
 // ---- setup ----
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();
@@ -376,7 +379,7 @@ function renderSetup(){const net=st.mode=='access-point'?'Own access point':st.m
 const CLT={added:'Added',changed:'Changed',fixed:'Fixed',removed:'Removed'},CLO=['added','changed','fixed','removed'];
 function clToggle(b){const d=b.nextElementSibling;if(!d)return;const o=d.hidden;d.hidden=!o;b.querySelector('.cl-c').textContent=o?'−':'+';b.setAttribute('aria-expanded',o)}
 $('clAll').onclick=()=>{const ds=[...Q('#logBody .cl-d')],open=ds.some(d=>d.hidden);ds.forEach(d=>{if(d.hidden==open)clToggle(d.previousElementSibling)});$('clAll').textContent=open?'Collapse all':'Expand all'};
-$('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('/api/changelog')).json(),runV=st&&st.firmware.split(' ')[0];
+$('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('/api/changelog',{cache:'no-store'})).json(),runV=st&&st.firmware.split(' ')[0];
  $('logBody').innerHTML=c.releases.map((r,ri)=>'<section class="rel'+(ri?'':' first')+'"><div class="row"><h3>v'+esc(r.version)+'</h3>'+(r.stage?'<span class="chip">'+esc(r.stage)+'</span>':'')+(r.version==runV?'<span class="chip ok">Running</span>':'')+
   '<span class="grow"></span><span class="faint small">'+esc(new Date(r.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}))+'</span></div><ul class="cl">'+
   r.entries.map((e,i)=>({e,i})).sort((a,b)=>CLO.indexOf(a.e.type)-CLO.indexOf(b.e.type)||a.i-b.i).map(({e})=>'<li><button class="cl-e"'+(e.detail?' aria-expanded="false" onclick="clToggle(this)"':' disabled')+'><span class="cl-b cl-'+esc(e.type)+'">'+(CLT[e.type]||esc(e.type))+'</span><span class="cl-t">'+esc(e.title)+'</span>'+(e.detail?'<span class="cl-c">+</span>':'')+'</button>'+(e.detail?'<p class="cl-d" hidden>'+esc(e.detail)+'</p>':'')+'</li>').join('')+'</ul></section>').join('');$('clAll').textContent='Expand all'}

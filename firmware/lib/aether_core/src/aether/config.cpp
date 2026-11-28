@@ -124,7 +124,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["personality"] = personalityName(f.personality);
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
-    o["white"] = f.whiteLeds ? "leds" : "rgb";
+    o["white"] = f.whiteRgb ? "rgbonly" : "auto";
   }
   std::string out;
   serializeJson(d, out);
@@ -225,11 +225,13 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
       // The bulb code comes from pairing: a list sent back without it keeps it
       for (const FixtureConfig &old : cfg.fixtures)
-        if (old.lightId == f.lightId) f.bulb = old.bulb, f.whiteLeds = old.whiteLeds;
-      std::string white = f.whiteLeds ? "leds" : "rgb";
+        if (old.lightId == f.lightId) f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
+      // "rgb" and "leds" are 0.2.0's first values: both become auto
+      std::string white = f.whiteRgb ? "rgbonly" : "auto";
       if (!readField<const char *>(fo, "white", white, err)) return false;
-      if (white != "rgb" && white != "leds") return err = "white must be rgb or leds", false;
-      f.whiteLeds = white == "leds";
+      if (white != "auto" && white != "rgbonly" && white != "rgb" && white != "leds")
+        return err = "white must be auto or rgbonly", false;
+      f.whiteRgb = white == "rgbonly";
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
       n.fixtures.push_back(f);

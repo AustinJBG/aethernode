@@ -12,14 +12,14 @@ namespace aether {
 // - dimmer 0, or every colour and white at 0 -> off
 // - white only (R=G=B=0, W>0) -> white mode, brightness = dimmer x white
 // - otherwise -> RGB colour at brightness = dimmer
-// White comes from one of two places, set per light:
-// - Rgb (default): from the red, green and blue LEDs. White only = R=G=B=W; with a colour, W pales
-//   it toward white (pastels). Works on every bulb. (The first bulb tested, an RGB BR Mesh bulb,
-//   ignores every white-LED command.)
-// - Leds: the bulb's own white LEDs. White only = white mode at dimmer x W; with a colour, W is
-//   sent in the same command on both white LEDs.
-enum class WhiteSource : uint8_t { Rgb, Leds };
-LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white = WhiteSource::Leds);
+// The bulbs are in colour mode or white mode, never both: a command carrying colour and white-LED
+// levels together is dropped (tested on C-2, protocol-notes 2026-11-28). So W is never sent in a
+// colour command. Where white comes from, per light:
+// - Auto (default): white alone uses the bulb's white LEDs (a clean neutral white, dimmer x W);
+//   with a colour, W pales it toward white through the RGB LEDs (pastels).
+// - Rgb: always the RGB LEDs, white alone too (R=G=B=W). For a bulb without white LEDs.
+enum class WhiteSource : uint8_t { Auto, Rgb };
+LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white = WhiteSource::Auto);
 
 // 0..255 -> 1..127 (callers handle 0 = off)
 uint8_t dmxToFastconBrightness(uint8_t level);

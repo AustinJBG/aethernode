@@ -9,6 +9,10 @@
 namespace aether {
 
 namespace {
+constexpr uint32_t kIdentifyHalfMs = 250;  // identify flashes on 250 ms, off 250 ms
+}  // namespace
+
+namespace {
 
 bool sameValues(const FixtureValues &a, const FixtureValues &b) {
   return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
@@ -44,6 +48,7 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
   everPushed_.assign(patch_.size(), false);
   waitForSource_.assign(patch_.size(), true);
   identifyUntil_.assign(patch_.size(), 0);
+  identifyStart_.assign(patch_.size(), 0);
   blinkUntil_ = 0;
   for (size_t i = 0; i < patch_.size(); i++)
     for (size_t j = 0; j < oldIds.size(); j++)
@@ -160,6 +165,7 @@ bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
   uint32_t until = clock_.millis() + ms;
   if (until == 0) until = 1;
   identifyUntil_[static_cast<size_t>(i)] = until;
+  identifyStart_[static_cast<size_t>(i)] = clock_.millis();
   return true;
 }
 
@@ -207,6 +213,11 @@ void NodeCore::tick() {
     if (identifyUntil_[i] && static_cast<int32_t>(now - identifyUntil_[i]) >= 0) {
       merger_.releaseDirect(SourceKind::Identify, i);
       identifyUntil_[i] = 0;
+    } else if (identifyUntil_[i]) {
+      // Flash: full white and off, 2 times a second, so it shows even on a light already at white
+      FixtureValues v;
+      if (((now - identifyStart_[i]) / kIdentifyHalfMs) % 2 == 0) v.dim = 255, v.w = 255;
+      merger_.setDirect(SourceKind::Identify, i, v);
     }
   if (blinkUntil_) {
     if (static_cast<int32_t>(now - blinkUntil_) >= 0) {

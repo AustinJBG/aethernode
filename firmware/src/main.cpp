@@ -80,8 +80,14 @@ static void configChanged() {
   g_console.setLightIds(lightIds(g_cfg));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_driver.tunables().advDurationMs = g_cfg.sendMs;
+  // Advertise every 20 ms (the least BLE allows) so each command gets 2-3 tries in its burst, and
+  // resend settled values: both make up for the commands a bulb misses.
+  g_driver.tunables().advIntervalMin = 0x20;
+  g_driver.tunables().advIntervalMax = 0x20;
+  g_driver.tunables().refresh1Ms = 120;
+  g_driver.tunables().refresh2Ms = 1000;
   for (const FixtureConfig &f : g_cfg.fixtures)
-    g_driver.setWhiteSource(f.lightId, f.whiteLeds ? WhiteSource::Leds : WhiteSource::Rgb);
+    g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto);
   g_store.markDirty(millis());
   g_configVersion++;
 }

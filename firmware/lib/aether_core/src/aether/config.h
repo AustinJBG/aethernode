@@ -17,7 +17,7 @@ struct FixtureConfig {
   uint16_t address = 1;  // first DMX channel on the node's universe
   Personality personality = Personality::Ch5;
   std::string name;
-  bool whiteLeds = false;  // white from the bulb's white LEDs; false = from its RGB LEDs
+  bool whiteRgb = false;  // white always from the RGB LEDs; false = auto (white LEDs for white alone)
   // Undecoded bytes from the bulb's pairing advert (hex), kept to work out bulb models and which
   // LEDs they have. Empty for lights paired before we recorded it.
   std::string bulb;

@@ -62,9 +62,11 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
     change them until you unpark. While a light is parked the encoders change its parked level.
     Park only matters when something else is also trying to control the light: on a node with no
     console running it looks no different from setting a level.
-  - **Identify** flashes a light full white for 5 s. It goes over a park without removing it.
+  - **Identify** flashes a light white and off, twice a second, for 5 s. It goes over a park without removing it.
+- **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
+  encoders always change at once.
 - **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
-  its fade; **Update** records over it; **At power-up** makes it the look the node starts with
+  its fade (change it on the card any time); **Update** records over it; **At power-up** makes it the look the node starts with
   after a power cut. The dots show each light's colour in the scene.
 - **Cues:** a cue list built from scenes, each with a label, fade, delay and optional follow (run
   the next cue by itself). Big **GO** and **BACK** buttons; the space bar is GO while the tab is
@@ -77,17 +79,20 @@ soon as Onyx sends, Onyx is in control, and when it stops, control comes back to
 1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
 control priority** above the console's. The Sources table shows everything sending right now.
 
-**White.** Each light's **White from** setting (Lights tab) says where white comes from:
+**White.** The bulbs are in colour mode or white mode, never both: a command carrying colour and
+white-LED levels together is dropped. So each light's **White from** setting (Lights tab) says:
 
-- **RGB LEDs** (the default): white is mixed from red, green and blue. White alone gives white;
-  with a colour it pales it toward pastel. Works on every bulb.
-- **White LEDs**: the bulb's own white LEDs. The first bulb tested (C-2) ignores every white-LED
-  command and drops any command that carries one, colour included, so only use this for a bulb
-  the **LED test** shows lighting up on steps 4 to 6.
+- **Auto** (the default): White alone uses the bulb's white LEDs, a clean neutral white. With a
+  colour set too, White pales the colour toward pastel through the RGB LEDs. A fade from a colour
+  to white goes through pastels, then switches to the white LEDs at the end.
+- **RGB only**: white is always mixed from red, green and blue (it looks slightly purple on C-2).
+  For a bulb without white LEDs: the **LED test** shows it (step 6 stays dark or blue).
 
 **Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
 so the node sends about 16 commands a second, shared by every light that's changing. Shorter is
-faster but bulbs may miss commands. **Lights > Bulb tests > Blink test** blinks a light at a set
+faster but bulbs may miss commands. A bulb misses the odd one anyway, so once a light stops
+changing its last value goes out twice more (after 0.12 s and 1 s), using air time nothing else
+needs: a missed Out or end of a fade corrects itself. **Lights > Bulb tests > Blink test** blinks a light at a set
 rate to find where it stops keeping up.
 
 Scenes and cues are stored on the board and survive a restart.
