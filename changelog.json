@@ -34,6 +34,11 @@
           "type": "added",
           "title": "Automatic builds and tests",
           "detail": "Every push builds the firmware, runs the hardware-free tests and scans for committed secrets on the Unraid runner."
+        },
+        {
+          "type": "added",
+          "title": "Scan health check",
+          "detail": "While scanning for bulbs, the node prints how many Bluetooth adverts it hears every 10 seconds, so you can tell a quiet room from a scanner that isn't working."
         }
       ]
     }

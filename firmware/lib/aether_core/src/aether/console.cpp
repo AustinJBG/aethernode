@@ -111,6 +111,11 @@ void Console::printStatus() {
   log_.printf("AetherNode %s | driver %s ready=%s mesh_key=%s seq=%u%s scan=%s\n", AETHER_FW_LABEL, st.name,
               st.ready ? "yes" : "no", drv_.hasMeshKey() ? "set" : "MISSING", drv_.encoder().sequence(),
               drv_.encoder().sequenceLocked() ? " (locked)" : "", pairing_.scanning() ? "on" : "off");
+  const Scanner &sc = pairing_.scanner();
+  if (sc.scanning() || sc.reportsHeard()) {
+    log_.printf("scan: heard=%lu fastcon=%lu dropped=%lu start=%d\n", (unsigned long)sc.reportsHeard(),
+                (unsigned long)sc.fastconHeard(), (unsigned long)sc.dropped(), sc.startStatus());
+  }
   log_.write("lights:");
   if (lights_.empty()) log_.write(" (none configured)");
   for (uint8_t id : lights_) log_.printf(" %u", id);

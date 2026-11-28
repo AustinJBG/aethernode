@@ -10,6 +10,9 @@ namespace aether {
 
 volatile bool Esp32Scanner::want_ = false;
 volatile uint32_t Esp32Scanner::dropped_ = 0;
+volatile uint32_t Esp32Scanner::reports_ = 0;
+volatile uint32_t Esp32Scanner::fastcon_ = 0;
+volatile int Esp32Scanner::startStatus_ = -1;
 static QueueHandle_t g_queue = nullptr;
 
 bool Esp32Scanner::start() {
@@ -23,6 +26,7 @@ bool Esp32Scanner::start() {
   p.scan_window = 0x30;    // 30 ms: leaves the radio time to advertise
   p.scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE;  // we want every repeat, to time the pairing window
   want_ = true;
+  startStatus_ = -1;
   // Scanning starts when the stack confirms the parameters (ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT)
   return esp_ble_gap_set_scan_params(&p) == ESP_OK;
 }
@@ -39,11 +43,16 @@ void Esp32Scanner::onGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
     case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
       if (want_) esp_ble_gap_start_scanning(0);  // 0 = until stopped
       break;
+    case ESP_GAP_BLE_SCAN_START_COMPLETE_EVT:
+      startStatus_ = param->scan_start_cmpl.status;
+      break;
     case ESP_GAP_BLE_SCAN_RESULT_EVT: {
       if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT || !g_queue) break;
+      reports_ = reports_ + 1;
       uint8_t len = 0;
       uint8_t *mfr = esp_ble_resolve_adv_data(param->scan_rst.ble_adv, ESP_BLE_AD_MANUFACTURER_SPECIFIC_TYPE, &len);
       if (!mfr || len < 2 || mfr[0] != 0xf0 || mfr[1] != 0xff) break;  // FastCon only
+      fastcon_ = fastcon_ + 1;
       ScanResult r;
       memcpy(r.addr, param->scan_rst.bda, 6);
       r.rssi = static_cast<int8_t>(param->scan_rst.rssi);

@@ -84,6 +84,14 @@ void loop() {
     g_log.printf("WARN scan buffer full, %lu results dropped\n", (unsigned long)lastDropped);
   }
 
+  // While scanning, a heartbeat every 10 s shows the radio is hearing things at all
+  static uint32_t lastScanBeat = 0;
+  if (g_scanner.scanning() && millis() - lastScanBeat >= 10000) {
+    lastScanBeat = millis();
+    g_log.printf("SCAN heard=%lu fastcon=%lu start=%d\n", (unsigned long)g_scanner.reportsHeard(),
+                 (unsigned long)g_scanner.fastconHeard(), g_scanner.startStatus());
+  }
+
   const uint32_t errs = Esp32Advertiser::asyncErrors;
   if (errs != g_lastAsyncErrors) {
     g_log.printf("WARN Bluetooth controller reported %lu advertising errors\n", (unsigned long)errs);

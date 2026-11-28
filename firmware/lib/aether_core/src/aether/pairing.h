@@ -47,6 +47,7 @@ class Pairing {
   bool startScan();
   void stopScan();
   bool scanning() const { return scanner_.scanning(); }
+  const Scanner &scanner() const { return scanner_; }
 
   // Logs every FastCon advertisement heard (deduplicated), for protocol research.
   void setSniff(bool on) { sniff_ = on; }
