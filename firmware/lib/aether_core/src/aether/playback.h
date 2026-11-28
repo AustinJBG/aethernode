@@ -3,6 +3,11 @@
 // Cue lists run independently, each with its own position, delay and follow; when two set the
 // same light, the latest wins.
 //
+// The programmer is what you set by hand (Live, /api/fixture, OSC). As on a lighting console it
+// sits over the looks and cues until it's cleared, so a look recalled under it shows only on the
+// lights the programmer doesn't hold. Editing a look puts it in the programmer, live, to change
+// and then update.
+//
 // Playback is one merge source at priority 50, below the network on purpose: as soon as Onyx
 // sends, it takes over, and when Onyx stops, control falls back to playback. "Release" hands
 // every light back to the network. (The page calls playback "local control".)
@@ -92,9 +97,24 @@ class Playback {
   Playback(const Clock &clock, Merger &merger, const Patch &patch, Show &show)
       : clock_(clock), merger_(merger), patch_(patch), show_(show) {}
 
-  // Live control: one light (or every patched light), faded over fadeMs (0 = at once)
+  // The programmer: one light (or every patched light), faded over fadeMs (0 = at once)
   bool setLight(uint8_t lightId, const FixtureValues &v, uint32_t fadeMs = 0);
   void setAll(const FixtureValues &v, uint32_t fadeMs = 0);
+  // Clears the programmer (or just these lights): each fades to the look or cue under it, or out
+  // if there's none, and then goes back to the network. Also ends an edit when all is cleared.
+  void clearProgrammer(uint32_t fadeMs = 0);
+  void clearProgrammer(const std::vector<uint8_t> &ids, uint32_t fadeMs = 0);
+  bool inProgrammer(uint8_t lightId) const { return prog_[lightId].active && !prog_[lightId].releasing; }
+  size_t programmerCount() const;
+  // Edit a look: the programmer is cleared and loaded with it (faded over fadeMs), so it's live.
+  bool editScene(uint16_t id, uint32_t fadeMs = 0);
+  uint16_t editing() const { return editing_; }
+  // Stores the programmer in the look (the one being edited if id is 0): its lights take their
+  // programmer values and lights it didn't have are added. The look then plays under the
+  // cleared programmer, so nothing on stage changes. False if there's no such look.
+  bool updateScene(uint16_t id = 0);
+  // Ends an edit without storing it: the programmer is cleared
+  void cancelEdit(uint32_t fadeMs = 0);
 
   // Recall a scene; fadeMs < 0 uses the scene's own fade
   bool goScene(uint16_t id, int32_t fadeMs = -1);
@@ -110,7 +130,8 @@ class Playback {
   int currentCue(uint8_t list = 1) const;  // -1 = none yet
   bool cueWaiting(uint8_t list = 1) const;
 
-  // Hand every light back to the network (playback stops controlling them)
+  // Clear everything: the programmer, the looks and the cue lists. Every light goes back to the
+  // network (playback stops controlling them).
   void release();
 
   // Runs a schedule event's action now (whether or not it's on). False if its target is gone.
@@ -123,9 +144,14 @@ class Playback {
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();
 
-  bool controls(uint8_t lightId) const { return st_[lightId].active; }
-  // The look a light was last set to locally (the end of its fade); false if none
+  bool controls(uint8_t lightId) const { return st_[lightId].active || prog_[lightId].active; }
+  // What a light was last set to locally (the end of its fade): the programmer's value, else the
+  // look's or cue's; false if none
   bool target(uint8_t lightId, FixtureValues &v) const {
+    if (inProgrammer(lightId)) {
+      v = prog_[lightId].to;
+      return true;
+    }
     if (!st_[lightId].active) return false;
     v = st_[lightId].to;
     return true;
@@ -140,6 +166,7 @@ class Playback {
     FixtureValues from, to, cur;
     uint32_t start = 0, dur = 0;
     FadeCurve curve = FadeCurve::Linear;
+    bool releasing = false;  // programmer: fading back to what's under it
   };
   struct ListState {
     int cue = -1;
@@ -149,6 +176,8 @@ class Playback {
     uint32_t fadeEnd = 0;
   };
   void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);
+  void progTo(uint8_t lightId, const FixtureValues &v, uint32_t ms);
+  void progRelease(uint8_t lightId, uint32_t ms);
   const std::vector<Cue> *cues(uint8_t list) const;
   ListState *state(uint8_t list);
   void startCue(uint8_t list, size_t index);
@@ -159,7 +188,9 @@ class Playback {
   Merger &merger_;
   const Patch &patch_;
   Show &show_;
-  LightState st_[256];
+  LightState st_[256];    // looks and cues
+  LightState prog_[256];  // the programmer, over them
+  uint16_t editing_ = 0;
 
   ListState lists_[kMaxLists];  // by list id - 1
   int32_t lastScheduleKey_ = -1;

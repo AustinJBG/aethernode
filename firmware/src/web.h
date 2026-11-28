@@ -8,7 +8,12 @@
 //   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade
 //   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
 //   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
-//   POST /api/release                   playback and parks hand back to the network
+//   POST /api/release                   clear all: programmer, looks, cues, effects and parks
+//                                       hand back to the network
+//   POST /api/programmer/clear?fade=1&lights=1,2,g3   clear the programmer (all, or these lights)
+//   POST /api/scene/{id}/edit           the look goes into the programmer, live, to change
+//   POST /api/programmer/update         store the programmer in the look being edited
+//                                       (/api/scene/{id}/update: in that look); /cancel drops it
 //   POST /api/identify/{id}             flash for 5 s (ms=..., stop=1)
 //   POST /api/group/{id}/master?value=  group submaster 0-1
 //   POST /api/effect {type,target,period,size,spread}, POST /api/effect/{id|all}/stop

@@ -104,7 +104,8 @@ std::string configToJson(const NodeConfig &cfg, bool includeSecrets);
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
 
 // What a cluster's members share: the settings from configToJson(cfg, true) without this
-// node's own (its name, network, passwords, API token, Sidus address and cluster fields).
+// node's own: its name, network, passwords, API token, Sidus address, cluster fields, and its
+// inputs, sources and clock (universe, start address, sACN/Art-Net/OSC, local priority, time zone).
 std::string sharedConfigJson(const NodeConfig &cfg);
 // Applies another member's sharedConfigJson. Any per-node field in it is ignored.
 bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);

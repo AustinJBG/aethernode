@@ -400,7 +400,15 @@ void buildStatus(JsonDocument &d) {
       addValues(o, "look", m.merged(k));   // before master
       FixtureValues lv;
       if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
+      if (g_ctx.playback->inProgrammer(f.lightId)) o["prog"] = true;
     }
+  }
+  {
+    JsonObject pr2 = d["programmer"].to<JsonObject>();
+    pr2["count"] = g_ctx.playback->programmerCount();
+    const uint16_t ed = g_ctx.playback->editing();
+    pr2["editing"] = ed;
+    if (const Scene *sc = ed ? findScene(*g_ctx.show, ed) : nullptr) pr2["editingName"] = sc->name;
   }
 }
 
@@ -619,6 +627,53 @@ void handleUnpark() {
   const char *err = "";
   if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
   for (uint8_t id : ids) g_ctx.node->unpark(id);
+  sendOk();
+}
+
+// ---- the programmer -----------------------------------------------------------------------------
+
+// POST /api/programmer/clear?fade=1&lights=1,2,g3 (no lights = all)
+void handleProgClear() {
+  if (!authorised()) return;
+  Params p;
+  const int32_t fade = fadeArgMs(p);
+  const uint32_t ms = fade < 0 ? 0 : static_cast<uint32_t>(fade);
+  const std::string which = p.str("lights");
+  if (which.empty() || which == "all") {
+    g_ctx.playback->clearProgrammer(ms);
+  } else {
+    std::vector<uint8_t> ids;
+    const char *err = "";
+    if (!parsePathTargets(String(which.c_str()), ids, err)) return sendError(404, err);
+    g_ctx.playback->clearProgrammer(ids, ms);
+  }
+  sendOk();
+}
+
+// POST /api/scene/{id}/edit?fade=1: the look goes into the programmer, live
+void handleSceneEdit() {
+  if (!authorised()) return;
+  Params p;
+  const int32_t fade = fadeArgMs(p);
+  if (!g_ctx.playback->editScene(static_cast<uint16_t>(g_server.pathArg(0).toInt()), fade < 0 ? 0 : static_cast<uint32_t>(fade)))
+    return sendError(404, "no such look");
+  sendOk();
+}
+
+// POST /api/scene/{id}/update, or /api/programmer/update for the look being edited
+void handleSceneUpdate(uint16_t id) {
+  if (!authorised()) return;
+  if (!id && !g_ctx.playback->editing()) return sendError(409, "no look is being edited");
+  if (!g_ctx.playback->updateScene(id)) return sendError(404, "no such look");
+  showChanged();
+  sendOk();
+}
+
+void handleProgCancel() {
+  if (!authorised()) return;
+  Params p;
+  const int32_t fade = fadeArgMs(p);
+  g_ctx.playback->cancelEdit(fade < 0 ? 0 : static_cast<uint32_t>(fade));
   sendOk();
 }
 
@@ -1120,6 +1175,12 @@ void Web::begin(const WebContext &ctx) {
 
   g_server.on(UriBraces("/api/scene/{}/go"), HTTP_POST, handleSceneGo);
   g_server.on(UriBraces("/api/scene/{}/delete"), HTTP_POST, handleSceneDelete);
+  g_server.on(UriBraces("/api/scene/{}/edit"), HTTP_POST, handleSceneEdit);
+  g_server.on(UriBraces("/api/scene/{}/update"), HTTP_POST,
+              [] { handleSceneUpdate(static_cast<uint16_t>(g_server.pathArg(0).toInt())); });
+  g_server.on("/api/programmer/clear", HTTP_POST, handleProgClear);
+  g_server.on("/api/programmer/update", HTTP_POST, [] { handleSceneUpdate(0); });
+  g_server.on("/api/programmer/cancel", HTTP_POST, handleProgCancel);
   g_server.on("/api/scene/record", HTTP_POST, handleRecord);
   // "Looks" on the page; the scene paths stay so existing Companion buttons keep working
   g_server.on(UriBraces("/api/look/{}/go"), HTTP_POST, handleSceneGo);

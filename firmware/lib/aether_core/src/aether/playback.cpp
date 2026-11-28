@@ -296,15 +296,92 @@ void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve
   if (ms == 0) s.cur = v;
 }
 
+// ---- the programmer ----------------------------------------------------------------------------
+
+void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
+  if (id == 0) return;
+  LightState &s = prog_[id];
+  s.from = s.active ? s.cur : st_[id].active ? st_[id].cur : currentOutput(id);
+  s.to = v;
+  s.start = clock_.millis();
+  s.dur = ms;
+  s.curve = FadeCurve::Linear;
+  s.releasing = false;
+  s.active = true;
+  if (ms == 0) s.cur = v;
+}
+
+void Playback::progRelease(uint8_t id, uint32_t ms) {
+  LightState &s = prog_[id];
+  if (!s.active || s.releasing) return;
+  s.from = s.cur;
+  s.start = clock_.millis();
+  s.dur = ms;
+  s.releasing = true;
+  if (ms == 0) {
+    s.active = s.releasing = false;
+    const int i = patch_.indexOfLight(id);
+    if (!st_[id].active && i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
+  }
+}
+
 bool Playback::setLight(uint8_t lightId, const FixtureValues &v, uint32_t fadeMs) {
   if (patch_.indexOfLight(lightId) < 0) return false;
-  fadeTo(lightId, v, fadeMs, FadeCurve::Linear);
+  progTo(lightId, v, fadeMs);
   return true;
 }
 
 void Playback::setAll(const FixtureValues &v, uint32_t fadeMs) {
-  for (size_t i = 0; i < patch_.size(); i++) fadeTo(patch_[i].lightId, v, fadeMs, FadeCurve::Linear);
+  for (size_t i = 0; i < patch_.size(); i++) progTo(patch_[i].lightId, v, fadeMs);
 }
+
+void Playback::clearProgrammer(uint32_t fadeMs) {
+  for (int id = 1; id < 256; id++) progRelease(static_cast<uint8_t>(id), fadeMs);
+  editing_ = 0;
+}
+
+void Playback::clearProgrammer(const std::vector<uint8_t> &ids, uint32_t fadeMs) {
+  for (uint8_t id : ids) progRelease(id, fadeMs);
+  if (!programmerCount()) editing_ = 0;
+}
+
+size_t Playback::programmerCount() const {
+  size_t n = 0;
+  for (int id = 1; id < 256; id++) n += inProgrammer(static_cast<uint8_t>(id));
+  return n;
+}
+
+bool Playback::editScene(uint16_t id, uint32_t fadeMs) {
+  const Scene *s = findScene(show_, id);
+  if (!s) return false;
+  clearProgrammer(0);
+  for (const SceneLight &l : s->lights)
+    if (patch_.indexOfLight(l.lightId) >= 0) progTo(l.lightId, l.v, fadeMs);
+  editing_ = id;
+  return true;
+}
+
+bool Playback::updateScene(uint16_t id) {
+  if (!id) id = editing_;
+  Scene *s = nullptr;
+  for (Scene &x : show_.scenes)
+    if (x.id == id) s = &x;
+  if (!s) return false;
+  for (int lid = 1; lid < 256; lid++) {
+    if (!inProgrammer(static_cast<uint8_t>(lid))) continue;
+    const FixtureValues &v = prog_[lid].to;
+    bool found = false;
+    for (SceneLight &l : s->lights)
+      if (l.lightId == lid) l.v = v, found = true;
+    if (!found) s->lights.push_back(SceneLight{static_cast<uint8_t>(lid), v});
+  }
+  // The look takes over under the programmer at once, so clearing it changes nothing on stage
+  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, 0, s->curve);
+  clearProgrammer(0);
+  return true;
+}
+
+void Playback::cancelEdit(uint32_t fadeMs) { clearProgrammer(fadeMs); }
 
 bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   const Scene *s = findScene(show_, id);
@@ -433,6 +510,8 @@ bool Playback::cueGoTo(size_t index, uint8_t list) {
 
 void Playback::release() {
   for (LightState &s : st_) s.active = false;
+  for (LightState &s : prog_) s.active = s.releasing = false;
+  editing_ = 0;
   merger_.releaseAll(SourceKind::Playback);
   for (ListState &l : lists_) l = ListState();
 }
@@ -461,6 +540,8 @@ bool Playback::fading() const {
   const uint32_t now = clock_.millis();
   for (const LightState &s : st_)
     if (s.active && s.dur && now - s.start < s.dur) return true;
+  for (const LightState &s : prog_)
+    if (s.active && s.dur && now - s.start < s.dur) return true;
   return false;
 }
 
@@ -479,22 +560,38 @@ void Playback::tick() {
     }
   }
 
-  for (int id = 1; id < 256; id++) {
-    LightState &s = st_[id];
-    if (!s.active) continue;
+  auto step = [&](LightState &s, const FixtureValues &to) {
     if (s.dur && now - s.start < s.dur) {
       float t = static_cast<float>(now - s.start) / static_cast<float>(s.dur);
       if (s.curve == FadeCurve::SCurve) t = t * t * (3.0f - 2.0f * t);
-      s.cur.dim = lerp8(s.from.dim, s.to.dim, t);
-      s.cur.r = lerp8(s.from.r, s.to.r, t);
-      s.cur.g = lerp8(s.from.g, s.to.g, t);
-      s.cur.b = lerp8(s.from.b, s.to.b, t);
-      s.cur.w = lerp8(s.from.w, s.to.w, t);
-    } else {
-      s.cur = s.to;
+      s.cur.dim = lerp8(s.from.dim, to.dim, t);
+      s.cur.r = lerp8(s.from.r, to.r, t);
+      s.cur.g = lerp8(s.from.g, to.g, t);
+      s.cur.b = lerp8(s.from.b, to.b, t);
+      s.cur.w = lerp8(s.from.w, to.w, t);
+      return false;
     }
+    s.cur = to;
+    return true;
+  };
+  for (int id = 1; id < 256; id++) {
+    LightState &s = st_[id];
+    LightState &p = prog_[id];
+    if (!s.active && !p.active) continue;
+    if (s.active) step(s, s.to);
     const int i = patch_.indexOfLight(static_cast<uint8_t>(id));
-    if (i >= 0) merger_.setDirect(SourceKind::Playback, static_cast<size_t>(i), s.cur);
+    if (p.active) {
+      // Releasing: back to the look under it, or out if there's none
+      const bool done = step(p, p.releasing ? (s.active ? s.cur : FixtureValues()) : p.to);
+      if (p.releasing && done) {
+        p.active = p.releasing = false;
+        if (!s.active) {
+          if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
+          continue;
+        }
+      }
+    }
+    if (i >= 0) merger_.setDirect(SourceKind::Playback, static_cast<size_t>(i), p.active ? p.cur : s.cur);
   }
 }
 

@@ -278,6 +278,7 @@ static void test_shared_config() {
   c.apiToken = "tok";
   c.sidusAddr = 3;
   c.universe = 7;
+  c.sendMs = 70;
   c.clusterName = "main";
   c.clusterKey[0] = 1;
   addLight(c, 5);
@@ -286,7 +287,7 @@ static void test_shared_config() {
   TEST_ASSERT_TRUE(deserializeJson(doc, j) == DeserializationError::Ok);
   for (const char *const *k = kPerNodeFields; *k; k++) TEST_ASSERT_TRUE_MESSAGE(doc[*k].isNull(), *k);
   TEST_ASSERT_TRUE(j.find("secret-wifi") == std::string::npos);
-  TEST_ASSERT_TRUE(j.find("\"universe\":7") != std::string::npos);
+  TEST_ASSERT_TRUE(j.find("\"sendMs\":70") != std::string::npos);
 
   NodeConfig d;
   d.name = "stage";
@@ -300,13 +301,16 @@ static void test_shared_config() {
   TEST_ASSERT_EQUAL_STRING("stage", d.name.c_str());  // its own fields stay
   TEST_ASSERT_EQUAL_STRING("other", d.wifiSsid.c_str());
   TEST_ASSERT_EQUAL(9, d.sidusAddr);
-  TEST_ASSERT_EQUAL(7, d.universe);  // the shared ones are taken
+  TEST_ASSERT_EQUAL(70, d.sendMs);  // the shared ones are taken
+  TEST_ASSERT_EQUAL(1, d.universe);  // inputs stay its own
   TEST_ASSERT_EQUAL(1, d.fixtures.size());
   TEST_ASSERT_EQUAL(5, d.fixtures[0].lightId);
   // a per-node field slipped into the JSON is ignored
-  TEST_ASSERT_TRUE(applySharedConfigJson("{\"name\":\"evil\",\"wifiPass\":\"x\",\"universe\":8}", d, err));
+  TEST_ASSERT_TRUE(applySharedConfigJson("{\"name\":\"evil\",\"wifiPass\":\"x\",\"universe\":8,\"tz\":\"EST5\",\"sendMs\":80}", d, err));
   TEST_ASSERT_EQUAL_STRING("stage", d.name.c_str());
-  TEST_ASSERT_EQUAL(8, d.universe);
+  TEST_ASSERT_EQUAL(1, d.universe);
+  TEST_ASSERT_EQUAL_STRING("UTC0", d.tz.c_str());
+  TEST_ASSERT_EQUAL(80, d.sendMs);
   // the same settings give the same text (so the change check doesn't fire for nothing)
   TEST_ASSERT_EQUAL_STRING(sharedConfigJson(d).c_str(), sharedConfigJson(d).c_str());
   // the cluster key is a secret

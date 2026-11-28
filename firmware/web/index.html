@@ -115,6 +115,7 @@ body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run
 .fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
 .fx:hover{border-color:var(--line2)}.fx:active{transform:scale(.985)}
+.fx.inprog .fx-id{color:var(--warn)}.editbar{border-color:var(--warn);margin-bottom:8px}
 .fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}
 .fx.parked{background:repeating-linear-gradient(135deg,var(--p1) 0 10px,color-mix(in srgb,var(--warn) 7%,var(--p1)) 10px 20px)}
 .fx-h{display:flex;align-items:center;justify-content:space-between;gap:6px}.fx-id{font:700 13px var(--mono);color:var(--mute)}.fx.sel .fx-id{color:var(--acc)}
@@ -172,19 +173,21 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
 <div class="enc gm" style="grid-template-columns:74px 1fr"><span class="l">Master</span><input type="range" id="master" min="0" max="100"></div>
 <div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
-<button class="btn grow" onclick="clearLocal()" title="Clears every level set here, stops effects and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
+<button class="btn grow" onclick="clearLocal()" title="Clears the programmer, the looks and cue lists, effects and parks. Lights go back to the console if it's sending, or hold their look.">Clear all</button></div>
 <div id="control" class="tips"></div></div>
 <div class="pn subs" id="subsPn" style="display:none"><div class="ph"><h2>Submasters</h2><span class="sp"></span><button class="btn sm ghost" onclick="subsFull()" title="Every group master to full">All full</button></div><div id="subs"></div>
 <p class="tips">One fader per group: it scales that group's lights, like a grand master for the group. Companion: <span class="num">/api/group/&lt;n&gt;/master?value=0.5</span></p></div>
-<div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
+<div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><span class="chip warn" id="progN" style="margin-right:6px"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
+<div class="box editbar" id="progEdit" style="display:none"><div class="row"><span class="grow">Editing <b id="progEditN"></b>: changes are live</span><button class="btn sm pri" onclick="updateLook()" title="Store the programmer in this look">Update</button><button class="btn sm" onclick="cancelEdit()" title="Drop the changes: the programmer is cleared">Cancel</button></div></div>
 <div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
 <div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
 <div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
 <select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
+<button class="btn" onclick="clearProg(false)" title="Clear the programmer: lights go back to the look or cue under them (over the fade time)">Clear</button><button class="btn" onclick="clearProg(true)" title="Clear just the selected lights from the programmer">Clear sel</button>
 <button class="btn" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
-<p class="tips">Tap lights to select them. Wheel over a fader for 1% steps, Shift+wheel for 10%. Full, Out and the swatches fade over the time beside them.</p></div>
+<p class="tips">Tap lights to select them. Levels you set here go in the programmer and stay over any look or cue until you <b>Clear</b> them (lights in it are marked P). <b>Edit</b> on a look puts it here live: change it, then <b>Update</b>. Wheel over a fader for 1% steps, Shift+wheel for 10%. Full, Out, Clear and the swatches fade over the time beside them.</p></div>
 <div class="pn"><div class="ph"><h2>Effects</h2><span class="sp"></span><button class="btn sm ghost" id="fxStopAll" onclick="fxStop('all')">Stop all</button></div>
 <div class="fields"><div style="grid-column:span 2"><label class="f">Effect</label><select id="fxType"><option value="breathe">Breathe</option><option value="chase">Chase</option><option value="rainbow">Rainbow</option><option value="flicker">Flicker</option><option value="strobe">Strobe</option></select></div>
 <div style="grid-column:span 2"><label class="f">On</label><select id="fxOn"></select></div>
@@ -250,7 +253,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn" data-sec="nodes" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="7" class="empty">Looking for nodes...</td></tr></tbody></table></div>
 <p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). <b>Add to cluster</b> brings a node into this node's cluster.</p></div>
 <div class="pn" data-sec="nodes"><div class="ph"><h2>Cluster</h2><span class="sp"></span><span id="clChip"></span></div><div id="clBody"></div>
-<p class="tips">Nodes in a cluster share their lights, groups, looks, cue lists, schedule and input settings: a change on any one reaches the others within a few seconds. Each keeps its own name, Wi-Fi and passwords. They talk to each other directly over the Wi-Fi radio (encrypted with the cluster's key), so every member's Wi-Fi must be on the same channel. Add a node from the Nodes list. For now every member sends to every light itself.</p></div>
+<p class="tips">Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output settings: a change on any one reaches the others within a few seconds, and any member's page controls every light. Each keeps its own name, network, passwords, inputs, sources and clock, so a change there can't cut another node off. They talk to each other directly over the Wi-Fi radio (encrypted with the cluster's key), so every member's Wi-Fi must be on the same channel. Add a node from the Nodes list. For now every member sends to every light itself.</p></div>
 <div class="pn" data-sec="nodes"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
@@ -424,7 +427,7 @@ function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').sty
   '<div class="fx-f"><span class="inf"></span><button class="btn sm ghost" data-a="id" title="Flash it full white for 5 s">ID</button></div></div>').join('');
   Q('.fx').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}sel.has(id)?sel.delete(id):sel.add(id);selChanged()});selChanged()}
  for(const l of st.lights){const c=document.querySelector('.fx[data-id="'+l.id+'"]');if(!c)continue;
-  c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=stTag(l);c.classList.toggle('parked',!!l.parked);
+  c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=(l.prog?'<span class="chip warn" title="In the programmer">P</span> ':'')+stTag(l);c.classList.toggle('parked',!!l.parked);c.classList.toggle('inprog',!!l.prog);
   const v=l.out?l.out[0]:0;c.querySelector('.fx-v').innerHTML=(units=='dmx'?v:pct(v))+(units=='dmx'?'':'<small>%</small>');
   const col=lookColour(l.out);c.querySelector('.fx-c').style.cssText='background:'+col+';box-shadow:0 0 14px -2px '+(v?col:'transparent');
   c.querySelector('.inf').textContent='DMX '+l.address+'-'+l.last}}
@@ -447,10 +450,20 @@ const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?
 function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length?'':'none';
  $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
-function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
+function clearLocal(){api('/api/release').then(()=>{note('Everything local cleared');tick()})}
+// ---- programmer: clear, edit a look, update ----
+function clearProg(onlySel){const ids=[...sel];if(onlySel&&!ids.length)return note('Select lights first');
+ api('/api/programmer/clear?fade='+pFade()+(onlySel?'&lights='+ids.join(','):'')).then(()=>{note(onlySel?'Cleared '+ids.length+' light'+(ids.length==1?'':'s'):'Programmer cleared');tick()})}
+async function editLook(id){const pr=st.programmer||{};if(pr.count&&!pr.editing&&!await ask('Edit "'+sceneName(id)+'"?','The programmer is cleared first and the look goes into it, live.',{ok:'Edit'}))return;
+ await api('/api/scene/'+id+'/edit?fade='+pFade());openTab('live');note('Editing "'+sceneName(id)+'": change the lights, then Update');tick()}
+function updateLook(){const pr=st.programmer||{};api('/api/programmer/update').then(()=>{note('Updated "'+(pr.editingName||'look')+'"');loadShow();tick()})}
+function cancelEdit(){api('/api/programmer/cancel?fade='+pFade()).then(()=>{note('Edit cancelled');tick()})}
+function renderProg(){const pr=st.programmer||{count:0,editing:0},b=$('progEdit');
+ $('progN').textContent=pr.count?pr.count+' in programmer':'';
+ b.style.display=pr.editing?'':'none';if(pr.editing)$('progEditN').textContent=pr.editingName||('Look '+pr.editing)}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
 onWheel($('master').closest('.enc'),ev=>wheelRange($('master'),ev,10));
-function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
+function renderLive(){renderCards();renderProg();loadProg(false);renderSubs();renderFx();
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
  const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
@@ -467,11 +480,11 @@ async function loadShow(){show=await (await fetch('/api/show')).json();renderSce
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
- '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
+ '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
 function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded look '+j.id);loadShow()})}
-async function rerecord(id){if(await ask('Update "'+sceneName(id)+'"?','Replaces it with what is lit now.',{ok:'Update'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
+async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
 async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
@@ -500,7 +513,7 @@ function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'C
  '<td><input type="text" maxlength="32" data-i="'+i+'" data-f="name" value="'+esc(c.name)+'" placeholder="label"></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
  '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
  '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
- '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
+ '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm" onclick="editLook('+c.scene+')" title="Edit this cue\'s look, live (cues using the same look change too)">Edit</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
  :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue();renderSchedule()}
 // ---- schedule ----
 const DAYS=[[1,'M','Monday'],[2,'T','Tuesday'],[3,'W','Wednesday'],[4,'T','Thursday'],[5,'F','Friday'],[6,'S','Saturday'],[0,'S','Sunday']];
@@ -632,10 +645,10 @@ function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</s
 function upFor(s){return s<120?s+' s':s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' d'}
 async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return}
  const all=[{...d.self,me:true},...d.nodes];$('nodesInfo').textContent=all.length+' node'+(all.length==1?'':'s');
- $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':'')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
+ $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':' <span class="chip">standalone</span>')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
   '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
   '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td class="num">'+n.lights+'</td>'+
-  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
+  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
 setInterval(loadNodes,5000);
 // ---- Update all nodes: one at a time, this node last ----
 let fwAuth=null;

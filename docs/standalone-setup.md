@@ -73,8 +73,15 @@ one phone shows on every other page at once. If that port is blocked, pages poll
     (Onyx or another sACN/Art-Net source), **local** (set here, or by a look or cue), **parked**,
     or **idle** (nothing is controlling it, so it holds its last look).
   - **Grand master** and **Blackout** act on everything, after the merge, parks included.
-  - **Clear local** forgets every level set here and stops the cue list. Lights go back to the
-    console if it's sending, or hold their look.
+  - Levels set here go in the **programmer** and stay over any look or cue until you clear them
+    (lights in it are marked **P**), so recalling a look changes only the lights the programmer
+    doesn't hold. **Clear** empties the programmer and **Clear sel** just the selected lights: each
+    fades (over the time beside them) back to the look or cue under it, or out if there's none.
+  - **Edit** on a look (or on a cue, for its look) clears the programmer and puts the look in it,
+    live. Change the lights, then **Update** stores the programmer in the look (lights you added
+    join it) or **Cancel** drops the changes. A look used by several cues changes in all of them.
+  - **Clear all** (under the master) clears the programmer, looks and cue lists, effects and parks.
+    Lights go back to the console if it's sending, or hold their look.
   - **Park** locks the selected lights at their level: nothing else (console, cues, Live) can
     change them until you unpark. While a light is parked the encoders change its parked level.
     Park only matters when something else is also trying to control the light: on a node with no
@@ -91,13 +98,13 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
   size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
   shape whatever the lights are already doing (Rainbow sets the colour), but not parked lights or
-  a light being identified. **Clear local** stops them all.
+  a light being identified. **Clear all** stops them all.
 - **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
 - **Looks** (called scenes before 0.5.0): set the lights (in Live, or from Onyx) and tap
-  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Update**
-  records over it; **At power-up** makes it the look the node starts with after a power cut. The
+  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Edit**
+  changes it live (see above); **Re-record** replaces it with everything lit now; **At power-up** makes it the look the node starts with after a power cut. The
   dots show each light's colour in the look.
 - **Cues:** the cue list. Each cue recalls a look, with a label, fade, delay and optional follow
   (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
@@ -108,7 +115,7 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   house-lights list and a show list can run side by side. When two lists set the same light, the
   last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
 - **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
-  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear local. For
+  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear all. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
   its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
   access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
@@ -178,9 +185,11 @@ at a time, each restarting and passing its 1-minute health check before the next
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
 
-**Clusters.** Nodes in a cluster share their lights, groups, looks, cue lists, schedule and input
+**Clusters.** Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output
 settings, so a change on any one of them reaches the others within a few seconds (the newest
-change wins). Each keeps its own name, Wi-Fi and passwords.
+change wins), and any member's page controls every light. Each keeps its own name, network,
+passwords, inputs (universe, sACN/Art-Net/OSC), sources and clock, so a change there can't cut
+another node off.
 
 1. On one node, **Setup > Nodes > Cluster**: type a name and tap **Create**. Its lights and show
    become the cluster's.
@@ -213,7 +222,9 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
-| Clear local | `.../api/release` |
+| Clear the programmer | `.../api/programmer/clear?fade=1` (`&lights=1,2,g3` for some) |
+| Edit look 3 / update / cancel | `.../api/scene/3/edit`, `.../api/programmer/update`, `.../api/programmer/cancel` |
+| Clear all | `.../api/release` |
 | Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
 Each look's number is shown under its name in the Looks tab. Once an admin
@@ -276,4 +287,4 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
 secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
-`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear local).
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear all).

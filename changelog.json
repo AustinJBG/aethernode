@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.14.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Programmer, Clear and editing looks live",
+          "detail": "Levels set in Live now go in a programmer that stays over any look or cue until you clear it, like a lighting console. Clear empties it (Clear sel just the selected lights), fading each light back to the look under it, or out. Edit on a look (or on a cue, for its look) puts it in the programmer live: change it, then Update stores it, or Cancel drops the changes. Lights in the programmer are marked P. Clear local is now Clear all. Companion: /api/programmer/clear, /api/scene/{id}/edit, /api/programmer/update and /cancel."
+        },
+        {
+          "type": "changed",
+          "title": "Cluster members keep their own inputs, sources and clock",
+          "detail": "In a cluster, each node's universe, start address, sACN/Art-Net/OSC settings, local priority and time zone are its own, so a change on one node can't cut another off what it listens to. Lights, groups, looks, cues, schedule and output settings are still shared."
+        },
+        {
+          "type": "changed",
+          "title": "Nodes list",
+          "detail": "Nodes not in a cluster are marked standalone, and Open opens the node in a new tab."
+        }
+      ]
+    },
+    {
       "version": "0.13.0",
       "stage": "InDev",
       "date": "2026-11-28",

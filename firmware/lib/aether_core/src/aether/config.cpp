@@ -421,7 +421,11 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
 
 const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass", "adminPass", "apiToken",
                                       "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
-                                      "clusterChannel", "clusterPriority", "clearAdminPass", nullptr};
+                                      "clusterChannel", "clusterPriority", "clearAdminPass",
+                                      // inputs, sources and clock: a member's own, so a change
+                                      // can't cut another node off what it's listening to
+                                      "universe", "startAddress", "sacn", "artnet", "multicast", "osc",
+                                      "oscPort", "localPriority", "tz", "ntp", nullptr};
 
 std::string sharedConfigJson(const NodeConfig &cfg) {
   JsonDocument d;
