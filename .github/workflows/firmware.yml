@@ -67,6 +67,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The runner container's /tmp survives between jobs, and gitleaks-action refuses to download
+      # over a file left by an earlier run
+      - run: rm -rf /tmp/gitleaks.tmp /tmp/gitleaks-*
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
