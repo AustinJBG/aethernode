@@ -48,6 +48,11 @@ class Scanner {
   virtual bool scanning() const = 0;
   virtual bool poll(ScanResult &out) = 0;
   virtual uint32_t dropped() const = 0;  // results lost because the buffer was full
+  // Diagnostics: advertising reports heard from any device, FastCon ones among them, and the
+  // stack's answer to the last scan start (0 = ok, -1 = not confirmed yet, else the error code)
+  virtual uint32_t reportsHeard() const { return 0; }
+  virtual uint32_t fastconHeard() const { return 0; }
+  virtual int startStatus() const { return 0; }
 };
 
 // Where console and test output goes (USB serial on the board).
