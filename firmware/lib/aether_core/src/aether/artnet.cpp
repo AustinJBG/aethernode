@@ -32,6 +32,26 @@ static void putString(uint8_t *dst, size_t size, const char *s) {
   memcpy(dst, s, n);
 }
 
+size_t buildDmx(uint8_t *out, size_t cap, uint8_t sequence, uint16_t portAddress, const uint8_t *slots, uint16_t length) {
+  if (length < 1 || length > 512 || portAddress > 0x7fff) return 0;
+  const uint16_t n = static_cast<uint16_t>((length + 1) & ~1u) < 2 ? 2 : static_cast<uint16_t>((length + 1) & ~1u);
+  if (cap < 18u + n) return 0;
+  memcpy(out, kId, 8);
+  out[8] = kOpDmx & 0xff;
+  out[9] = kOpDmx >> 8;
+  out[10] = 0;
+  out[11] = 14;  // protocol version
+  out[12] = sequence;
+  out[13] = 0;  // physical port
+  out[14] = static_cast<uint8_t>(portAddress & 0xff);
+  out[15] = static_cast<uint8_t>(portAddress >> 8);
+  out[16] = static_cast<uint8_t>(n >> 8);
+  out[17] = static_cast<uint8_t>(n & 0xff);
+  memcpy(out + 18, slots, length);
+  if (n > length) memset(out + 18 + length, 0, n - length);
+  return 18u + n;
+}
+
 size_t buildPollReply(const NodeInfo &info, uint8_t out[kPollReplySize]) {
   memset(out, 0, kPollReplySize);
   memcpy(out, kId, 8);
