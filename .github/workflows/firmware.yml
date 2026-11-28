@@ -48,6 +48,17 @@ jobs:
       - name: Build esp32dev
         run: pio run -e esp32dev
 
+  changelog:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # changelog.json matches version.h, and CHANGELOG.md was regenerated
+      - run: node scripts/changelog-md.mjs --check
+
   secrets:
     runs-on: [self-hosted, unraid]
     timeout-minutes: 10

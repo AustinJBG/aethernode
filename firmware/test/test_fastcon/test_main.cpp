@@ -1,6 +1,6 @@
-// FastCon encoder tests. There are no captured real packets yet (SPEC asks for them); until then
-// these decode our own output and check every layer: whitening, framing, CRC, encryption,
-// checksum and the light data. Add captured-packet vectors here once we sniff the BR Mesh app.
+// FastCon encoder tests: captured real packets (from the BR Mesh app, published in KDragon75/fastcon's
+// protocol notes) checked byte for byte, plus decoding our own output layer by layer: whitening,
+// framing, CRC, encryption, checksum and the light data. Add our own captures here once we sniff.
 #include <unity.h>
 
 #include <cstring>
@@ -141,6 +141,70 @@ void test_adv_layout() {
   TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, adv + 7, kPayloadSize);
 }
 
+static void fromHex(const char *h, uint8_t *out, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    unsigned v = 0;
+    for (int j = 0; j < 2; j++) {
+      const char c = h[i * 2 + j];
+      v = (v << 4) | (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+    }
+    out[i] = static_cast<uint8_t>(v);
+  }
+}
+
+// Captured: the app's scan/wake broadcast, sequence 0x71
+void test_captured_wake() {
+  Encoder e;
+  e.setSequence(0x71);
+  uint8_t out[kPayloadSize], exp[kPayloadSize];
+  TEST_ASSERT_EQUAL(24, e.encodeWake(out));
+  fromHex("6db64368931d0d745c0ec63e5f0f65ca0a67aa63130bd3a4", exp, kPayloadSize);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(exp, out, kPayloadSize);
+}
+
+// Captured: the app pairing device e87072889dd4 as light 1, group 1, key "2907", sequence 0x82
+void test_captured_provision() {
+  Encoder e;
+  e.setSequence(0x82);
+  const uint8_t dev[6] = {0xe8, 0x70, 0x72, 0x88, 0x9d, 0xd4};
+  const uint8_t key[4] = {0x32, 0x39, 0x30, 0x37};
+  uint8_t out[kPayloadSize], exp[kPayloadSize];
+  TEST_ASSERT_EQUAL(24, e.encodeProvision(dev, 1, 1, key, out));
+  fromHex("6db64368931d2d8767832e4e2d87f81e0b66985a233c6ff3", exp, kPayloadSize);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(exp, out, kPayloadSize);
+}
+
+// Captured: an unpaired bulb's identity advertisement
+void test_parse_identity() {
+  uint8_t mfr[18], dev[6];
+  fromHex("f0ff4e5b7a99e87072889dd4a1a85e367bc4", mfr, 18);
+  TEST_ASSERT_TRUE(parseIdentity(mfr, 18, dev));
+  const uint8_t exp[6] = {0xe8, 0x70, 0x72, 0x88, 0x9d, 0xd4};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(exp, dev, 6);
+  mfr[17] ^= 1;  // not the default-key tail
+  TEST_ASSERT_FALSE(parseIdentity(mfr, 18, dev));
+  TEST_ASSERT_FALSE(parseIdentity(mfr, 17, dev));
+}
+
+void test_sequence_lock() {
+  Encoder e;
+  e.setMeshKey(KEY);
+  e.setSequence(50);
+  e.lockSequence(true);
+  uint8_t a[kPayloadSize], b[kPayloadSize];
+  e.encodeSingle(1, LightCommand::on(10), a);
+  e.encodeSingle(1, LightCommand::on(10), b);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(a, b, kPayloadSize);  // identical packets, as two cluster members would send
+  TEST_ASSERT_EQUAL(50, e.sequence());
+}
+
+void test_adv_strict_length() {
+  uint8_t payload[kPayloadSize] = {0};
+  uint8_t adv[kMaxAdvSize];
+  Encoder::buildAdv(payload, kPayloadSize, adv, AdvLength::Strict);
+  TEST_ASSERT_EQUAL_HEX8(0x1b, adv[3]);  // what the app capture shows
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_reverse8);
@@ -151,5 +215,10 @@ int main(int, char **) {
   RUN_TEST(test_encode_roundtrip_off);
   RUN_TEST(test_sequence_wraps_to_1);
   RUN_TEST(test_adv_layout);
+  RUN_TEST(test_captured_wake);
+  RUN_TEST(test_captured_provision);
+  RUN_TEST(test_parse_identity);
+  RUN_TEST(test_sequence_lock);
+  RUN_TEST(test_adv_strict_length);
   return UNITY_END();
 }

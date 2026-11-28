@@ -3,7 +3,8 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak. The first output driver works with BR Mesh / FastCon Bluetooth lights. Full spec: `SPEC.md`.
 
-**Status:** Phase 1 (protocol proof): serial commands and throughput tests on an ESP32 DevKit.
+**Status:** 0.1.0 InDev. Phase 1 (protocol proof): serial commands, own-key pairing and throughput
+tests on an ESP32 DevKit. Release notes: `CHANGELOG.md` (written in `changelog.json`).
 
 ## Quick start (firmware)
 

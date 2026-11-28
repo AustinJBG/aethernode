@@ -69,7 +69,7 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
       s.pending = false;
       return;
     }
-    s.advLen = static_cast<uint8_t>(fastcon::Encoder::buildAdv(payload, n, s.adv));
+    s.advLen = static_cast<uint8_t>(fastcon::Encoder::buildAdv(payload, n, s.adv, tun_.advLength));
     s.encoded = true;
   }
 
@@ -117,15 +117,55 @@ void BrMeshDriver::tick() {
     stateStartMs_ = now;
   }
   if (state_ == State::Gap && now - stateStartMs_ >= tun_.gapMs) state_ = State::Idle;
-  if (state_ == State::Idle && !order_.empty()) {
-    uint8_t id;
-    if (pickNext(now, id)) startSend(id, now);
+  if (state_ != State::Idle) return;
+  const bool rawFirst = !raw_.empty() && (rawTurn_ || order_.empty());
+  if (rawFirst) {
+    rawTurn_ = false;
+    startRaw(now);
+    return;
   }
+  if (!order_.empty()) {
+    uint8_t id;
+    if (pickNext(now, id)) {
+      rawTurn_ = true;
+      startSend(id, now);
+    } else if (!raw_.empty()) {
+      startRaw(now);  // every light is held by its minimum interval
+    }
+  }
+}
+
+bool BrMeshDriver::sendRaw(const uint8_t payload[fastcon::kPayloadSize]) {
+  if (raw_.size() >= kMaxRaw) return false;
+  RawPacket p;
+  for (size_t i = 0; i < fastcon::kPayloadSize; i++) p.payload[i] = payload[i];
+  raw_.push_back(p);
+  return true;
+}
+
+void BrMeshDriver::startRaw(uint32_t now) {
+  RawPacket p = raw_.front();
+  uint8_t adv[fastcon::kMaxAdvSize];
+  const size_t len = fastcon::Encoder::buildAdv(p.payload, fastcon::kPayloadSize, adv, tun_.advLength);
+  AdvParams params;
+  params.intervalMin = tun_.advIntervalMin;
+  params.intervalMax = std::max(tun_.advIntervalMin, tun_.advIntervalMax);
+  if (!adv_.start(adv, len, params)) {
+    errors_++;
+    state_ = State::Gap;  // keep it queued and try again after the gap
+    stateStartMs_ = now;
+    return;
+  }
+  raw_.pop_front();
+  sends_++;
+  state_ = State::Advertising;
+  stateStartMs_ = now;
 }
 
 void BrMeshDriver::clearQueue() {
   for (uint8_t id : order_) slots_[id].pending = false;
   order_.clear();
+  raw_.clear();
 }
 
 void BrMeshDriver::resetStats() {

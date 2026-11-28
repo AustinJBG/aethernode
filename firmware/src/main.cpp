@@ -1,15 +1,17 @@
-// AetherNode firmware, Phase 1 (protocol proof): drive BR Mesh lights from serial commands and
-// measure throughput. Logic lives in lib/aether_core; this file only wires up the hardware.
+// AetherNode firmware, Phase 1 (protocol proof): drive and pair BR Mesh lights from serial
+// commands and measure throughput. Logic lives in lib/aether_core; this file only wires up the hardware.
 #include <Arduino.h>
 
 #include <string>
 
 #include "aether/brmesh_driver.h"
 #include "aether/console.h"
+#include "aether/pairing.h"
 #include "aether/throughput_test.h"
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "esp32_advertiser.h"
+#include "esp32_scanner.h"
 
 using namespace aether;
 
@@ -18,7 +20,10 @@ static Esp32Clock g_clock;
 static SerialSink g_log;
 static BrMeshDriver g_driver(g_adv, g_clock);
 static ThroughputTest g_test(g_driver, g_clock, g_log);
-static Console g_console(g_driver, g_test, g_log, g_adv);
+static Esp32Scanner g_scanner;
+static Pairing g_pairing(g_driver, g_scanner, g_clock, g_log);
+static uint32_t hwRandom() { return esp_random(); }
+static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
 
 static std::string g_line;
 static uint32_t g_lastAsyncErrors = 0;
@@ -26,7 +31,7 @@ static uint32_t g_lastAsyncErrors = 0;
 void setup() {
   Serial.begin(115200);
   delay(200);
-  g_log.printf("\nAetherNode %s (phase 1 protocol proof), reset reason %d\n", AETHER_FW_VERSION,
+  g_log.printf("\nAetherNode %s (phase 1 protocol proof), reset reason %d\n", AETHER_FW_LABEL,
                (int)esp_reset_reason());
 
   const bool ok = g_driver.begin();
@@ -68,8 +73,16 @@ void loop() {
     }
   }
 
+  g_pairing.tick();
+  g_console.syncPairedLights();
   g_test.tick();
   g_driver.tick();
+
+  static uint32_t lastDropped = 0;
+  if (g_scanner.dropped() != lastDropped) {
+    lastDropped = g_scanner.dropped();
+    g_log.printf("WARN scan buffer full, %lu results dropped\n", (unsigned long)lastDropped);
+  }
 
   const uint32_t errs = Esp32Advertiser::asyncErrors;
   if (errs != g_lastAsyncErrors) {

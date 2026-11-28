@@ -7,6 +7,7 @@
 
 #include "brmesh_driver.h"
 #include "hal.h"
+#include "pairing.h"
 #include "throughput_test.h"
 
 namespace aether {
@@ -20,10 +21,17 @@ std::vector<std::string> splitWords(const std::string &line);
 
 class Console {
  public:
-  Console(BrMeshDriver &drv, ThroughputTest &test, LogSink &log, Advertiser &adv)
-      : drv_(drv), test_(test), log_(log), adv_(adv) {}
+  using RandomFn = uint32_t (*)();
 
-  void setLightIds(const std::vector<uint8_t> &ids) { lights_ = ids; }
+  Console(BrMeshDriver &drv, ThroughputTest &test, Pairing &pairing, LogSink &log, Advertiser &adv, RandomFn rnd)
+      : drv_(drv), test_(test), pairing_(pairing), log_(log), adv_(adv), rnd_(rnd) {}
+
+  void setLightIds(const std::vector<uint8_t> &ids) {
+    lights_ = ids;
+    pairing_.setUsedIds(ids);
+  }
+  // Adds lights paired this session to the 'all' list (call every loop)
+  void syncPairedLights();
   const std::vector<uint8_t> &lightIds() const { return lights_; }
 
   void handleLine(const std::string &line);
@@ -35,12 +43,17 @@ class Console {
   bool needTargets(const std::vector<std::string> &w, size_t idx, std::vector<uint8_t> &ids);
   void sendAll(const std::vector<uint8_t> &ids, const LightCommand &cmd);
   void cmdTune(const std::vector<std::string> &w);
+  void cmdPair(const std::vector<std::string> &w);
+  void cmdSeq(const std::vector<std::string> &w);
 
   BrMeshDriver &drv_;
   ThroughputTest &test_;
+  Pairing &pairing_;
   LogSink &log_;
   Advertiser &adv_;
+  RandomFn rnd_;
   std::vector<uint8_t> lights_;
+  size_t pairedSynced_ = 0;
 };
 
 }  // namespace aether

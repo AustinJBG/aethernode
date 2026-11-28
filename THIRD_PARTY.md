@@ -42,6 +42,7 @@ SOFTWARE.
 
 ## Reference only (no code copied)
 
-- KDragon75/fastcon: no licence
+- KDragon75/fastcon: no licence. Its protocol notes are the source of the pairing facts (wake,
+  identity advertisement, provision command) and the two captured packets used as test vectors.
 - ArcadeMachinist/brMeshMQTT: no licence
 - Mooody's FastCon protocol write-up

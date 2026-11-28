@@ -5,11 +5,14 @@
 #include <esp_bt.h>
 #include <esp_gap_ble_api.h>
 
+#include "esp32_scanner.h"
+
 namespace aether {
 
 volatile uint32_t Esp32Advertiser::asyncErrors = 0;
 
 static void gapHandler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+  Esp32Scanner::onGapEvent(event, param);
   switch (event) {
     case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
       if (param->adv_data_raw_cmpl.status != ESP_BT_STATUS_SUCCESS) Esp32Advertiser::asyncErrors++;

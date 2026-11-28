@@ -26,6 +26,7 @@ struct BrMeshTunables {
   uint16_t advIntervalMax = 0x40;
   uint8_t repeat = 1;                 // transmissions per value (1-5)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
+  fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
 
 class BrMeshDriver : public OutputDriver {
@@ -48,8 +49,15 @@ class BrMeshDriver : public OutputDriver {
   BrMeshTunables &tunables() { return tun_; }
   const BrMeshTunables &tunables() const { return tun_; }
 
+  // Queue an already-encoded 24-byte payload (wake, provision). Served ahead of light commands,
+  // alternating with them so lights keep moving. Returns false if the raw queue is full.
+  bool sendRaw(const uint8_t payload[fastcon::kPayloadSize]);
+  size_t rawQueueDepth() const { return raw_.size(); }
+
+  fastcon::Encoder &encoder() { return encoder_; }
+
   bool isPending(uint8_t lightId) const { return slots_[lightId].pending; }
-  bool idle() const { return order_.empty() && state_ == State::Idle; }
+  bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
   void clearQueue();
   void resetStats();
@@ -85,6 +93,14 @@ class BrMeshDriver : public OutputDriver {
 
   std::array<Slot, 256> slots_{};
   std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
+
+  struct RawPacket {
+    uint8_t payload[fastcon::kPayloadSize];
+  };
+  static constexpr size_t kMaxRaw = 32;
+  std::deque<RawPacket> raw_;
+  bool rawTurn_ = true;  // alternate raw and light sends when both are waiting
+  void startRaw(uint32_t now);
 
   State state_ = State::Idle;
   uint32_t stateStartMs_ = 0;

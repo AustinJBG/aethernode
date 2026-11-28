@@ -5,6 +5,7 @@
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
 #include "aether/console.h"
+#include "aether/pairing.h"
 #include "aether/throughput_test.h"
 
 using namespace aether;
@@ -67,13 +68,18 @@ struct ConsoleRig {
   CaptureSink log;
   BrMeshDriver drv{adv, clock};
   ThroughputTest test{drv, clock, log};
-  Console con{drv, test, log, adv};
+  FakeScanner scanner;
+  Pairing pairing{drv, scanner, clock, log};
+  static uint32_t rnd() { return 7; }
+  Console con{drv, test, pairing, log, adv, rnd};
   ConsoleRig() {
     adv.clock = &clock;
     drv.begin();
   }
   void run(uint32_t ms) {
     for (uint32_t i = 0; i < ms; i++) {
+      pairing.tick();
+      con.syncPairedLights();
       test.tick();
       drv.tick();
       clock.ms++;

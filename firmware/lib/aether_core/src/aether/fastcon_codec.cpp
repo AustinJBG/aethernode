@@ -3,6 +3,8 @@
 // Adapted from dennispg/esphome-fastcon (components/fastcon/protocol.cpp, utils.cpp and
 // fastcon_controller.cpp), MIT licence, Copyright (c) 2025 Dennis George. Changes: fixed-size
 // buffers instead of std::vector, no ESPHome dependencies, single-light commands only.
+// Wake, provision and identity-advertisement formats are our own implementation of protocol facts
+// documented in KDragon75/fastcon's notes (no code copied; that repo has no licence).
 #include "fastcon_codec.h"
 
 #include <cstring>
@@ -98,6 +100,13 @@ void Encoder::setMeshKey(const uint8_t key[4]) {
   hasKey_ = true;
 }
 
+uint8_t Encoder::nextSequence() {
+  if (seqLocked_) return sequence_;
+  const uint8_t s = sequence_++;
+  if (sequence_ >= 255) sequence_ = 1;
+  return s;
+}
+
 size_t Encoder::encodeSingle(uint8_t lightId, const LightCommand &cmd, uint8_t out[kPayloadSize]) {
   if (!hasKey_) return 0;
   uint8_t ld[6];
@@ -107,20 +116,36 @@ size_t Encoder::encodeSingle(uint8_t lightId, const LightCommand &cmd, uint8_t o
   inner[0] = static_cast<uint8_t>(2 | ((ldLen + 1) << 4));
   inner[1] = lightId;
   memcpy(inner + 2, ld, ldLen);
-  return generateCommand(5, lightId, inner, sizeof(inner), true, out);
+  encodeCommand(5, 0, true, nextSequence(), key_[3], key_, inner, out);
+  return kPayloadSize;
 }
 
-size_t Encoder::generateCommand(uint8_t n, uint32_t lightId, const uint8_t *data, size_t dataLen, bool forward,
-                                uint8_t out[kPayloadSize]) {
-  if (dataLen != kInnerSize) return 0;
+size_t Encoder::encodeWake(uint8_t out[kPayloadSize]) {
+  const uint8_t zeros[kInnerSize] = {0};
+  // Type 0, no key: data XORed with the default key, safe key 0xff (matches the app's capture)
+  encodeCommand(0, 0, false, nextSequence(), 0xff, kDefaultEncryptKey, zeros, out);
+  return kPayloadSize;
+}
 
+size_t Encoder::encodeProvision(const uint8_t deviceId[6], uint8_t lightId, uint8_t groupId, const uint8_t newKey[4],
+                                uint8_t out[kPayloadSize]) {
+  uint8_t data[kInnerSize];
+  memcpy(data, deviceId, 6);
+  data[6] = lightId;
+  data[7] = groupId;
+  memcpy(data + 8, newKey, 4);
+  // Type 2, encrypted with the default key (the bulb doesn't know the mesh key yet)
+  encodeCommand(2, 0, false, nextSequence(), kDefaultEncryptKey[3], kDefaultEncryptKey, data, out);
+  return kPayloadSize;
+}
+
+void encodeCommand(uint8_t n, uint8_t subtype, bool forward, uint8_t sequence, uint8_t safeKey,
+                   const uint8_t dataKey[4], const uint8_t data[kInnerSize], uint8_t out[kPayloadSize]) {
   uint8_t body[kBodySize] = {0};
-  const uint8_t i2 = static_cast<uint8_t>(lightId / 256);
-  body[0] = static_cast<uint8_t>((i2 & 0x0f) | ((n & 0x07) << 4) | (forward ? 0x80 : 0));
-  body[1] = sequence_++;
-  if (sequence_ >= 255) sequence_ = 1;
-  body[2] = key_[3];  // "safe key"
-  memcpy(body + 4, data, dataLen);
+  body[0] = static_cast<uint8_t>((subtype & 0x0f) | ((n & 0x07) << 4) | (forward ? 0x80 : 0));
+  body[1] = sequence;
+  body[2] = safeKey;
+  memcpy(body + 4, data, kInnerSize);
 
   uint8_t checksum = 0;
   for (size_t i = 0; i < kBodySize; i++)
@@ -128,7 +153,7 @@ size_t Encoder::generateCommand(uint8_t n, uint32_t lightId, const uint8_t *data
   body[3] = checksum;
 
   for (size_t i = 0; i < 4; i++) body[i] ^= kDefaultEncryptKey[i & 3];
-  for (size_t i = 0; i < dataLen; i++) body[4 + i] ^= key_[i & 3];
+  for (size_t i = 0; i < kInnerSize; i++) body[4 + i] ^= dataKey[i & 3];
 
   // RF framing
   uint8_t rf[kRfSize] = {0};
@@ -145,19 +170,27 @@ size_t Encoder::generateCommand(uint8_t n, uint32_t lightId, const uint8_t *data
 
   whiten(rf, kRfSize, 0x25);
   memcpy(out, rf + 0x0f, kPayloadSize);
-  return kPayloadSize;
 }
 
-size_t Encoder::buildAdv(const uint8_t *payload, size_t payloadLen, uint8_t adv[kMaxAdvSize]) {
+bool parseIdentity(const uint8_t *mfrData, size_t len, uint8_t deviceId[6]) {
+  // Manufacturer data of an unpaired bulb: F0 FF, then 16 bytes ending in the default key
+  if (len != 18 || mfrData[0] != (kManufacturerId & 0xff) || mfrData[1] != (kManufacturerId >> 8)) return false;
+  const uint8_t *p = mfrData + 2;
+  if (memcmp(p + 12, kDefaultEncryptKey, 4) != 0) return false;
+  memcpy(deviceId, p + 4, 6);
+  return true;
+}
+
+size_t Encoder::buildAdv(const uint8_t *payload, size_t payloadLen, uint8_t adv[kMaxAdvSize], AdvLength mode) {
   if (3 + 4 + payloadLen > kMaxAdvSize) return 0;
   size_t n = 0;
   adv[n++] = 2;     // length
   adv[n++] = 0x01;  // AD type: flags
   adv[n++] = 0x06;  // BR/EDR not supported | general discoverable
-  // esphome-fastcon (confirmed working on BR Mesh) declares payloadLen + 2 here, one short of the
-  // strict AD length (type + company ID + payload = payloadLen + 3). Kept as-is until tested on the
-  // bulbs; see docs/protocol-notes.md.
-  adv[n++] = static_cast<uint8_t>(payloadLen + 2);
+  // esphome-fastcon (confirmed working on BR Mesh) declares payloadLen + 2, one short of the strict
+  // AD length (type + company ID + payload = payloadLen + 3) that a capture of the app shows (0x1B).
+  // Default is esphome's until both are tried on the bulbs; see docs/protocol-notes.md.
+  adv[n++] = static_cast<uint8_t>(payloadLen + (mode == AdvLength::Strict ? 3 : 2));
   adv[n++] = 0xff;  // AD type: manufacturer specific
   adv[n++] = kManufacturerId & 0xff;
   adv[n++] = (kManufacturerId >> 8) & 0xff;

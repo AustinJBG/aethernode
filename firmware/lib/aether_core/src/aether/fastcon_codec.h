@@ -25,6 +25,17 @@ constexpr uint16_t kManufacturerId = 0xfff0;
 constexpr uint8_t kDefaultEncryptKey[4] = {0x5e, 0x36, 0x7b, 0xc4};
 constexpr uint8_t kBleAddress[3] = {0xC1, 0xC2, 0xC3};
 
+enum class AdvLength : uint8_t { Esphome, Strict };
+
+// Builds one FastCon command into the 24-byte manufacturer payload.
+// n: command type (0 wake, 2 provision, 5 control). dataKey encrypts the 12 data bytes.
+void encodeCommand(uint8_t n, uint8_t subtype, bool forward, uint8_t sequence, uint8_t safeKey,
+                   const uint8_t dataKey[4], const uint8_t data[kInnerSize], uint8_t out[kPayloadSize]);
+
+// Recognises an unpaired bulb's identity advertisement (manufacturer data including the F0 FF
+// company ID, 18 bytes) and extracts its 6-byte device ID.
+bool parseIdentity(const uint8_t *mfrData, size_t len, uint8_t deviceId[6]);
+
 // Low-level helpers (exposed for tests)
 uint8_t reverse8(uint8_t d);
 uint16_t reverse16(uint16_t d);
@@ -44,21 +55,31 @@ class Encoder {
   // Encodes a single-light command into the 24-byte manufacturer payload. Returns its length
   // (kPayloadSize), or 0 if there's no mesh key. Each call uses the next sequence number.
   size_t encodeSingle(uint8_t lightId, const LightCommand &cmd, uint8_t out[kPayloadSize]);
+  // Scan/wake broadcast (no key needed)
+  size_t encodeWake(uint8_t out[kPayloadSize]);
+  // Pairs an unpaired bulb: gives it a light ID, group and the new mesh key (no key needed)
+  size_t encodeProvision(const uint8_t deviceId[6], uint8_t lightId, uint8_t groupId, const uint8_t newKey[4],
+                         uint8_t out[kPayloadSize]);
 
   // Wraps a payload into raw advertising data: flags + manufacturer-specific data (0xfff0).
   // Returns the advertising data length (31 for a single-light command), or 0 if it won't fit.
-  static size_t buildAdv(const uint8_t *payload, size_t payloadLen, uint8_t adv[kMaxAdvSize]);
+  static size_t buildAdv(const uint8_t *payload, size_t payloadLen, uint8_t adv[kMaxAdvSize],
+                         AdvLength mode = AdvLength::Esphome);
 
   uint8_t sequence() const { return sequence_; }
   void setSequence(uint8_t s) { sequence_ = s; }
+  // Locked: every packet uses the same sequence number (for the duplicate-command tests)
+  void lockSequence(bool locked) { seqLocked_ = locked; }
+  bool sequenceLocked() const { return seqLocked_; }
+  const uint8_t *meshKey() const { return key_; }
 
  private:
-  size_t generateCommand(uint8_t n, uint32_t lightId, const uint8_t *data, size_t dataLen, bool forward,
-                         uint8_t out[kPayloadSize]);
+  uint8_t nextSequence();
 
   uint8_t key_[4] = {0, 0, 0, 0};
   bool hasKey_ = false;
   uint8_t sequence_ = 0;
+  bool seqLocked_ = false;
 };
 
 }  // namespace fastcon

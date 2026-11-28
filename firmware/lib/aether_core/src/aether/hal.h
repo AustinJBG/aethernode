@@ -31,6 +31,25 @@ class Advertiser {
   virtual int txPower() const = 0;
 };
 
+// One BLE advertisement heard while scanning (only FastCon ones: manufacturer data F0 FF ...).
+struct ScanResult {
+  uint8_t addr[6] = {0};
+  int8_t rssi = 0;
+  uint8_t mfr[31] = {0};  // manufacturer data including the F0 FF company ID
+  uint8_t mfrLen = 0;
+};
+
+// A passive BLE scanner. Results are buffered and collected with poll() from the main loop.
+class Scanner {
+ public:
+  virtual ~Scanner() = default;
+  virtual bool start() = 0;
+  virtual void stop() = 0;
+  virtual bool scanning() const = 0;
+  virtual bool poll(ScanResult &out) = 0;
+  virtual uint32_t dropped() const = 0;  // results lost because the buffer was full
+};
+
 // Where console and test output goes (USB serial on the board).
 class LogSink {
  public:

@@ -1,0 +1,41 @@
+{
+  "releases": [
+    {
+      "version": "0.1.0",
+      "stage": "InDev",
+      "date": "2026-11-27",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Control BR Mesh lights from the USB serial console",
+          "detail": "On, off, brightness, colour and white mode for one light, a list of lights or all of them, plus a DMX-style command that goes through the 5-channel fixture map."
+        },
+        {
+          "type": "added",
+          "title": "Pair bulbs to our own mesh key, no BR Mesh app",
+          "detail": "scan lists unpaired bulbs with signal strength; pair, pair all and autopair give each one the next free light ID. newkey makes a site key. Not yet tried on real bulbs."
+        },
+        {
+          "type": "added",
+          "title": "Pairing window timing",
+          "detail": "While scanning, every unpaired bulb is logged when first heard, when it goes quiet and when it comes back, with how long it advertised."
+        },
+        {
+          "type": "added",
+          "title": "Throughput tests",
+          "detail": "burst, ramp and sweep log commands per second, per-light update rate and latency, with burst length, gap, interval and repeats adjustable live."
+        },
+        {
+          "type": "added",
+          "title": "Duplicate-command test tools",
+          "detail": "seq sets or freezes the sequence number so two boards can send identical commands, and sniff logs every FastCon packet heard."
+        },
+        {
+          "type": "added",
+          "title": "Automatic builds and tests",
+          "detail": "Every push builds the firmware, runs the hardware-free tests and scans for committed secrets on the Unraid runner."
+        }
+      ]
+    }
+  ]
+}
