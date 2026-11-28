@@ -5,9 +5,11 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights. Full spec: `SPEC.md`.
 
-**Status:** 0.12.0 InDev. A standalone wireless node with a control page (Live, looks, cue lists,
+**Status:** 0.13.0 InDev. A standalone wireless node with a control page (Live, looks, cue lists,
 schedule, Show mode, a list of the other nodes and one-click updates for all of them), sACN/Art-Net/OSC
-input, and Bluetooth output to BR Mesh bulbs and Aputure (Sidus Mesh) lights. Clusters are next. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
+input, Bluetooth output to BR Mesh bulbs and Aputure (Sidus Mesh) lights, and clusters of nodes that
+share their lights and show. Next: one node running the show for the whole cluster, and the Aputure
+lights' built-in effects. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
 `changelog.json`).
 
 ## Quick start (firmware)

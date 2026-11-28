@@ -80,6 +80,13 @@ struct NodeConfig {
   uint8_t sidusAppKey[16] = {0};
   uint32_t sidusIv = 0;
   uint16_t sidusAddr = 0x0001;
+  // Cluster (see cluster.h): an empty name means this node isn't in one. The key (a secret)
+  // seals the cluster link, the channel is the Wi-Fi channel the link runs on (every member's
+  // Wi-Fi must use it), and the lowest priority leads.
+  std::string clusterName;
+  uint8_t clusterKey[16] = {0};
+  uint8_t clusterChannel = 1;    // 1-13
+  uint8_t clusterPriority = 100;  // 0-255
   std::vector<FixtureConfig> fixtures;
   std::vector<GroupConfig> groups;
 };
@@ -95,6 +102,14 @@ std::string configToJson(const NodeConfig &cfg, bool includeSecrets);
 // in the page are blank unless you type a new value), except "wifiPass" when "wifiSsid" changes.
 // On any error `cfg` is left unchanged and `err` says what's wrong.
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
+
+// What a cluster's members share: the settings from configToJson(cfg, true) without this
+// node's own (its name, network, passwords, API token, Sidus address and cluster fields).
+std::string sharedConfigJson(const NodeConfig &cfg);
+// Applies another member's sharedConfigJson. Any per-node field in it is ignored.
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
+// The fields sharedConfigJson leaves out (null-terminated list)
+extern const char *const kPerNodeFields[];
 
 // Checks every field; used by applyConfigJson.
 bool validateConfig(const NodeConfig &cfg, std::string &err);
@@ -124,8 +139,8 @@ uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, co
 // Builds the patch for the node's universe.
 void buildPatch(const NodeConfig &cfg, Patch &patch);
 
-// Resets the network settings and passwords to defaults (BOOT held 10 s). Keeps the name, mesh
-// key and lights, so the rig still works and nothing has to be re-paired.
+// Resets the network settings and passwords to defaults (BOOT held 10 s), and leaves the cluster.
+// Keeps the name, mesh key and lights, so the rig still works and nothing has to be re-paired.
 void resetNetwork(NodeConfig &cfg);
 
 const char *personalityName(Personality p);

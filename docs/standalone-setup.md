@@ -111,7 +111,7 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear local. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
   its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
-  access; set the time zone under **Setup > Clock** (a list of common ones, or any POSIX TZ
+  access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
   string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
   with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
@@ -121,7 +121,7 @@ one phone shows on every other page at once. If that port is blocked, pages poll
 (1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and
 local control (Live, looks, cues: 50 by default). So out of the box the node is a backup: as
 soon as Onyx sends, Onyx is in control, and when it stops, control comes back to local, with a
-1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
+1 s crossfade. To make the node override the console instead, raise **Setup > Network > Sources > Local
 control priority** above the console's. The Sources table shows everything sending right now.
 
 **White.** The bulbs are in colour mode or white mode, never both: a command carrying colour and
@@ -178,6 +178,24 @@ at a time, each restarting and passing its 1-minute health check before the next
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
 
+**Clusters.** Nodes in a cluster share their lights, groups, looks, cue lists, schedule and input
+settings, so a change on any one of them reaches the others within a few seconds (the newest
+change wins). Each keeps its own name, Wi-Fi and passwords.
+
+1. On one node, **Setup > Nodes > Cluster**: type a name and tap **Create**. Its lights and show
+   become the cluster's.
+2. In its Nodes list, tap **Add to cluster** next to each other node. That node's own lights and
+   show are replaced by the cluster's (it asks first, and for that node's admin password if it has
+   one).
+3. The Cluster panel lists the members, the leader (lowest priority, then lowest ID) and whether
+   they're all in step. **Leave cluster** keeps the node's current lights and show but stops sharing.
+
+The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
+cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
+(on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
+cluster's channel. For now every member sends to every light itself; one node running the show for
+the whole cluster comes next.
+
 ## 6. Companion
 
 Use Companion's **Generic HTTP** module and send **POST** requests to the node:
@@ -203,7 +221,7 @@ password is set, add `&token=...` (or `?token=...`) with the API token from **Se
 
 ### OSC
 
-The node also listens for OSC on UDP port 8000 (**Setup > Input** turns it off or changes the
+The node also listens for OSC on UDP port 8000 (**Setup > Network > Input** turns it off or changes the
 port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can send it.
 
 | Address | Does |

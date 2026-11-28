@@ -46,7 +46,8 @@ void Net::begin(const NodeConfig &cfg) {
 void Net::startAccessPoint() {
   if (apOn_) return;
   WiFi.mode(wifiTried_ ? WIFI_AP_STA : WIFI_AP);
-  WiFi.softAP(cfg_.name.c_str(), cfg_.apPass.c_str());
+  // In a cluster, on its channel: the cluster link shares the radio with the access point
+  WiFi.softAP(cfg_.name.c_str(), cfg_.apPass.c_str(), cfg_.clusterName.empty() ? 1 : cfg_.clusterChannel);
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
   if (wifiTried_) {

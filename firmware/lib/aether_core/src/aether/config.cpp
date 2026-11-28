@@ -134,6 +134,10 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["sendMs"] = c.sendMs;
   d["pairGroup"] = c.pairGroup;
   d["sidusAddr"] = c.sidusAddr;
+  d["clusterName"] = c.clusterName;
+  d["clusterChannel"] = c.clusterChannel;
+  d["clusterPriority"] = c.clusterPriority;
+  if (includeSecrets && !c.clusterName.empty()) d["clusterKey"] = toHex(c.clusterKey, 16);
   if (includeSecrets && c.hasSidusKeys) {
     d["sidusNetKey"] = toHex(c.sidusNetKey, 16);
     d["sidusAppKey"] = toHex(c.sidusAppKey, 16);
@@ -207,6 +211,11 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
       if (c.groups[j].id == g.id) return err = "group " + std::to_string(g.id) + " is listed twice", false;
   }
   if (c.sidusAddr < 1 || c.sidusAddr > 0x00FF) return err = "Sidus node address must be 1-255", false;
+  if (c.clusterName.size() > 32) return err = "cluster name: at most 32 characters", false;
+  if (c.clusterChannel < 1 || c.clusterChannel > 13) return err = "cluster channel must be 1-13", false;
+  if (!c.clusterName.empty() &&
+      std::all_of(c.clusterKey, c.clusterKey + 16, [](uint8_t b) { return b == 0; }))
+    return err = "a cluster needs its key", false;
   Patch p;
   for (size_t i = 0; i < c.fixtures.size(); i++) {
     const FixtureConfig &f = c.fixtures[i];
@@ -269,6 +278,13 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
   if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
+  if (!readField<const char *>(o, "clusterName", n.clusterName, err)) return false;
+  if (!readUint(o, "clusterChannel", n.clusterChannel, 1, 13, err)) return false;
+  if (!readUint(o, "clusterPriority", n.clusterPriority, 0, 255, err)) return false;
+  s.clear();
+  if (!readField<const char *>(o, "clusterKey", s, err)) return false;
+  if (!s.empty() && !parseHex(s, n.clusterKey, 16)) return err = "cluster key must be 32 hex characters", false;
+  if (n.clusterName.empty()) std::fill(n.clusterKey, n.clusterKey + 16, 0);
   // Sidus keys: only from a backup (the node makes them); given as a pair
   {
     std::string nk, ak;
@@ -403,6 +419,45 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   return true;
 }
 
+const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass", "adminPass", "apiToken",
+                                      "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
+                                      "clusterChannel", "clusterPriority", "clearAdminPass", nullptr};
+
+std::string sharedConfigJson(const NodeConfig &cfg) {
+  JsonDocument d;
+  deserializeJson(d, configToJson(cfg, true));
+  for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
+  std::string out;
+  serializeJson(d, out);
+  return out;
+}
+
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err) {
+  JsonDocument d;
+  if (deserializeJson(d, json) != DeserializationError::Ok || !d.is<JsonObjectConst>()) {
+    err = "not valid JSON";
+    return false;
+  }
+  for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
+  std::string clean;
+  serializeJson(d, clean);
+  // A shared Sidus mesh: this node's own address has to stay clear of the lights'
+  NodeConfig n = cfg;
+  if (!applyConfigJson(clean, n, err)) {
+    if (err.find("the node's own") == std::string::npos) return false;
+    // the lights use our Sidus address: move it out of their way
+    std::string e2;
+    for (uint16_t a = 1; a <= 0xFF; a++) {
+      n = cfg;
+      n.sidusAddr = a;
+      if (applyConfigJson(clean, n, e2)) break;
+      if (a == 0xFF) return false;
+    }
+  }
+  cfg = n;
+  return true;
+}
+
 const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id) {
   for (const GroupConfig &g : cfg.groups)
     if (g.id == id) return &g;
@@ -512,6 +567,8 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.adminPass = d.adminPass;
   cfg.forceAp = d.forceAp;
   cfg.apFallbackS = d.apFallbackS;
+  cfg.clusterName.clear();
+  std::fill(cfg.clusterKey, cfg.clusterKey + 16, 0);
 }
 
 }  // namespace aether

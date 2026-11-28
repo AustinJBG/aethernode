@@ -18,6 +18,7 @@
 #include "aether/osc.h"
 #include "aether/version.h"
 #include "backup.h"
+#include "cluster_link.h"
 #include "ota_guard.h"
 #include "sidus_mesh.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
@@ -332,6 +333,37 @@ void buildStatus(JsonDocument &d) {
   {
     std::string state = "idle", msg;
     sidus_mesh::pairStatus(state, msg);
+    if (!c.clusterName.empty()) {
+      const cluster::Core &k = cluster_link::core();
+      char id[16];
+      JsonObject cl = d["cluster"].to<JsonObject>();
+      cl["name"] = c.clusterName;
+      cl["channel"] = c.clusterChannel;
+      cl["wifiChannel"] = cluster_link::wifiChannel();
+      cl["priority"] = c.clusterPriority;
+      cl["up"] = k.active();
+      snprintf(id, sizeof(id), "%012llx", (unsigned long long)cluster_link::selfId());
+      cl["self"] = id;
+      snprintf(id, sizeof(id), "%012llx", (unsigned long long)k.leader());
+      cl["leader"] = id;
+      cl["version"] = k.version().counter;
+      cl["synced"] = k.synced();
+      cl["framesIn"] = k.framesIn();
+      cl["framesOut"] = k.framesOut();
+      cl["rejected"] = k.rejected();
+      JsonArray ms = cl["members"].to<JsonArray>();
+      const uint32_t now = millis();
+      for (const cluster::Member &m : k.members()) {
+        JsonObject o = ms.add<JsonObject>();
+        snprintf(id, sizeof(id), "%012llx", (unsigned long long)m.id);
+        o["id"] = id;
+        o["name"] = m.name;
+        o["priority"] = m.priority;
+        o["version"] = m.version.counter;
+        o["uptimeS"] = m.uptimeS;
+        o["ageS"] = (now - m.lastSeenMs) / 1000;
+      }
+    }
     JsonObject ap = d["aputure"].to<JsonObject>();
     ap["state"] = state;
     if (!msg.empty()) ap["msg"] = msg;
@@ -617,6 +649,7 @@ void nodeJson(JsonObject o, const peers::Info &n) {
   o["uptimeS"] = n.uptimeS;
   o["lights"] = n.lights;
   if (n.trial) o["trial"] = true;
+  if (!n.cluster.empty()) o["cluster"] = n.cluster;
 }
 
 void handleNodes() {
@@ -631,6 +664,85 @@ void handleNodes() {
     o["ageS"] = (now - n.lastSeenMs) / 1000;
   }
   sendJson(200, d);
+}
+
+// ---- cluster ---------------------------------------------------------------------------------
+
+// POST /api/cluster/create {"name"}: a new cluster, with this node's settings and show as its first
+void handleClusterCreate() {
+  if (!adminOnly()) return;
+  Params p;
+  NodeConfig &c = *g_ctx.cfg;
+  if (!c.clusterName.empty()) return sendError(409, "this node is already in cluster " + c.clusterName);
+  const std::string name = p.str("name");
+  if (name.empty() || name.size() > 32) return sendError(400, "cluster name: 1-32 characters");
+  c.clusterName = name;
+  esp_fill_random(c.clusterKey, 16);
+  c.clusterChannel = cluster_link::wifiChannel();
+  g_ctx.configChanged();
+  cluster_link::created();
+  g_ctx.store->saveNow(c);
+  sendOk();
+}
+
+// GET /api/cluster/invite: what another node needs to join (the key: admin only, never cross-origin)
+void handleClusterInvite() {
+  if (!adminOnly()) return;
+  const NodeConfig &c = *g_ctx.cfg;
+  if (c.clusterName.empty()) return sendError(409, "this node isn't in a cluster");
+  char key[33];
+  for (int i = 0; i < 16; i++) snprintf(key + i * 2, 3, "%02x", c.clusterKey[i]);
+  JsonDocument d;
+  d["name"] = c.clusterName;
+  d["key"] = key;
+  d["channel"] = c.clusterChannel;
+  sendJson(200, d);
+}
+
+// POST /api/cluster/join {"name","key","channel"}: sent by a member's page. This node's lights,
+// settings and show are replaced by the cluster's at the first sync.
+void handleClusterJoin() {
+  addCors();
+  if (!adminOnly()) return;
+  Params p;
+  NodeConfig next = *g_ctx.cfg;
+  const std::string name = p.str("name"), key = p.str("key");
+  const long ch = p.num("channel", 0);
+  if (name.empty() || name.size() > 32) return sendError(400, "cluster name: 1-32 characters");
+  if (key.size() != 32) return sendError(400, "cluster key: 32 hex characters");
+  if (ch < 1 || ch > 13) return sendError(400, "channel must be 1-13");
+  for (int i = 0; i < 16; i++) {
+    char b[3] = {key[i * 2], key[i * 2 + 1], 0};
+    char *end;
+    next.clusterKey[i] = static_cast<uint8_t>(strtoul(b, &end, 16));
+    if (*end) return sendError(400, "cluster key: 32 hex characters");
+  }
+  const bool onWifi = g_ctx.net->mode() == Net::Mode::Wifi;
+  if (onWifi && cluster_link::wifiChannel() != ch)
+    return sendError(409, "this node's Wi-Fi is on channel " + std::to_string(cluster_link::wifiChannel()) +
+                              " and the cluster's on " + std::to_string(ch) +
+                              ": every member must be on the same Wi-Fi channel");
+  next.clusterName = name;
+  next.clusterChannel = static_cast<uint8_t>(ch);
+  std::string err;
+  if (!validateConfig(next, err)) return sendError(400, err);
+  const bool restart = !onWifi && g_ctx.net->apOn() && cluster_link::wifiChannel() != ch;  // the access point moves
+  *g_ctx.cfg = next;
+  g_ctx.configChanged();
+  cluster_link::joined();
+  g_ctx.store->saveNow(next);
+  if (restart) g_restartAt = millis() + 1500;
+  sendOk(restart);
+}
+
+void handleClusterLeave() {
+  if (!adminOnly()) return;
+  NodeConfig &c = *g_ctx.cfg;
+  c.clusterName.clear();
+  memset(c.clusterKey, 0, 16);
+  g_ctx.configChanged();
+  g_ctx.store->saveNow(c);
+  sendOk();
 }
 
 void handleAputurePair() {
@@ -1031,6 +1143,11 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/nodes", HTTP_GET, handleNodes);
   g_server.on("/api/status", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/update", HTTP_OPTIONS, handleOptions);
+  g_server.on("/api/cluster/create", HTTP_POST, handleClusterCreate);
+  g_server.on("/api/cluster/invite", HTTP_GET, handleClusterInvite);
+  g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);
+  g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
+  g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);

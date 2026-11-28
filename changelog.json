@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.13.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Clusters",
+          "detail": "Setup > Nodes > Cluster makes a cluster, and Add to cluster on the Nodes list brings other nodes into it. Members share their lights, groups, looks, cue lists, schedule and input settings: a change on any one reaches the others within a few seconds, and the newest change wins. Each keeps its own name, Wi-Fi and passwords. They talk directly over the Wi-Fi radio (ESP-NOW, encrypted with the cluster's own key), so every member's Wi-Fi must be on the same channel. The panel shows the members, the leader and whether they're in step. For now every member sends to every light itself."
+        },
+        {
+          "type": "changed",
+          "title": "Setup is split into sections",
+          "detail": "Setup has tabs for Nodes, Network, Output, Security and System instead of one long page."
+        },
+        {
+          "type": "fixed",
+          "title": "Nodes list shows a name once",
+          "detail": "A node still called by its built-in name no longer shows it twice."
+        }
+      ]
+    },
+    {
       "version": "0.12.0",
       "stage": "InDev",
       "date": "2026-11-28",

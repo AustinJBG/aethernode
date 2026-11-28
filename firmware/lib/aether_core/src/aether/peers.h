@@ -29,6 +29,7 @@ struct Info {
   uint32_t uptimeS = 0;
   uint16_t lights = 0;
   bool trial = false;  // running new firmware on trial
+  std::string cluster;  // the cluster it belongs to ("" = none)
   uint32_t lastSeenMs = 0;
 };
 

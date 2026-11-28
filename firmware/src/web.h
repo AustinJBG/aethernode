@@ -18,6 +18,9 @@
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
 // Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
 //            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
+// Cluster:  POST /api/cluster/create {name}, GET /api/cluster/invite (admin, this page only),
+//            POST /api/cluster/join {name,key,channel} (from a member's page), POST /api/cluster/leave.
+//            Status "cluster": members, leader, version, synced. See cluster_link.h.
 // Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
 //            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token

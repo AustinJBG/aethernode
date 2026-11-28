@@ -26,6 +26,7 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 
 .brand{display:flex;flex-direction:column;line-height:1.1}.brand small{font:600 10px var(--mono);letter-spacing:.18em;color:var(--acc)}.brand b{font-size:16px;font-weight:600}
 nav{display:flex;gap:2px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow-x:auto}
 nav button{border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500}
+.subnav{display:flex;gap:2px;margin:0 0 14px;overflow-x:auto;border-bottom:1px solid var(--line)}.subnav button{border:0;background:none;padding:7px 14px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500;box-shadow:none}.subnav button:hover{color:var(--ink)}.subnav button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 #flags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
 #ver,#runBtn{border:1px solid var(--line);background:var(--p1);border-radius:8px;padding:5px 10px;color:var(--mute);cursor:pointer;font:500 12px var(--mono);line-height:1.4}#ver:hover,#runBtn:hover{color:var(--ink);border-color:var(--line2)}
@@ -245,32 +246,34 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 </div>
 
-<div class="tab" id="t-setup"><div class="cols">
-<div class="pn" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="7" class="empty">Looking for nodes...</td></tr></tbody></table></div>
-<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). For now each node runs its own lights and settings.</p></div>
-<div class="pn"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
-<div class="pn"><div class="ph"><h2>Appearance</h2></div>
+<div class="tab" id="t-setup"><div class="subnav" id="setupNav"><button data-s="nodes">Nodes</button><button data-s="network">Network</button><button data-s="output">Output</button><button data-s="security">Security</button><button data-s="system">System</button></div><div class="cols">
+<div class="pn" data-sec="nodes" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="7" class="empty">Looking for nodes...</td></tr></tbody></table></div>
+<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). <b>Add to cluster</b> brings a node into this node's cluster.</p></div>
+<div class="pn" data-sec="nodes"><div class="ph"><h2>Cluster</h2><span class="sp"></span><span id="clChip"></span></div><div id="clBody"></div>
+<p class="tips">Nodes in a cluster share their lights, groups, looks, cue lists, schedule and input settings: a change on any one reaches the others within a few seconds. Each keeps its own name, Wi-Fi and passwords. They talk to each other directly over the Wi-Fi radio (encrypted with the cluster's key), so every member's Wi-Fi must be on the same channel. Add a node from the Nodes list. For now every member sends to every light itself.</p></div>
+<div class="pn" data-sec="nodes"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
 <label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
 <label class="f">Fader scroll</label><span class="seg" id="wheels"><button data-w="up">Wheel up raises</button><button data-w="flip">Wheel up lowers</button></span>
 <p class="tips">Saved in this browser. Fader scroll applies to every fader and encoder: one wheel step is 1%, Shift+wheel 10%.</p></div>
-<div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
 <label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
 <p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
-<div class="pn"><div class="ph"><h2>Input</h2></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Input</h2></div>
 <div class="fields" style="grid-template-columns:1fr 1fr"><div><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999"></div><div><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
 <div class="row" style="margin-top:4px"><label class="ck grow" style="margin:0"><input type="checkbox" id="osc"> OSC on UDP port</label><input type="number" id="oscPort" min="1024" max="65535" style="width:100px"></div>
 <div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div>
 <p class="tips">OSC: <span class="num">/cue/go</span>, <span class="num">/cue/3/go</span>, <span class="num">/look/2/go</span>, <span class="num">/master 0.5</span>, <span class="num">/group/1/master 0.8</span>, <span class="num">/light/g1/dim 0.75</span>, <span class="num">/light/1/rgb 1 0 0</span>, <span class="num">/blackout 1</span>, <span class="num">/release</span>. Levels are 0-1 (floats) or 0-255 (ints). Saving input settings restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
 <div class="fields"><div><label class="f">Time zone</label><select id="tzPick"></select></div><div><label class="f">POSIX TZ</label><input id="tz" maxlength="63"></div><div><label class="f">Time server</label><input id="ntp" maxlength="63"></div></div>
 <div class="acts"><button class="btn pri" onclick="saveClock()">Save</button></div>
 <p class="tips">The node sets its clock over the internet (NTP) for the schedule. Pick a time zone, or type a POSIX TZ string for one not listed.</p></div>
-<div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
+<div class="pn" data-sec="output"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
 <label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
-<div class="pn"><div class="ph"><h2>Network</h2></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
 <p class="tips">Built-in name: <b id="builtIn"></b>. It comes from the board and never changes, even after a factory reset, so it's the one to put on the label.</p>
 <label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
@@ -278,20 +281,20 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
 <div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button></div><p class="tips">Saving network settings restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>Security</h2></div>
+<div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
 <p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
-<div class="pn"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
 <input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
 <p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
-<div class="pn"><div class="ph"><h2>Backup and restore</h2></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Backup and restore</h2></div>
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
 <div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
 <label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
 <p class="tips">A backup holds settings, lights, looks and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>System</h2></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>System</h2></div>
 <div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
 <p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
 </div></div>
@@ -310,7 +313,9 @@ async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-T
  const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
 function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
-Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
+Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));
+function setupSec(x){if(!document.querySelector('#setupNav [data-s="'+x+'"]'))x='nodes';Q('#setupNav button').forEach(b=>b.classList.toggle('on',b.dataset.s==x));Q('#t-setup .pn[data-sec]').forEach(p=>p.style.display=p.dataset.sec==x?'':'none');localStorage.setupSec=x}
+Q('#setupNav button').forEach(b=>b.onclick=()=>setupSec(b.dataset.s));setupSec(localStorage.setupSec||'nodes');if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
 // One request in flight per control; only the newest value waits behind it, so values can't land
 // out of order and the rate follows what the node can take
 const q={};function push(k,fn){lastEdit=Date.now();if(q[k]){q[k].next=fn;return}q[k]={};run(k,fn)}
@@ -627,10 +632,10 @@ function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</s
 function upFor(s){return s<120?s+' s':s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' d'}
 async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return}
  const all=[{...d.self,me:true},...d.nodes];$('nodesInfo').textContent=all.length+' node'+(all.length==1?'':'s');
- $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+'<div class="faint small num">'+esc(n.id)+'</div></td>'+
+ $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':'')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
   '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
   '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td class="num">'+n.lights+'</td>'+
-  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/">Open</a>')+'</td></tr>').join('')}
+  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
 setInterval(loadNodes,5000);
 // ---- Update all nodes: one at a time, this node last ----
 let fwAuth=null;
@@ -659,6 +664,34 @@ async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choos
  let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
  if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
  fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');setTimeout(()=>location.reload(),15000)}
+// ---- Cluster ----
+let clSig='';
+function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
+ $('clChip').innerHTML=!c?'':!c.up?'<span class="chip bad">link down</span>':c.synced?'<span class="chip ok">in step</span>':'<span class="chip warn">syncing</span>';
+ let h;if(!c)h='<p class="faint small">This node isn\'t in a cluster.</p><label class="f">New cluster</label><div class="row"><input id="clName" maxlength="32" placeholder="e.g. main-stage"><button class="btn pri" onclick="clusterCreate()">Create</button></div>';
+ else{const nm=id=>id==c.self?esc(st.name)+' (this node)':esc((c.members.find(m=>m.id==id)||{}).name||id);
+  h='<div class="kv"><b>Name</b><span>'+esc(c.name)+'</span><b>Channel</b><span>'+c.channel+(c.wifiChannel!=c.channel?' <span class="chip warn">Wi-Fi is on '+c.wifiChannel+'</span>':'')+'</span><b>Leader</b><span>'+nm(c.leader)+'</span><b>Version</b><span class="num">'+c.version+'</span></div>'+
+   '<div class="tw"><table><thead><tr><th>Member</th><th>Priority</th><th>Version</th><th>Up</th><th>Heard</th></tr></thead><tbody>'+
+   '<tr><td><b>'+esc(st.name)+'</b> <span class="chip acc">this node</span></td><td class="num">'+c.priority+'</td><td class="num">'+c.version+'</td><td class="num small">'+upFor(st.uptimeS||0)+'</td><td></td></tr>'+
+   c.members.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td class="num">'+m.priority+'</td><td class="num">'+m.version+(m.version!=c.version?' <span class="chip warn">behind</span>':'')+'</td><td class="num small">'+upFor(m.uptimeS)+'</td><td class="num small">'+m.ageS+' s ago</td></tr>').join('')+
+   (c.members.length?'':'<tr><td colspan="5" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+
+   '<label class="f">This node\'s priority</label><div class="row"><input id="clPri" type="number" min="0" max="255" value="'+c.priority+'" style="width:90px"><button class="btn" onclick="clusterPriority()">Set</button><span class="sp"></span><button class="btn bad" onclick="clusterLeave()">Leave cluster</button></div>'+
+   '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'}
+ if(h==clSig||b.contains(document.activeElement)&&document.activeElement.tagName=='INPUT')return;clSig=h;b.innerHTML=h}
+async function clusterCreate(){const n=($('clName').value||'').trim();if(!n)return note('Name the cluster first');
+ try{await api('/api/cluster/create',{name:n});note('Cluster '+n+' made. Add nodes from the Nodes list.')}catch(e){}}
+async function clusterPriority(){const v=+$('clPri').value;if(!(v>=0&&v<=255))return note('Priority: 0-255');try{await saveCfg({clusterPriority:v})}catch(e){}}
+async function clusterLeave(){if(!await ask('Leave cluster '+st.cluster.name+'?','This node keeps its current lights, looks and settings but stops sharing them. The other members carry on without it.',{ok:'Leave',danger:true}))return;
+ try{await api('/api/cluster/leave');note('Left the cluster')}catch(e){}}
+async function addToCluster(ip,name){const c=st.cluster;if(!c)return;
+ if(!await ask('Add '+name+' to cluster '+c.name+'?',name+"'s own lights, groups, looks, cue lists, schedule and input settings are replaced by the cluster's. Its name, Wi-Fi and passwords stay as they are.",{ok:'Add to cluster',danger:true}))return;
+ let inv;try{const r=await fetch('/api/cluster/invite',{cache:'no-store'});inv=await r.json();if(!r.ok)return note(inv.error||'Error '+r.status)}catch(e){return note("Couldn't read this node's cluster key")}
+ let auth=null;for(;;){let r,j={};
+  try{r=await fetch('http://'+ip+'/api/cluster/join',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},auth?{Authorization:auth}:{}),body:JSON.stringify(inv)});j=await r.json().catch(()=>({}))}
+  catch(e){return note(name+" didn't answer")}
+  if(r.status==401||r.status==403){const pw=await askText(name+' needs the admin password','',{text:'Used to add it to the cluster, not saved.',password:true,max:64});if(pw==null)return;auth='Basic '+btoa('admin:'+pw);continue}
+  if(!r.ok)return note(name+': '+(j.error||'error '+r.status));
+  note(name+' joined'+(j.restart?' and is restarting':'')+'. It takes the cluster\'s settings within a few seconds.');setTimeout(loadNodes,3000);return}}
 async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('Backup password: at least 6 characters');
  const j=await api('/api/backup',{password:pw}),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));
  a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
@@ -668,7 +701,7 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){renderCluster();$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';

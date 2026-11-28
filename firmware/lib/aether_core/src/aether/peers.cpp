@@ -19,6 +19,7 @@ std::string heartbeat(const Info &s) {
   d["up"] = s.uptimeS;
   d["lights"] = s.lights;
   if (s.trial) d["trial"] = true;
+  if (!s.cluster.empty()) d["cluster"] = s.cluster;
   std::string out;
   serializeJson(d, out);
   return out;
@@ -42,6 +43,8 @@ bool parse(const char *buf, size_t len, Info &o) {
   o.rssi = d["rssi"].is<int>() ? d["rssi"].as<int>() : 0;
   o.uptimeS = d["up"].is<unsigned long>() ? d["up"].as<unsigned long>() : 0;
   o.lights = d["lights"].is<unsigned>() ? static_cast<uint16_t>(std::min(d["lights"].as<unsigned>(), 255u)) : 0;
+  o.cluster = d["cluster"] | "";
+  if (o.cluster.size() > 32) o.cluster.resize(32);
   o.trial = d["trial"].is<bool>() && d["trial"].as<bool>();
   return true;
 }

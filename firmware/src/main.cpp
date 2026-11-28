@@ -25,6 +25,7 @@
 #include "aether/throughput_test.h"
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
+#include "cluster_link.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
 #include "sidus_mesh.h"
@@ -89,6 +90,7 @@ static void configChanged() {
     if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb});
   g_sidus.configure(aputure);
   sidus_mesh::setKeys(g_cfg);
+  cluster_link::reconfigure();  // name, priority, cluster fields
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -437,6 +439,7 @@ static peers::Info selfInfo() {
   i.uptimeS = millis() / 1000;
   i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
   i.trial = ota_guard::onTrial();
+  i.cluster = g_cfg.clusterName;
   return i;
 }
 
@@ -513,6 +516,25 @@ void setup() {
   ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
 
+  // The cluster link (after the Wi-Fi is started: it runs on the same radio)
+  cluster_link::Hooks ch;
+  ch.cfg = &g_cfg;
+  ch.show = &g_show;
+  ch.clock = &g_clock;
+  ch.log = &g_log;
+  ch.applied = [](bool inputs) {
+    configChanged();
+    g_store.saveNow(g_cfg);
+    g_showStore.saveNow(g_show);
+    if (inputs) restartUdp();
+  };
+  ch.sidusMoved = [] {
+    configChanged();
+    g_store.saveNow(g_cfg);
+  };
+  cluster_link::begin(ch);
+  if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
+
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
                g_cfg.name.c_str(), g_cfg.universe, (unsigned)g_cfg.fixtures.size(), g_cfg.name.c_str());
   g_log.write("BOOT button: press = pairing mode, hold 3 s = access point, hold 10 s = reset network settings\n");
@@ -571,6 +593,7 @@ void loop() {
   }
   clockLoop(now);
   peersLoop(now);
+  cluster_link::loop();
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {
