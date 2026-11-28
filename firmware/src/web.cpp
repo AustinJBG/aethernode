@@ -1,0 +1,1112 @@
+#include "web.h"
+
+#include <ArduinoJson.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <Update.h>
+#include <esp_task_wdt.h>
+#include <time.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/md.h>
+#include <uri/UriBraces.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "aether/osc.h"
+#include "aether/version.h"
+#include "backup.h"
+#include "ota_guard.h"
+#include "web_page.gen.h"  // web/index.html, gzipped at build time
+
+namespace aether {
+
+namespace {
+
+WebServer g_server(80);
+WebContext g_ctx;
+uint32_t g_restartAt = 0;
+float g_master = 1.0f;
+bool g_blackout = false;
+
+// LED test: one light through each kind of command, 2 s each, so you can see which LEDs a bulb has
+// and which commands it obeys (raw commands: the light's white setting doesn't apply)
+constexpr uint32_t kLedStepMs = 2000;
+constexpr int kLedSteps = 8;
+uint8_t g_ledLight = 0;
+int g_ledStep = -1;  // -1 = not running
+uint32_t g_ledStepAt = 0;
+
+LightCommand ledTestCommand(int step) {
+  switch (step) {
+    case 0: return LightCommand::color(127, 255, 0, 0);            // red
+    case 1: return LightCommand::color(127, 0, 255, 0);            // green
+    case 2: return LightCommand::color(127, 0, 0, 255);            // blue
+    case 3: return LightCommand::white(127, 127, 0);               // warm white LEDs
+    case 4: return LightCommand::white(127, 0, 127);               // cold white LEDs
+    case 5: return LightCommand::white(127, 127, 127);             // both: the BR Mesh app's own white
+    case 6: return LightCommand::color(127, 255, 0, 0, 127, 127);  // red with white LEDs together
+    default: return LightCommand::color(127, 255, 255, 255);       // white from the RGB LEDs
+  }
+}
+
+// ---- helpers ---------------------------------------------------------------------------------
+
+void sendJson(int code, const JsonDocument &d) {
+  String out;
+  serializeJson(d, out);
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(code, "application/json", out);
+}
+
+void sendError(int code, const std::string &msg) {
+  JsonDocument d;
+  d["error"] = msg;
+  sendJson(code, d);
+}
+
+void sendOk(bool restart = false) {
+  JsonDocument d;
+  d["ok"] = true;
+  if (restart) d["restart"] = true;
+  sendJson(200, d);
+}
+
+// Every change needs the admin password or the API token, if a password is set
+bool credentialsOk() {
+  const NodeConfig &c = *g_ctx.cfg;
+  if (c.adminPass.empty()) return true;
+  if (!c.apiToken.empty()) {
+    if (g_server.arg("token") == c.apiToken.c_str()) return true;
+    if (g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str())) return true;
+  }
+  return g_server.authenticate("admin", c.adminPass.c_str());
+}
+
+bool authorised() {
+  if (credentialsOk()) return true;
+  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  return false;
+}
+
+// Admin only (not the API token): backups, updates, factory reset
+bool adminOnly() {
+  const NodeConfig &c = *g_ctx.cfg;
+  if (c.adminPass.empty() || g_server.authenticate("admin", c.adminPass.c_str())) return true;
+  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  return false;
+}
+
+// Request values: query/form args first (Companion's generic HTTP), then a JSON body
+struct Params {
+  JsonDocument body;
+  Params() {
+    const String &plain = g_server.arg("plain");
+    if (plain.length()) deserializeJson(body, plain);
+  }
+  bool has(const char *k) const { return g_server.hasArg(k) || !body[k].isNull(); }
+  double num(const char *k, double dflt) const {
+    if (g_server.hasArg(k)) return g_server.arg(k).toDouble();
+    JsonVariantConst v = body[k];
+    if (v.is<double>()) return v.as<double>();
+    if (v.is<bool>()) return v.as<bool>() ? 1 : 0;
+    return dflt;
+  }
+  std::string str(const char *k) const {
+    if (g_server.hasArg(k)) return g_server.arg(k).c_str();
+    return body[k] | "";
+  }
+};
+
+uint8_t clamp255(double v) { return static_cast<uint8_t>(v < 0 ? 0 : v > 255 ? 255 : std::lround(v)); }
+
+int32_t fadeArgMs(const Params &p) {
+  if (!p.has("fade")) return -1;
+  const double s = p.num("fade", 0);
+  return s < 0 ? -1 : static_cast<int32_t>(std::lround((s > 600 ? 600 : s) * 1000));
+}
+
+// The look to edit: the light's local level if it has one, else what it's showing (before the
+// grand master, which is applied after). The channels the request gives replace it.
+FixtureValues baseLook(uint8_t lightId) {
+  FixtureValues v;
+  if (g_ctx.playback->target(lightId, v)) return v;
+  const int i = g_ctx.node->patch().indexOfLight(lightId);
+  if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount())
+    v = g_ctx.node->merger().merged(static_cast<size_t>(i));
+  // No colour and no white (a light nothing has set yet): open white, so intensity alone lights it
+  if (!v.r && !v.g && !v.b && !v.w) v.w = 255;
+  return v;
+}
+
+FixtureValues valuesFrom(const Params &p, uint8_t lightId, FixtureValues v) {
+  if (p.has("dim")) v.dim = clamp255(p.num("dim", 0));
+  if (p.has("r")) v.r = clamp255(p.num("r", 0));
+  if (p.has("g")) v.g = clamp255(p.num("g", 0));
+  if (p.has("b")) v.b = clamp255(p.num("b", 0));
+  if (p.has("w")) v.w = clamp255(p.num("w", 0));
+  return v;
+}
+
+FixtureValues valuesFrom(const Params &p, uint8_t lightId) { return valuesFrom(p, lightId, baseLook(lightId)); }
+
+const char *kindName(SourceKind k) {
+  switch (k) {
+    case SourceKind::Sacn: return "sacn";
+    case SourceKind::ArtNet: return "artnet";
+    case SourceKind::Usb: return "usb";
+    case SourceKind::Playback: return "local";
+    case SourceKind::Park: return "park";
+    case SourceKind::Identify: return "identify";
+  }
+  return "";
+}
+
+void addValues(JsonObject o, const char *key, const FixtureValues &v) {
+  JsonArray a = o[key].to<JsonArray>();
+  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w);
+}
+
+int pathLight() {
+  const String a = g_server.pathArg(0);
+  const long id = a.toInt();
+  return id >= 1 && id <= 255 ? static_cast<int>(id) : -1;
+}
+
+void showChanged() { g_ctx.showStore->markDirty(millis()); }
+
+// ---- setup -----------------------------------------------------------------------------------
+
+void buildStatus(JsonDocument &d) {
+  const NodeConfig &c = *g_ctx.cfg;
+  d["name"] = c.name;
+  d["firmware"] = AETHER_FW_LABEL;
+  d["mode"] = g_ctx.net->modeName();
+  d["ip"] = g_ctx.net->ip().toString();
+  d["ssid"] = g_ctx.net->ssid();
+  d["rssi"] = g_ctx.net->rssi();
+  d["uptimeS"] = millis() / 1000;
+  d["heap"] = ESP.getFreeHeap();
+  d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
+  d["configVersion"] = *g_ctx.configVersion;
+  d["resetReason"] = static_cast<int>(esp_reset_reason());  // 6/7 = watchdog
+  if (ota_guard::onTrial()) d["updateTrial"] = true;
+  if (ota_guard::rolledBack()) d["rolledBack"] = true;
+  d["meshKeySet"] = c.hasMeshKey;
+  const InputStats &in = g_ctx.node->stats();
+  d["receiving"] = g_ctx.node->receiving();
+  d["sacnPackets"] = in.sacnPackets;
+  d["artnetPackets"] = in.artnetPackets;
+  d["otherUniverse"] = in.otherUniverse;
+  const DriverStatus ds = g_ctx.drv->status();
+  d["btSends"] = ds.sends;
+  d["btQueue"] = ds.queueDepth;
+  d["sendMs"] = c.sendMs;
+  d["localPriority"] = c.localPriority;
+  d["master"] = g_master;
+  {
+    JsonArray gm = d["groupMasters"].to<JsonArray>();
+    for (const GroupConfig &g : c.groups) {
+      JsonObject o = gm.add<JsonObject>();
+      o["id"] = g.id;
+      o["level"] = g_ctx.node->groupMaster(g.id);
+    }
+    JsonArray fx = d["effects"].to<JsonArray>();
+    for (const Effects::Running &r : g_ctx.node->effects().running()) {
+      JsonObject o = fx.add<JsonObject>();
+      o["id"] = r.id;
+      o["type"] = effectName(r.spec.type);
+      JsonArray l = o["lights"].to<JsonArray>();
+      for (uint8_t id : r.spec.lights) l.add(id);
+      o["period"] = r.spec.periodMs / 1000.0;
+      o["size"] = r.spec.size;
+      o["spread"] = r.spec.spread;
+    }
+  }
+  d["blackout"] = g_blackout;
+  d["blinkTest"] = g_ctx.node->blinkTesting();
+  if (g_ledStep >= 0) {
+    JsonObject lt = d["ledTest"].to<JsonObject>();
+    lt["light"] = g_ledLight;
+    lt["step"] = g_ledStep + 1;
+    lt["of"] = kLedSteps;
+  }
+
+  // Who's sending: the console(s) and the node's own layers
+  JsonArray srcs = d["sources"].to<JsonArray>();
+  Merger::SourceView views[Merger::kMaxSources];
+  const size_t nv = g_ctx.node->merger().sourceViews(views, Merger::kMaxSources);
+  for (size_t i = 0; i < nv; i++) {
+    JsonObject o = srcs.add<JsonObject>();
+    o["name"] = views[i].name;
+    o["kind"] = kindName(views[i].kind);
+    o["priority"] = views[i].priority;
+    o["lights"] = views[i].fixtures;
+  }
+
+  JsonObject pb = d["playback"].to<JsonObject>();
+  const int cue = g_ctx.playback->currentCue();
+  const CueList *main = findList(*g_ctx.show, 1);
+  pb["cue"] = cue + 1;  // list 1: 1-based, 0 = none
+  pb["cues"] = main ? main->cues.size() : 0;
+  pb["waiting"] = g_ctx.playback->cueWaiting();
+  pb["fading"] = g_ctx.playback->fading();
+  if (main && cue >= 0) pb["cueName"] = main->cues[cue].name;
+  JsonArray pls = pb["lists"].to<JsonArray>();
+  for (const CueList &l : g_ctx.show->lists) {
+    JsonObject o = pls.add<JsonObject>();
+    const int c = g_ctx.playback->currentCue(l.id);
+    o["id"] = l.id;
+    o["name"] = l.name;
+    o["cue"] = c + 1;
+    o["cues"] = l.cues.size();
+    o["waiting"] = g_ctx.playback->cueWaiting(l.id);
+    if (c >= 0) o["cueName"] = l.cues[c].name;
+  }
+
+  JsonObject ck = d["clock"].to<JsonObject>();
+  const time_t t = time(nullptr);
+  ck["set"] = t >= 1700000000;
+  if (t >= 1700000000) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    char b[24];
+    strftime(b, sizeof(b), "%Y-%m-%d %H:%M:%S", &lt);
+    ck["local"] = b;
+    ck["weekday"] = lt.tm_wday;
+  }
+
+  JsonObject pr = d["pairing"].to<JsonObject>();
+  pr["on"] = g_ctx.pairingMode();
+  pr["secondsLeft"] = g_ctx.pairingSecondsLeft();
+  JsonArray bulbs = pr["bulbs"].to<JsonArray>();
+  for (const SeenBulb &b : g_ctx.pairing->bulbs()) {
+    if (b.gone && b.lightId == 0) continue;
+    JsonObject o = bulbs.add<JsonObject>();
+    o["rssi"] = b.rssi;
+    o["light"] = b.lightId;
+    o["pairing"] = b.pairing;
+  }
+
+  JsonArray lights = d["lights"].to<JsonArray>();
+  const Patch &patch = g_ctx.node->patch();
+  const Merger &m = g_ctx.node->merger();
+  for (const FixtureConfig &f : c.fixtures) {
+    JsonObject o = lights.add<JsonObject>();
+    o["id"] = f.lightId;
+    o["name"] = f.name;
+    if (!f.bulb.empty()) o["bulb"] = f.bulb;
+    o["white"] = f.whiteRgb ? "rgbonly" : "auto";
+    JsonArray tw = o["rgbWhite"].to<JsonArray>();
+    for (uint8_t c : f.rgbWhite) tw.add(c);
+    o["address"] = f.address;
+    o["last"] = f.address + footprint(f.personality) - 1;
+    const int i = patch.indexOfLight(f.lightId);
+    if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
+      const size_t k = static_cast<size_t>(i);
+      o["parked"] = m.parked(k);
+      // Who controls it: "" (nobody: holding its last look), local, park, identify, or a
+      // console (sacn/artnet, with its name)
+      const bool held = m.controller(k)[0] == '\0';
+      o["control"] = held ? "" : kindName(m.controllerKind(k));
+      if (!held) o["source"] = m.controller(k);
+      addValues(o, "out", m.output(k));    // what the light gets, after master
+      addValues(o, "look", m.merged(k));   // before master
+      FixtureValues lv;
+      if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
+    }
+  }
+}
+
+void handleStatus() {
+  JsonDocument d;
+  buildStatus(d);
+  sendJson(200, d);
+}
+
+void handleGetConfig() {
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(200, "application/json", configToJson(*g_ctx.cfg, false).c_str());
+}
+
+void handlePostConfig() {
+  if (!authorised()) return;
+  NodeConfig next = *g_ctx.cfg;
+  std::string err;
+  if (!applyConfigJson(g_server.arg("plain").c_str(), next, err)) return sendError(400, err);
+  const bool restart = networkChanged(*g_ctx.cfg, next);
+  *g_ctx.cfg = next;
+  g_ctx.configChanged();
+  if (restart) {
+    g_ctx.store->saveNow(next);  // before the restart, not batched
+    g_restartAt = millis() + 1500;
+  }
+  sendOk(restart);
+}
+
+void handlePairing() {
+  if (!authorised()) return;
+  Params p;
+  if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
+  g_ctx.setPairingMode(p.num("on", 0) != 0);
+  sendOk();
+}
+
+void handleReboot() {
+  if (!authorised()) return;
+  if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
+  if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
+  g_restartAt = millis() + 500;
+  sendOk(true);
+}
+
+void handleScan() {
+  esp_task_wdt_reset();
+  const int n = WiFi.scanNetworks();  // blocks for a few seconds
+  JsonDocument d;
+  JsonArray a = d.to<JsonArray>();
+  for (int i = 0; i < n && i < 20; i++) {
+    if (WiFi.SSID(i).isEmpty()) continue;
+    JsonObject o = a.add<JsonObject>();
+    o["ssid"] = WiFi.SSID(i);
+    o["rssi"] = WiFi.RSSI(i);
+    o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+  }
+  WiFi.scanDelete();
+  sendJson(200, d);
+}
+
+void handleGetToken() {
+  // Shown only to someone who could change settings anyway
+  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
+    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  JsonDocument d;
+  d["token"] = g_ctx.cfg->apiToken;
+  sendJson(200, d);
+}
+
+void handleNewToken() {
+  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
+    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  char t[17];
+  snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+  g_ctx.cfg->apiToken = t;
+  g_ctx.store->saveNow(*g_ctx.cfg);
+  JsonDocument d;
+  d["token"] = g_ctx.cfg->apiToken;
+  sendJson(200, d);
+}
+
+// ---- playback --------------------------------------------------------------------------------
+
+void handleSceneGo() {
+  if (!authorised()) return;
+  Params p;
+  const long id = g_server.pathArg(0).toInt();
+  if (!g_ctx.playback->goScene(static_cast<uint16_t>(id), fadeArgMs(p))) return sendError(404, "no such scene");
+  sendOk();
+}
+
+// The cue list a request is for: /api/list/{id}/..., or ?list= on /api/cue/... (default 1)
+bool cueListArg(bool inPath, uint8_t &list) {
+  const long n = inPath ? g_server.pathArg(0).toInt() : static_cast<long>(Params().num("list", 1));
+  if (n < 1 || n > static_cast<long>(Playback::kMaxLists) || !findList(*g_ctx.show, static_cast<uint8_t>(n))) {
+    sendError(404, "no such cue list");
+    return false;
+  }
+  list = static_cast<uint8_t>(n);
+  return true;
+}
+
+void cueGo(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  if (!g_ctx.playback->cueGo(l)) return sendError(409, "no next cue");
+  sendOk();
+}
+
+void cueBack(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  if (!g_ctx.playback->cueBack(l)) return sendError(409, "no previous cue");
+  sendOk();
+}
+
+void cueGoTo(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  const long n = g_server.pathArg(inPath ? 1 : 0).toInt();
+  if (n < 1 || !g_ctx.playback->cueGoTo(static_cast<size_t>(n - 1), l)) return sendError(404, "no such cue");
+  sendOk();
+}
+
+void handleCueGo() { cueGo(false); }
+void handleCueBack() { cueBack(false); }
+void handleCueGoTo() { cueGoTo(false); }
+void handleListGo() { cueGo(true); }
+void handleListBack() { cueBack(true); }
+void handleListGoTo() { cueGoTo(true); }
+
+// /api/fixture/3, /api/fixture/1,2,5 or /api/fixture/all
+// A target in a path: "all", or a comma list of light IDs and groups (g<id>), e.g. "1,4,g2".
+// Each light appears once. False (with a message) if any part names nothing.
+bool parsePathTargets(const String &arg, std::vector<uint8_t> &ids, const char *&err) {
+  ids.clear();
+  auto add = [&](uint8_t id) {
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+  };
+  if (arg == "all") {
+    for (const FixtureConfig &f : g_ctx.cfg->fixtures) add(f.lightId);
+    return true;
+  }
+  int from = 0;
+  while (from <= static_cast<int>(arg.length())) {
+    int comma = arg.indexOf(',', from);
+    if (comma < 0) comma = arg.length();
+    String part = arg.substring(from, comma);
+    part.trim();
+    from = comma + 1;
+    if (part.startsWith("g") || part.startsWith("G")) {
+      const long gid = part.substring(1).toInt();
+      const GroupConfig *g = gid >= 1 && gid <= 255 ? findGroup(*g_ctx.cfg, static_cast<uint8_t>(gid)) : nullptr;
+      if (!g) return err = "no such group", false;
+      for (uint8_t id : g->lights) add(id);
+      continue;
+    }
+    const long id = part.toInt();
+    if (id < 1 || id > 255 || g_ctx.node->patch().indexOfLight(static_cast<uint8_t>(id)) < 0) return err = "no such light", false;
+    add(static_cast<uint8_t>(id));
+  }
+  return true;
+}
+
+void handleFixture() {
+  if (!authorised()) return;
+  Params p;
+  const int32_t fade = fadeArgMs(p);
+  const uint32_t ms = fade < 0 ? 0 : static_cast<uint32_t>(fade);
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.playback->setLight(id, valuesFrom(p, id), ms);
+  sendOk();
+}
+
+void handleMaster() {
+  if (!authorised()) return;
+  Params p;
+  double v = p.num("value", 1);
+  v = v < 0 ? 0 : v > 1 ? 1 : v;
+  g_master = static_cast<float>(v);
+  g_ctx.node->merger().setGrandMaster(static_cast<uint8_t>(std::lround(v * 255)));
+  sendOk();
+}
+
+void handleBlackout() {
+  if (!authorised()) return;
+  Params p;
+  g_blackout = p.num("on", 1) != 0;
+  g_ctx.node->merger().setBlackout(g_blackout);
+  sendOk();
+}
+
+void handlePark() {
+  if (!authorised()) return;
+  Params p;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) {
+    // Parks at what the light shows now (or a parked light's level), with any channels given replaced
+    FixtureValues base;
+    const int i = g_ctx.node->patch().indexOfLight(id);
+    if (i >= 0 && static_cast<size_t>(i) < g_ctx.node->merger().fixtureCount()) base = g_ctx.node->merger().merged(static_cast<size_t>(i));
+    g_ctx.node->park(id, valuesFrom(p, id, base));
+  }
+  sendOk();
+}
+
+void handleUnpark() {
+  if (!authorised()) return;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->unpark(id);
+  sendOk();
+}
+
+void handleRelease() {
+  if (!authorised()) return;
+  g_ctx.node->effects().stopAll();
+  g_ctx.playback->release();
+  g_ctx.node->releaseParks();
+  sendOk();
+}
+
+void handleIdentify() {
+  if (!authorised()) return;
+  Params p;
+  int id = pathLight();
+  if (g_server.pathArg(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
+  if (p.num("stop", 0)) {
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  // ms: how long it flashes, 0.5-120 s (default 5 s)
+  double ms = p.num("ms", 5000);
+  ms = ms < 500 ? 500 : ms > 120000 ? 120000 : ms;
+  if (id < 1 || id > 255 || !g_ctx.node->identify(static_cast<uint8_t>(id), static_cast<uint32_t>(ms))) return sendError(404, "no such light");
+  sendOk();
+}
+
+void handleBlinkTest() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  const long hz = static_cast<long>(p.num("hz", 5));
+  if (p.num("stop", 0) != 0) {
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  if (id < 0 || hz < 1 || hz > 25 || !g_ctx.node->blinkTest(static_cast<uint8_t>(id), static_cast<uint8_t>(hz), 5000))
+    return sendError(400, "light and 1-25 blinks a second needed");
+  sendOk();
+}
+
+void handleLedTest() {
+  if (!authorised()) return;
+  const int id = pathLight();
+  // Flash holds the light over every input for the whole test; the node won't send it anything
+  // else meanwhile, and when Flash ends the light goes back to its look
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200, false))
+    return sendError(404, "no such light");
+  g_ledLight = static_cast<uint8_t>(id);
+  g_ledStep = 0;
+  g_ledStepAt = millis();
+  sendOk();
+}
+
+// Command tester: send one raw command, exactly as typed, to a light. The light is held (steady,
+// over every input) for kRawHoldMs after the last one, then goes back to its look.
+// {"mode":"color"|"white","bri":1-127,"r","g","b":0-255,"warm","cold":0-255}, or {"stop":true}
+constexpr uint32_t kRawHoldMs = 60000;
+uint8_t g_rawLight = 0;
+uint32_t g_rawSendAt = 0;  // 0 = nothing waiting
+uint32_t g_rawHeldUntil = 0;
+LightCommand g_rawCmd;
+
+void handleRawTest() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  if (p.num("stop", 0)) {
+    g_rawSendAt = g_rawHeldUntil = 0;
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  auto byte = [&](const char *k, int hi) { return static_cast<uint8_t>(std::max(0, std::min(hi, static_cast<int>(p.num(k, 0))))); };
+  const uint8_t bri = std::max<uint8_t>(1, byte("bri", 127));
+  const std::string mode = p.str("mode");
+  if (mode == "white") g_rawCmd = LightCommand::white(bri, byte("warm", 255), byte("cold", 255));
+  else if (mode == "color") g_rawCmd = LightCommand::color(bri, byte("r", 255), byte("g", 255), byte("b", 255), byte("warm", 255), byte("cold", 255));
+  else return sendError(400, "mode must be color or white");
+  const bool held = g_rawLight == id && static_cast<int32_t>(g_rawHeldUntil - millis()) > 0;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kRawHoldMs, false)) return sendError(404, "no such light");
+  g_rawLight = static_cast<uint8_t>(id);
+  g_rawHeldUntil = millis() + kRawHoldMs;
+  // A new hold first sends the hold's own white: wait for it, then send ours (the driver's
+  // refresh resends it after that)
+  g_rawSendAt = millis() + (held ? 0 : 150);
+  if (g_rawSendAt == 0) g_rawSendAt = 1;
+  sendOk();
+}
+
+// White match: flips a light between its white LEDs and its RGB white every kMatchHalfMs, so the
+// RGB white can be tuned until the two look the same. The tint is read from the settings at each
+// flip, so changing it on the page shows at the next one.
+constexpr uint32_t kMatchHalfMs = 1500, kMatchMs = 60000;
+uint8_t g_matchLight = 0;
+uint32_t g_matchStart = 0, g_matchUntil = 0;  // until 0 = not running
+int g_matchPhase = -1;
+
+void handleWhiteMatch() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  if (p.num("stop", 0)) {
+    if (g_matchUntil) g_ctx.node->stopIdentify();
+    g_matchUntil = 0;
+    return sendOk();
+  }
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kMatchMs + 200, false)) return sendError(404, "no such light");
+  g_matchLight = static_cast<uint8_t>(id);
+  g_matchStart = millis() + 150;  // after the hold's own white has gone out
+  g_matchUntil = g_matchStart + kMatchMs;
+  if (g_matchUntil == 0) g_matchUntil = 1;
+  g_matchPhase = -1;
+  sendOk();
+}
+
+void matchLoop() {
+  if (!g_matchUntil) return;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - g_matchStart) < 0) return;
+  if (static_cast<int32_t>(now - g_matchUntil) >= 0) {
+    g_matchUntil = 0;
+    return;  // the hold ends by itself just after
+  }
+  const int phase = static_cast<int>(((now - g_matchStart) / kMatchHalfMs) % 2);
+  if (phase == g_matchPhase) return;
+  g_matchPhase = phase;
+  const FixtureConfig *f = nullptr;
+  for (const FixtureConfig &x : g_ctx.cfg->fixtures)
+    if (x.lightId == g_matchLight) f = &x;
+  if (!f) return;
+  FixtureValues w;
+  w.dim = 255, w.w = 255;
+  g_ctx.drv->send(g_matchLight,
+                  mapBrMesh5ch(w, phase ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
+                  true);
+}
+
+// ---- group submasters and effects ----------------------------------------------------------
+
+// /api/group/{id}/master {"value":0-1}
+void handleGroupMaster() {
+  if (!authorised()) return;
+  Params p;
+  const long id = g_server.pathArg(0).toInt();
+  double v = p.num("value", 1);
+  v = v < 0 ? 0 : v > 1 ? 1 : v;
+  if (id < 1 || id > 255 || !g_ctx.node->setGroupMaster(static_cast<uint8_t>(id), static_cast<uint8_t>(std::lround(v * 255))))
+    return sendError(404, "no such group");
+  sendOk();
+}
+
+// /api/effect {"type":"chase","target":"g1" | "1,2" | "all","period":2,"size":1,"spread":1}
+void handleEffect() {
+  if (!authorised()) return;
+  Params p;
+  EffectSpec sp;
+  if (!parseEffect(p.str("type"), sp.type)) return sendError(400, "type must be breathe, chase, rainbow, flicker or strobe");
+  const char *err = "";
+  std::string target = p.str("target");
+  if (target.empty()) target = "all";
+  if (!parsePathTargets(String(target.c_str()), sp.lights, err)) return sendError(404, err);
+  if (sp.lights.empty()) return sendError(400, "no lights to run it on");
+  const double period = p.num("period", 2);
+  sp.periodMs = static_cast<uint32_t>(std::lround((period < 0.1 ? 0.1 : period > 60 ? 60 : period) * 1000));
+  auto unit = [&](const char *k) {
+    double x = p.num(k, 1);
+    return static_cast<uint8_t>(std::lround((x < 0 ? 0 : x > 1 ? 1 : x) * 255));
+  };
+  sp.size = unit("size");
+  sp.spread = unit("spread");
+  const uint8_t id = g_ctx.node->startEffect(sp);
+  if (!id) return sendError(409, "8 effects are running: stop one first");
+  JsonDocument d;
+  d["ok"] = true;
+  d["id"] = id;
+  sendJson(200, d);
+}
+
+void handleEffectStop() {
+  if (!authorised()) return;
+  const String a = g_server.pathArg(0);
+  if (a == "all") {
+    g_ctx.node->effects().stopAll();
+    return sendOk();
+  }
+  const long id = a.toInt();
+  if (id < 1 || id > 255 || !g_ctx.node->effects().stop(static_cast<uint8_t>(id))) return sendError(404, "no such effect");
+  sendOk();
+}
+
+// ---- system: update, backup, restore, factory reset ----------------------------------------
+
+bool g_updateAllowed = false;
+std::string g_updateError;
+
+void handleUpdateChunk() {
+  HTTPUpload &u = g_server.upload();
+  esp_task_wdt_reset();  // the whole upload runs inside one handleClient() call
+  if (u.status == UPLOAD_FILE_START) {
+    g_updateError.clear();
+    g_updateAllowed = credentialsOk();
+    if (!g_updateAllowed) return;
+    g_ctx.drv->clearQueue();
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
+      g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    g_updateError = "upload interrupted";
+  }
+}
+
+void handleUpdateDone() {
+  if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
+  if (!g_updateError.empty()) {
+    Update.abort();
+    return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
+  }
+  if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
+  if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
+  ota_guard::startTrial();
+  g_restartAt = millis() + 800;
+  sendOk(true);
+}
+
+void handleBackup() {
+  if (!adminOnly()) return;
+  Params p;
+  const std::string pw = p.str("password");
+  if (pw.size() < 6) return sendError(400, "backup password: at least 6 characters");
+  esp_task_wdt_reset();
+  const std::string b = makeBackup(*g_ctx.cfg, *g_ctx.show, pw);
+  if (b.empty()) return sendError(500, "couldn't encrypt the backup");
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(200, "application/json", b.c_str());
+}
+
+void handleRestore() {
+  if (!adminOnly()) return;
+  JsonDocument d;
+  if (deserializeJson(d, g_server.arg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
+  std::string backupJson;
+  serializeJson(d["backup"], backupJson);
+  const std::string pw = d["password"] | "";
+  NodeConfig cfg;
+  Show show;
+  std::string err;
+  esp_task_wdt_reset();
+  if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
+  *g_ctx.cfg = cfg;
+  *g_ctx.show = show;
+  g_ctx.store->saveNow(cfg);
+  g_ctx.showStore->saveNow(show);
+  g_restartAt = millis() + 1000;
+  sendOk(true);
+}
+
+void handleFactoryReset() {
+  if (!adminOnly()) return;
+  Params p;
+  if (p.str("confirm") != "RESET") return sendError(400, "send confirm=RESET");
+  g_ctx.store->erase();
+  g_ctx.showStore->erase();
+  g_ctx.store->markClean();
+  g_restartAt = millis() + 800;
+  sendOk(true);
+}
+
+// ---- show editing ----------------------------------------------------------------------------
+
+void handleGetShow() {
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(200, "application/json", showToJson(*g_ctx.show).c_str());
+}
+
+void handlePostShow() {
+  if (!authorised()) return;
+  Show next;
+  std::string err;
+  if (!showFromJson(g_server.arg("plain").c_str(), next, err)) return sendError(400, err);
+  *g_ctx.show = next;
+  showChanged();
+  sendOk();
+}
+
+void handleRecord() {
+  if (!authorised()) return;
+  Params p;
+  const int32_t fade = fadeArgMs(p);
+  const uint16_t id = g_ctx.playback->record(p.str("name"), fade < 0 ? 2000 : static_cast<uint32_t>(fade),
+                                             static_cast<uint16_t>(p.num("id", 0)));
+  if (!id) return sendError(409, "the show is full");
+  showChanged();
+  JsonDocument d;
+  d["ok"] = true;
+  d["id"] = id;
+  sendJson(200, d);
+}
+
+void handleSceneDelete() {
+  if (!authorised()) return;
+  if (!g_ctx.playback->deleteScene(static_cast<uint16_t>(g_server.pathArg(0).toInt()))) return sendError(404, "no such scene");
+  showChanged();
+  sendOk();
+}
+
+void handlePowerUp() {
+  if (!authorised()) return;
+  Params p;
+  const long id = static_cast<long>(p.num("scene", 0));
+  if (id != 0 && !findScene(*g_ctx.show, static_cast<uint16_t>(id))) return sendError(404, "no such scene");
+  g_ctx.show->powerUpScene = static_cast<uint16_t>(id);
+  showChanged();
+  sendOk();
+}
+
+void handleNotFound() {
+  // Captive portal: in access-point mode every unknown page (a phone's connectivity check
+  // included) goes to the control page
+  if (g_ctx.net->apOn() && g_server.method() == HTTP_GET) {
+    g_server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/");
+    g_server.send(302, "text/plain", "");
+    return;
+  }
+  g_server.send(404, "text/plain", "not found");
+}
+
+}  // namespace
+
+namespace {
+void liveBegin();  // the live-update server, below
+void liveLoop();
+}  // namespace
+
+void Web::begin(const WebContext &ctx) {
+  g_ctx = ctx;
+  static const char *headers[] = {"Authorization"};
+  g_server.collectHeaders(headers, 1);
+
+  g_server.on("/", HTTP_GET, [] {
+    g_server.sendHeader("Content-Encoding", "gzip");
+    g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
+  });
+  g_server.on("/api/changelog", HTTP_GET, [] {
+    g_server.sendHeader("Content-Encoding", "gzip");
+    g_server.sendHeader("Cache-Control", "no-cache");  // a new firmware brings a new changelog
+    g_server.send_P(200, "application/json", reinterpret_cast<const char *>(kChangelogGz), kChangelogGzLen);
+  });
+  g_server.on("/api/status", HTTP_GET, handleStatus);
+  g_server.on("/api/config", HTTP_GET, handleGetConfig);
+  g_server.on("/api/config", HTTP_POST, handlePostConfig);
+  g_server.on("/api/pairing", HTTP_POST, handlePairing);
+  g_server.on("/api/reboot", HTTP_POST, handleReboot);
+  g_server.on("/api/wifi/scan", HTTP_GET, handleScan);
+  g_server.on("/api/token", HTTP_GET, handleGetToken);
+  g_server.on("/api/token/new", HTTP_POST, handleNewToken);
+
+  g_server.on(UriBraces("/api/scene/{}/go"), HTTP_POST, handleSceneGo);
+  g_server.on(UriBraces("/api/scene/{}/delete"), HTTP_POST, handleSceneDelete);
+  g_server.on("/api/scene/record", HTTP_POST, handleRecord);
+  // "Looks" on the page; the scene paths stay so existing Companion buttons keep working
+  g_server.on(UriBraces("/api/look/{}/go"), HTTP_POST, handleSceneGo);
+  g_server.on("/api/look/record", HTTP_POST, handleRecord);
+  g_server.on("/api/cue/go", HTTP_POST, handleCueGo);
+  g_server.on("/api/cue/back", HTTP_POST, handleCueBack);
+  g_server.on(UriBraces("/api/cue/{}/go"), HTTP_POST, handleCueGoTo);
+  g_server.on(UriBraces("/api/list/{}/go"), HTTP_POST, handleListGo);
+  g_server.on(UriBraces("/api/list/{}/back"), HTTP_POST, handleListBack);
+  g_server.on(UriBraces("/api/list/{}/cue/{}/go"), HTTP_POST, handleListGoTo);
+  g_server.on(UriBraces("/api/fixture/{}"), HTTP_POST, handleFixture);
+  g_server.on("/api/master", HTTP_POST, handleMaster);
+  g_server.on("/api/blackout", HTTP_POST, handleBlackout);
+  g_server.on(UriBraces("/api/park/{}"), HTTP_POST, handlePark);
+  g_server.on(UriBraces("/api/unpark/{}"), HTTP_POST, handleUnpark);
+  g_server.on("/api/release", HTTP_POST, handleRelease);
+  g_server.on("/api/identify", HTTP_POST, handleIdentify);
+  g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
+  g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
+  g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
+  g_server.on(UriBraces("/api/rawtest/{}"), HTTP_POST, handleRawTest);
+  g_server.on(UriBraces("/api/whitematch/{}"), HTTP_POST, handleWhiteMatch);
+  g_server.on(UriBraces("/api/group/{}/master"), HTTP_POST, handleGroupMaster);
+  g_server.on("/api/effect", HTTP_POST, handleEffect);
+  g_server.on(UriBraces("/api/effect/{}/stop"), HTTP_POST, handleEffectStop);
+  g_server.on("/api/show", HTTP_GET, handleGetShow);
+  g_server.on("/api/show", HTTP_POST, handlePostShow);
+  g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
+  g_server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
+  g_server.on("/api/backup", HTTP_POST, handleBackup);
+  g_server.on("/api/restore", HTTP_POST, handleRestore);
+  g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
+  g_server.onNotFound(handleNotFound);
+  g_server.begin();
+  liveBegin();
+}
+
+void Web::loop() {
+  g_server.handleClient();
+  liveLoop();
+  if (g_ledStep >= 0) {
+    // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
+    // once when the test starts) and again at 1 s, in case the bulb missed it
+    static uint8_t sent = 0;
+    uint32_t in = millis() - g_ledStepAt;
+    if (in >= kLedStepMs) {
+      g_ledStepAt = millis();
+      in = 0;
+      sent = 0;
+      if (++g_ledStep >= kLedSteps) g_ledStep = -1;
+    }
+    if (g_ledStep >= 0 && ((sent == 0 && in >= 150) || (sent == 1 && in >= 1000))) {
+      sent++;
+      g_ctx.drv->send(g_ledLight, ledTestCommand(g_ledStep), true);
+    }
+    if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
+  }
+  matchLoop();
+  if (g_rawSendAt && static_cast<int32_t>(millis() - g_rawSendAt) >= 0) {
+    g_rawSendAt = 0;
+    g_ctx.drv->send(g_rawLight, g_rawCmd, true);
+  }
+  if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
+}
+
+// ---- live updates: a minimal WebSocket server on port 81 ---------------------------------------
+// Open pages connect to ws://<node>:81/ and get the status JSON (as GET /api/status) whenever it
+// changes, up to 4 times a second, and at least every 2 s. Server to page only: anything a page
+// sends is ignored, except a close. Pages fall back to polling if it can't connect.
+namespace {
+
+constexpr uint16_t kLivePort = 81;
+constexpr int kLiveClients = 3;
+WiFiServer g_live(kLivePort);
+WiFiClient g_liveC[kLiveClients];
+String g_liveLast;
+uint32_t g_liveAt = 0, g_liveFullAt = 0;
+
+bool wsHandshake(WiFiClient &c) {
+  c.setTimeout(400);
+  String key;
+  for (int n = 0; n < 40; n++) {
+    String line = c.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty()) break;
+    if (line.length() > 19 && line.substring(0, 18).equalsIgnoreCase("Sec-WebSocket-Key:")) key = line.substring(18), key.trim();
+  }
+  if (key.isEmpty() || key.length() > 64) return false;
+  const String in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  uint8_t sha[20];
+  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.length(), sha) != 0) return false;
+  unsigned char acc[32];
+  size_t n = 0;
+  if (mbedtls_base64_encode(acc, sizeof(acc) - 1, &n, sha, sizeof(sha)) != 0) return false;
+  acc[n] = 0;
+  c.print("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+  c.print(reinterpret_cast<const char *>(acc));
+  c.print("\r\n\r\n");
+  return true;
+}
+
+void wsSend(WiFiClient &c, const String &msg) {
+  uint8_t h[4] = {0x81, 0, 0, 0};  // FIN + text
+  size_t hl = 2;
+  const size_t n = msg.length();
+  if (n < 126) {
+    h[1] = static_cast<uint8_t>(n);
+  } else {
+    h[1] = 126, h[2] = static_cast<uint8_t>(n >> 8), h[3] = static_cast<uint8_t>(n);
+    hl = 4;
+  }
+  c.write(h, hl);
+  c.write(reinterpret_cast<const uint8_t *>(msg.c_str()), n);
+}
+
+void liveBegin() { g_live.begin(); }
+
+void liveLoop() {
+  // New connections
+  WiFiClient nc = g_live.available();
+  if (nc) {
+    int slot = -1;
+    for (int i = 0; i < kLiveClients; i++)
+      if (!g_liveC[i] || !g_liveC[i].connected()) slot = i;
+    if (slot < 0 || !wsHandshake(nc)) {
+      nc.print("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+      nc.stop();
+    } else {
+      g_liveC[slot] = nc;
+      g_liveC[slot].setNoDelay(true);
+      g_liveFullAt = 0;  // send the new page everything at once
+    }
+  }
+  // Drop closed ones; a close frame (opcode 8) from a page closes it
+  bool any = false;
+  for (WiFiClient &c : g_liveC) {
+    if (!c) continue;
+    if (!c.connected()) {
+      c.stop();
+      continue;
+    }
+    if (c.available()) {
+      uint8_t b[64];
+      const int r = c.read(b, sizeof(b));
+      if (r > 0 && (b[0] & 0x0F) == 0x8) {
+        c.stop();
+        continue;
+      }
+    }
+    any = true;
+  }
+  const uint32_t now = millis();
+  if (!any || now - g_liveAt < 250) return;
+  g_liveAt = now;
+  JsonDocument d;
+  buildStatus(d);
+  String out;
+  serializeJson(d, out);
+  if (out == g_liveLast && now - g_liveFullAt < 2000) return;
+  g_liveLast = out;
+  g_liveFullAt = now;
+  for (WiFiClient &c : g_liveC)
+    if (c && c.connected()) wsSend(c, out);
+}
+
+}  // namespace
+
+void Web::onOsc(const uint8_t *buf, size_t len) {
+  using K = OscAction::Kind;
+  std::vector<OscMsg> msgs;
+  if (!parseOscPacket(buf, len, msgs)) return;
+  for (const OscMsg &m : msgs) {
+    OscAction a;
+    std::string err;
+    if (!oscToAction(m, a, err)) continue;
+    switch (a.kind) {
+      case K::CueGo: g_ctx.playback->cueGo(a.list); break;
+      case K::CueBack: g_ctx.playback->cueBack(a.list); break;
+      case K::CueGoTo:
+        if (a.n >= 1) g_ctx.playback->cueGoTo(static_cast<size_t>(a.n - 1), a.list);
+        break;
+      case K::LookGo: g_ctx.playback->goScene(static_cast<uint16_t>(a.n), a.fadeMs); break;
+      case K::Master:
+        g_master = a.level / 255.f;
+        g_ctx.node->merger().setGrandMaster(a.level);
+        break;
+      case K::GroupMaster: g_ctx.node->setGroupMaster(static_cast<uint8_t>(a.n), a.level); break;
+      case K::Blackout:
+        g_blackout = a.level != 0;
+        g_ctx.node->merger().setBlackout(g_blackout);
+        break;
+      case K::Release:
+        g_ctx.node->effects().stopAll();
+        g_ctx.playback->release();
+        g_ctx.node->releaseParks();
+        break;
+      case K::EffectStop: g_ctx.node->effects().stopAll(); break;
+      case K::Light: {
+        std::vector<uint8_t> ids;
+        const char *terr = "";
+        if (!parsePathTargets(String(a.target.c_str()), ids, terr)) break;
+        for (uint8_t id : ids) {
+          FixtureValues v = baseLook(id);
+          uint8_t *ch[5] = {&v.dim, &v.r, &v.g, &v.b, &v.w};
+          for (int k = 0; k < 5; k++)
+            if (a.has[k]) *ch[k] = a.v[k];
+          g_ctx.playback->setLight(id, v, a.fadeMs < 0 ? 0 : static_cast<uint32_t>(a.fadeMs));
+        }
+        break;
+      }
+    }
+  }
+}
+
+}  // namespace aether

@@ -1,0 +1,123 @@
+// The node's translation core: network packets in (sACN, Art-Net), merge by priority, patch, out
+// to the BR Mesh driver. Pure C++: the ESP32 side hands it UDP payloads and ticks it.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "artnet.h"
+#include "config.h"
+#include "hal.h"
+#include "merge.h"
+#include "output_driver.h"
+#include "patch.h"
+
+namespace aether {
+
+struct InputStats {
+  uint32_t sacnPackets = 0;
+  uint32_t artnetPackets = 0;
+  uint32_t otherUniverse = 0;  // valid packets for a universe this node doesn't use
+  uint32_t outOfOrder = 0;     // sACN sequence rule (dropped)
+  uint32_t badPackets = 0;
+  uint32_t polls = 0;          // ArtPolls answered
+  uint32_t lastPacketMs = 0;   // last packet for our universe
+};
+
+class NodeCore {
+ public:
+  NodeCore(OutputDriver &drv, const Clock &clock) : drv_(drv), clock_(clock), merger_(clock, patch_) {
+    merger_.setEffects(&effects_);
+  }
+
+  // Rebuilds the patch and input settings. Lights keep their last look.
+  void applyConfig(const NodeConfig &cfg);
+
+  // What ArtPollReply says about us
+  void setNetInfo(const uint8_t ip[4], const uint8_t mac[6], bool dhcp, const char *name);
+
+  // One UDP payload that arrived on `port`. If it needs an answer (ArtPoll), the reply is written
+  // to `reply` and its length returned; otherwise 0.
+  size_t onUdp(uint16_t port, const uint8_t *buf, size_t len, const uint8_t srcIp[4], uint8_t *reply,
+               size_t replyCap);
+
+  // Merge and send changed lights to the driver. Call every loop.
+  void tick();
+
+  // Identify: the light flashes white and off over every input for `ms`. flash=false holds it
+  // steady at full white instead: the bulb tests use that to keep the node off the light while
+  // they send it raw commands.
+  bool identify(uint8_t lightId, uint32_t ms, bool flash = true);
+  void stopIdentify();
+
+  // Blink test: switch a light between full white and off `hz` times a second for `ms`, over
+  // every input, to see how fast the bulb really follows. hz 1-25.
+  bool blinkTest(uint8_t lightId, uint8_t hz, uint32_t ms);
+  bool blinkTesting() const { return blinkUntil_ != 0; }
+
+  // Park: pin a light at a value over every input until released (SPEC: flagged in the UI)
+  bool park(uint8_t lightId, const FixtureValues &v);
+  bool unpark(uint8_t lightId);
+  void releaseParks();
+
+  // Group submasters: each group (from the config) has a level, 255 = full. A light's output is
+  // scaled by every group master it's in, after the merge (like the grand master). Not stored:
+  // every group starts at full.
+  bool setGroupMaster(uint8_t groupId, uint8_t level);
+  uint8_t groupMaster(uint8_t groupId) const;
+
+  // Effects (breathe, chase, ...) over the look
+  Effects &effects() { return effects_; }
+  uint8_t startEffect(const EffectSpec &spec) { return effects_.start(spec, clock_.millis()); }
+
+  // Receiving any network data for our universe within the last `withinMs`
+  bool receiving(uint32_t withinMs = 3000) const;
+
+  const InputStats &stats() const { return stats_; }
+  const Patch &patch() const { return patch_; }
+  Merger &merger() { return merger_; }
+  const Merger &merger() const { return merger_; }
+
+ private:
+  struct SeqTrack {
+    uint8_t cid[16];
+    uint16_t universe;
+    uint8_t last;
+  };
+  void onSacn(const uint8_t *buf, size_t len);
+  void onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]);
+  size_t onArtPoll(uint8_t *reply, size_t cap);
+
+  OutputDriver &drv_;
+  const Clock &clock_;
+  Patch patch_;
+  Merger merger_;
+  Effects effects_;
+  std::vector<GroupConfig> groups_;
+  std::vector<std::pair<uint8_t, uint8_t>> groupLevels_;  // group id, level (only groups not at full)
+  void applySubmasters();
+  InputStats stats_;
+  uint16_t universe_ = 1;
+  bool sacnOn_ = true, artnetOn_ = true;
+  std::vector<SeqTrack> seq_;
+
+  // Last values pushed to the driver; a fixture is pushed only once something has controlled it,
+  // so a reboot with no source doesn't switch every light off
+  std::vector<FixtureValues> pushed_;
+  std::vector<bool> everPushed_;
+  // After a patch edit the merger's held values can belong to a different light (it keeps them by
+  // position), so a light isn't sent anything until a live source controls it again
+  std::vector<bool> waitForSource_;
+  std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
+  std::vector<uint32_t> identifyStart_;
+  std::vector<uint8_t> identifyFlash_;
+  size_t blinkFixture_ = 0;
+  uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
+
+  artnet::NodeInfo info_{};
+  char shortName_[18] = "aethernode";
+  char longName_[64] = "AetherNode";
+};
+
+}  // namespace aether

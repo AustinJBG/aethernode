@@ -1,0 +1,515 @@
+// Standalone node: stored settings (JSON), BOOT button gestures, and the core that turns sACN and
+// Art-Net into light commands.
+#include <unity.h>
+
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../fakes.h"
+#include "aether/artnet.h"
+#include "aether/button.h"
+#include "aether/config.h"
+#include "aether/node_core.h"
+
+using namespace aether;
+
+void setUp() {}
+void tearDown() {}
+
+// ---- settings ------------------------------------------------------------------------------
+
+void test_config_round_trip_with_secrets() {
+  NodeConfig c;
+  c.name = "aethernode-1";
+  c.wifiSsid = "Production";
+  c.wifiPass = "secret-pass";
+  c.adminPass = "admin123";
+  c.universe = 7;
+  c.hasMeshKey = true;
+  c.meshKey[0] = 0x32, c.meshKey[1] = 0x39, c.meshKey[2] = 0x30, c.meshKey[3] = 0x37;
+  TEST_ASSERT_TRUE(addLight(c, 1));
+  TEST_ASSERT_TRUE(addLight(c, 2));
+
+  NodeConfig back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c, true), back, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("aethernode-1", back.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("secret-pass", back.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("admin123", back.adminPass.c_str());
+  TEST_ASSERT_EQUAL(7, back.universe);
+  TEST_ASSERT_TRUE(back.hasMeshKey);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(c.meshKey, back.meshKey, 4);
+  TEST_ASSERT_EQUAL(2, back.fixtures.size());
+  TEST_ASSERT_EQUAL(6, back.fixtures[1].address);
+  TEST_ASSERT_EQUAL_STRING("Light 2", back.fixtures[1].name.c_str());
+}
+
+void test_public_json_hides_secrets() {
+  NodeConfig c;
+  c.wifiPass = "secret-pass";
+  c.adminPass = "admin123";
+  c.hasMeshKey = true;
+  c.meshKey[0] = 0xAB;
+  const std::string j = configToJson(c, false);
+  TEST_ASSERT_TRUE(j.find("secret-pass") == std::string::npos);
+  TEST_ASSERT_TRUE(j.find("admin123") == std::string::npos);
+  TEST_ASSERT_TRUE(j.find("AB") == std::string::npos);
+  TEST_ASSERT_TRUE(j.find("\"meshKeySet\":true") != std::string::npos);
+  TEST_ASSERT_TRUE(j.find("\"wifiPassSet\":true") != std::string::npos);
+}
+
+void test_blank_secrets_keep_their_value() {
+  NodeConfig c;
+  c.wifiSsid = "Production";
+  c.wifiPass = "secret-pass";
+  c.adminPass = "admin123";
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"universe":3,"wifiPass":"","adminPass":"","meshKey":""})", c, err));
+  TEST_ASSERT_EQUAL(3, c.universe);
+  TEST_ASSERT_EQUAL_STRING("secret-pass", c.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("admin123", c.adminPass.c_str());
+  // A different network takes the password sent with it, blank included (open network)
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"wifiSsid":"Guest","wifiPass":""})", c, err));
+  TEST_ASSERT_EQUAL_STRING("", c.wifiPass.c_str());
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"clearAdminPass":true})", c, err));
+  TEST_ASSERT_EQUAL_STRING("", c.adminPass.c_str());
+}
+
+void test_bad_config_rejected_and_unchanged() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"universe":0})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"universe":"7"})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"name":"Bad Name"})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"apPass":"short"})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"wifiSsid":"x","wifiPass":"short"})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"meshKey":"12345"})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson("not json", c, err));
+  // overlapping lights
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1},{"id":2,"address":3}]})", c, err));
+  // same light twice
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1},{"id":1,"address":20}]})", c, err));
+  // doesn't fit
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"fixtures":[{"id":1,"address":510}]})", c, err));
+  TEST_ASSERT_EQUAL(1, c.universe);
+  TEST_ASSERT_EQUAL_STRING("aethernode", c.name.c_str());
+  TEST_ASSERT_EQUAL(0, c.fixtures.size());
+}
+
+void test_next_free_address_fills_gaps() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1},{"id":3,"address":11}]})", c, err));
+  TEST_ASSERT_EQUAL(6, nextFreeAddress(c));  // gap at 6-10
+  TEST_ASSERT_TRUE(addLight(c, 4));
+  TEST_ASSERT_EQUAL(16, nextFreeAddress(c));
+  c.startAddress = 100;
+  TEST_ASSERT_EQUAL(100, nextFreeAddress(c));
+  c.startAddress = 509;
+  TEST_ASSERT_EQUAL(0, nextFreeAddress(c));  // 509-513 doesn't fit
+  TEST_ASSERT_FALSE(addLight(c, 9));
+  TEST_ASSERT_TRUE(addLight(c, 1));  // already listed: fine, unchanged
+  TEST_ASSERT_TRUE(removeLight(c, 3));
+  TEST_ASSERT_EQUAL(2, c.fixtures.size());
+}
+
+void test_groups_round_trip_and_follow_lights() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1},{"id":2,"address":6},{"id":3,"address":11}],
+    "groups":[{"id":1,"name":"Stage","lights":[3,1,1]},{"id":4,"name":"House","lights":[2]}]})", c, err));
+  TEST_ASSERT_EQUAL(2, c.groups.size());
+  TEST_ASSERT_EQUAL(2, c.groups[0].lights.size());  // listed twice: once
+  TEST_ASSERT_EQUAL(3, c.groups[0].lights[0]);      // order kept
+  TEST_ASSERT_NOT_NULL(findGroup(c, 4));
+  TEST_ASSERT_NULL(findGroup(c, 2));
+  // Survives the stored form
+  NodeConfig d;
+  TEST_ASSERT_TRUE(applyConfigJson(configToJson(c, true), d, err));
+  TEST_ASSERT_EQUAL(2, d.groups.size());
+  TEST_ASSERT_EQUAL_STRING("House", d.groups[1].name.c_str());
+  // A removed light leaves its groups, also when the page sends the fixture list
+  TEST_ASSERT_TRUE(removeLight(c, 3));
+  TEST_ASSERT_EQUAL(1, c.groups[0].lights.size());
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1}]})", c, err));
+  TEST_ASSERT_EQUAL(0, c.groups[1].lights.size());
+  // Bad groups are refused and change nothing
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":1,"name":"A"},{"id":1,"name":"B"}]})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":2,"name":""}]})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"groups":[{"id":2,"name":"A","lights":[0]}]})", c, err));
+  TEST_ASSERT_EQUAL(2, c.groups.size());
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[]})", c, err));
+  TEST_ASSERT_EQUAL(0, c.groups.size());
+}
+
+void test_reset_network_keeps_lights_and_key() {
+  NodeConfig c;
+  c.name = "aethernode-7";
+  c.wifiSsid = "Production";
+  c.wifiPass = "secret-pass";
+  c.apPass = "changed-pass";
+  c.adminPass = "admin123";
+  c.hasMeshKey = true;
+  addLight(c, 1);
+  resetNetwork(c);
+  TEST_ASSERT_EQUAL_STRING("", c.wifiSsid.c_str());
+  TEST_ASSERT_EQUAL_STRING("aethernode", c.apPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("", c.adminPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("aethernode-7", c.name.c_str());
+  TEST_ASSERT_TRUE(c.hasMeshKey);
+  TEST_ASSERT_EQUAL(1, c.fixtures.size());
+}
+
+// ---- button --------------------------------------------------------------------------------
+
+static ButtonGesture::Event hold(ButtonGesture &b, uint32_t &t, uint32_t ms, bool down) {
+  ButtonGesture::Event got = ButtonGesture::Event::None;
+  for (uint32_t i = 0; i < ms; i += 5) {
+    const ButtonGesture::Event e = b.update(down, t);
+    if (e != ButtonGesture::Event::None) got = e;
+    t += 5;
+  }
+  return got;
+}
+
+void test_button_gestures() {
+  using E = ButtonGesture::Event;
+  ButtonGesture b;
+  uint32_t t = 0;
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::None);
+  TEST_ASSERT_TRUE(hold(b, t, 200, true) == E::None);
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::Press);
+
+  TEST_ASSERT_TRUE(hold(b, t, 10, true) == E::None);  // bounce: too short to count
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::None);
+
+  TEST_ASSERT_TRUE(hold(b, t, 2000, true) == E::None);  // 2 s: deliberately nothing
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::None);
+
+  TEST_ASSERT_TRUE(hold(b, t, 4000, true) == E::None);
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::HoldAp);
+
+  TEST_ASSERT_TRUE(hold(b, t, 10500, true) == E::HoldReset);  // fires while held
+  TEST_ASSERT_TRUE(hold(b, t, 100, false) == E::None);        // and not again on release
+}
+
+// ---- node core -----------------------------------------------------------------------------
+
+struct FakeDriver : OutputDriver {
+  std::vector<std::pair<uint16_t, FixtureValues>> sets;
+  bool begin() override { return true; }
+  void setFixture(uint16_t id, const FixtureValues &v) override { sets.push_back({id, v}); }
+  void tick() override {}
+  DriverStatus status() const override { return DriverStatus(); }
+  const FixtureValues *last(uint16_t id) const {
+    for (auto it = sets.rbegin(); it != sets.rend(); ++it)
+      if (it->first == id) return &it->second;
+    return nullptr;
+  }
+};
+
+static std::vector<uint8_t> e131(uint16_t universe, uint8_t priority, uint8_t seq, const std::vector<uint8_t> &slots,
+                                 uint8_t cidByte = 0xA0, uint8_t options = 0) {
+  const size_t n = 126 + slots.size();
+  std::vector<uint8_t> p(n, 0);
+  auto put16 = [&](size_t at, uint16_t v) { p[at] = v >> 8, p[at + 1] = v & 0xff; };
+  auto put32 = [&](size_t at, uint32_t v) { put16(at, v >> 16), put16(at + 2, v & 0xffff); };
+  put16(0, 0x0010);
+  const char id[12] = {'A', 'S', 'C', '-', 'E', '1', '.', '1', '7', 0, 0, 0};
+  memcpy(&p[4], id, 12);
+  put16(16, static_cast<uint16_t>(0x7000 | (n - 16)));
+  put32(18, 4);
+  for (int i = 0; i < 16; i++) p[22 + i] = static_cast<uint8_t>(cidByte + i);
+  put16(38, static_cast<uint16_t>(0x7000 | (n - 38)));
+  put32(40, 2);
+  strcpy(reinterpret_cast<char *>(&p[44]), "Onyx");
+  p[108] = priority;
+  p[111] = seq;
+  p[112] = options;
+  put16(113, universe);
+  put16(115, static_cast<uint16_t>(0x7000 | (n - 115)));
+  p[117] = 0x02;
+  p[118] = 0xa1;
+  put16(119, 0);
+  put16(121, 1);
+  put16(123, static_cast<uint16_t>(slots.size() + 1));
+  p[125] = 0;
+  memcpy(&p[126], slots.data(), slots.size());
+  return p;
+}
+
+static std::vector<uint8_t> artDmx(uint16_t portAddress, const std::vector<uint8_t> &slots) {
+  std::vector<uint8_t> p(18 + slots.size(), 0);
+  memcpy(&p[0], "Art-Net", 8);
+  p[8] = 0x00, p[9] = 0x50;  // OpDmx, little-endian
+  p[10] = 0, p[11] = 14;     // protocol version
+  p[12] = 1;                 // sequence
+  p[14] = portAddress & 0xff, p[15] = (portAddress >> 8) & 0x7f;
+  p[16] = static_cast<uint8_t>(slots.size() >> 8), p[17] = slots.size() & 0xff;
+  memcpy(&p[18], slots.data(), slots.size());
+  return p;
+}
+
+struct NodeRig {
+  FakeClock clock;
+  FakeDriver drv;
+  NodeCore node{drv, clock};
+  NodeConfig cfg;
+  uint8_t ip[4] = {10, 0, 0, 5};
+  uint8_t reply[artnet::kPollReplySize];
+  NodeRig() {
+    cfg.universe = 2;
+    addLight(cfg, 1);  // channels 1-5
+    addLight(cfg, 2);  // 6-10
+    node.applyConfig(cfg);
+    node.merger().config().crossfadeMs = 0;  // snap, so values are exact
+  }
+  void sacnFrame(std::vector<uint8_t> slots, uint8_t seq, uint16_t universe = 2, uint8_t prio = 100) {
+    auto p = e131(universe, prio, seq, slots);
+    node.onUdp(5568, p.data(), p.size(), ip, reply, sizeof(reply));
+  }
+  void run(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i += 10) {
+      node.tick();
+      clock.ms += 10;
+    }
+  }
+};
+
+void test_nothing_sent_before_any_source() {
+  NodeRig r;
+  r.run(5000);
+  TEST_ASSERT_EQUAL(0, r.drv.sets.size());  // power-up with no source: bulbs left as they are
+}
+
+void test_sacn_drives_lights() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;            // light 1: full red
+  s[5] = 128, s[8] = 255;            // light 2: half blue
+  r.sacnFrame(s, 1);
+  r.run(20);
+  const FixtureValues *a = r.drv.last(1), *b = r.drv.last(2);
+  TEST_ASSERT_NOT_NULL(a);
+  TEST_ASSERT_NOT_NULL(b);
+  TEST_ASSERT_EQUAL(255, a->dim);
+  TEST_ASSERT_EQUAL(255, a->r);
+  TEST_ASSERT_EQUAL(128, b->dim);
+  TEST_ASSERT_EQUAL(255, b->b);
+  TEST_ASSERT_TRUE(r.node.receiving());
+  TEST_ASSERT_EQUAL(1, r.node.stats().sacnPackets);
+
+  // the same frame again: nothing new goes to the driver
+  const size_t n = r.drv.sets.size();
+  r.sacnFrame(s, 2);
+  r.run(20);
+  TEST_ASSERT_EQUAL(n, r.drv.sets.size());
+}
+
+void test_other_universe_and_out_of_order_ignored() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;
+  r.sacnFrame(s, 1, 3);  // not our universe
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.sets.size());
+  TEST_ASSERT_EQUAL(1, r.node.stats().otherUniverse);
+
+  r.sacnFrame(s, 50);
+  r.run(20);
+  s[1] = 0, s[2] = 255;   // green, but an old sequence number
+  r.sacnFrame(s, 45);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(1, r.node.stats().outOfOrder);
+}
+
+void test_hold_last_look_when_source_stops() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 200, s[1] = 255;
+  r.sacnFrame(s, 1);
+  r.run(20);
+  const size_t n = r.drv.sets.size();
+  r.run(10000);  // console gone
+  TEST_ASSERT_EQUAL(n, r.drv.sets.size());
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
+  TEST_ASSERT_FALSE(r.node.receiving());
+}
+
+void test_artnet_dmx_and_poll() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[5] = 255, s[7] = 255;  // light 2 green
+  auto p = artDmx(1, s);   // port-address 1 = universe 2
+  r.node.onUdp(6454, p.data(), p.size(), r.ip, r.reply, sizeof(r.reply));
+  r.run(20);
+  TEST_ASSERT_NOT_NULL(r.drv.last(2));
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->g);
+
+  uint8_t poll[14] = {'A', 'r', 't', '-', 'N', 'e', 't', 0, 0x00, 0x20, 0, 14, 0, 0};
+  const uint8_t mac[6] = {1, 2, 3, 4, 5, 6};
+  r.node.setNetInfo(r.ip, mac, true, "aethernode-1");
+  const size_t n = r.node.onUdp(6454, poll, sizeof(poll), r.ip, r.reply, sizeof(r.reply));
+  TEST_ASSERT_EQUAL(artnet::kPollReplySize, n);
+  TEST_ASSERT_EQUAL(0x00, r.reply[8]);
+  TEST_ASSERT_EQUAL(0x21, r.reply[9]);
+  TEST_ASSERT_EQUAL(10, r.reply[10]);  // our IP
+  TEST_ASSERT_EQUAL_STRING("aethernode-1", reinterpret_cast<const char *>(&r.reply[26]));
+}
+
+void test_artnet_disabled() {
+  NodeRig r;
+  r.cfg.artnet = false;
+  r.node.applyConfig(r.cfg);
+  std::vector<uint8_t> s(512, 255);
+  auto p = artDmx(1, s);
+  r.node.onUdp(6454, p.data(), p.size(), r.ip, r.reply, sizeof(r.reply));
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.sets.size());
+}
+
+void test_identify_overrides_then_releases() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;
+  r.sacnFrame(s, 1);
+  r.run(20);
+  TEST_ASSERT_TRUE(r.node.identify(1, 1000));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
+  for (int i = 0; i < 12; i++) {  // console keeps sending while we identify
+    r.sacnFrame(s, static_cast<uint8_t>(2 + i));
+    r.run(100);
+  }
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);  // back to the console's look
+  TEST_ASSERT_FALSE(r.node.identify(99, 1000));
+}
+
+void test_identify_keeps_a_park() {
+  // Flash on a parked light shows white, then the park comes back (it used to unpark it)
+  NodeRig r;
+  FixtureValues red;
+  red.dim = 255, red.r = 255;
+  TEST_ASSERT_TRUE(r.node.park(1, red));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  r.node.identify(1, 500);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
+  TEST_ASSERT_TRUE(r.node.merger().parked(0));  // still parked underneath
+  r.run(260);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);  // identify flashes: off for its second 250 ms
+  r.run(600);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->w);
+}
+
+void test_blink_test_alternates_then_stops() {
+  NodeRig r;
+  TEST_ASSERT_TRUE(r.node.blinkTest(1, 5, 1000));  // 100 ms on, 100 ms off
+  TEST_ASSERT_FALSE(r.node.blinkTest(1, 0, 1000));
+  TEST_ASSERT_TRUE(r.node.blinkTest(1, 5, 1000));
+  r.run(50);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  r.run(100);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  r.run(100);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  TEST_ASSERT_TRUE(r.node.blinkTesting());
+  r.run(1000);
+  TEST_ASSERT_FALSE(r.node.blinkTesting());
+}
+
+void test_patch_edit_keeps_state() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;
+  r.sacnFrame(s, 1);
+  r.run(20);
+  const size_t n = r.drv.sets.size();
+  addLight(r.cfg, 5);  // a newly paired light
+  r.node.applyConfig(r.cfg);
+  r.node.merger().config().crossfadeMs = 0;
+  r.run(20);
+  // lights 1 and 2 aren't resent just because the patch changed
+  size_t resent = 0;
+  for (size_t i = n; i < r.drv.sets.size(); i++)
+    if (r.drv.sets[i].first != 5) resent++;
+  TEST_ASSERT_EQUAL(0, resent);
+}
+
+void test_removing_a_light_doesnt_shift_held_looks() {
+  NodeRig r;
+  addLight(r.cfg, 3);  // 11-15
+  r.node.applyConfig(r.cfg);
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;    // light 1 red
+  s[5] = 255, s[7] = 255;    // light 2 green
+  s[10] = 255, s[13] = 255;  // light 3 blue
+  r.sacnFrame(s, 1);
+  r.run(20);
+  r.run(5000);  // console gone: holding the last look
+  const size_t n = r.drv.sets.size();
+  removeLight(r.cfg, 2);
+  r.node.applyConfig(r.cfg);
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n, r.drv.sets.size());  // light 3 isn't sent light 2's held green
+}
+
+void test_group_masters_scale_their_lights() {
+  NodeRig r;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[{"id":1,"name":"A","lights":[1]},{"id":2,"name":"B","lights":[1,2]}]})", r.cfg, err));
+  r.node.applyConfig(r.cfg);
+  FixtureValues full;
+  full.dim = 255, full.w = 255;
+  r.node.park(1, full);
+  r.node.park(2, full);
+  r.run(20);
+  TEST_ASSERT_TRUE(r.node.setGroupMaster(1, 128));
+  r.run(20);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->dim);
+  TEST_ASSERT_TRUE(r.node.setGroupMaster(2, 128));
+  r.run(20);
+  TEST_ASSERT_EQUAL(64, r.drv.last(1)->dim);  // in both groups: 128 x 128
+  TEST_ASSERT_EQUAL(128, r.drv.last(2)->dim);
+  TEST_ASSERT_EQUAL(128, r.node.groupMaster(2));
+  TEST_ASSERT_FALSE(r.node.setGroupMaster(9, 0));
+  // Deleting a group drops its master
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[{"id":1,"name":"A","lights":[1]}]})", r.cfg, err));
+  r.node.applyConfig(r.cfg);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->dim);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+}
+
+int main(int, char **) {
+  UNITY_BEGIN();
+  RUN_TEST(test_config_round_trip_with_secrets);
+  RUN_TEST(test_public_json_hides_secrets);
+  RUN_TEST(test_blank_secrets_keep_their_value);
+  RUN_TEST(test_bad_config_rejected_and_unchanged);
+  RUN_TEST(test_next_free_address_fills_gaps);
+  RUN_TEST(test_reset_network_keeps_lights_and_key);
+  RUN_TEST(test_button_gestures);
+  RUN_TEST(test_nothing_sent_before_any_source);
+  RUN_TEST(test_sacn_drives_lights);
+  RUN_TEST(test_other_universe_and_out_of_order_ignored);
+  RUN_TEST(test_hold_last_look_when_source_stops);
+  RUN_TEST(test_artnet_dmx_and_poll);
+  RUN_TEST(test_artnet_disabled);
+  RUN_TEST(test_identify_overrides_then_releases);
+  RUN_TEST(test_identify_keeps_a_park);
+  RUN_TEST(test_blink_test_alternates_then_stops);
+  RUN_TEST(test_patch_edit_keeps_state);
+  RUN_TEST(test_removing_a_light_doesnt_shift_held_looks);
+  RUN_TEST(test_groups_round_trip_and_follow_lights);
+  RUN_TEST(test_group_masters_scale_their_lights);
+  return UNITY_END();
+}

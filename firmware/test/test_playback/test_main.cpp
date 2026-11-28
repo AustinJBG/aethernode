@@ -1,0 +1,416 @@
+// Standalone playback: live values, scenes and fades, cue list, record, release, and how playback
+// sits under the network in the merge.
+#include <unity.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "../fakes.h"
+#include "aether/config.h"
+#include "aether/node_core.h"
+#include "aether/playback.h"
+
+using namespace aether;
+
+void setUp() {}
+void tearDown() {}
+
+struct FakeDriver : OutputDriver {
+  std::vector<std::pair<uint16_t, FixtureValues>> sets;
+  bool begin() override { return true; }
+  void setFixture(uint16_t id, const FixtureValues &v) override { sets.push_back({id, v}); }
+  void tick() override {}
+  DriverStatus status() const override { return DriverStatus(); }
+  const FixtureValues *last(uint16_t id) const {
+    for (auto it = sets.rbegin(); it != sets.rend(); ++it)
+      if (it->first == id) return &it->second;
+    return nullptr;
+  }
+};
+
+static std::vector<uint8_t> e131(uint16_t universe, uint8_t priority, uint8_t seq, const std::vector<uint8_t> &slots) {
+  const size_t n = 126 + slots.size();
+  std::vector<uint8_t> p(n, 0);
+  auto put16 = [&](size_t at, uint16_t v) { p[at] = v >> 8, p[at + 1] = v & 0xff; };
+  auto put32 = [&](size_t at, uint32_t v) { put16(at, v >> 16), put16(at + 2, v & 0xffff); };
+  put16(0, 0x0010);
+  const char id[12] = {'A', 'S', 'C', '-', 'E', '1', '.', '1', '7', 0, 0, 0};
+  memcpy(&p[4], id, 12);
+  put16(16, static_cast<uint16_t>(0x7000 | (n - 16)));
+  put32(18, 4);
+  for (int i = 0; i < 16; i++) p[22 + i] = static_cast<uint8_t>(0xA0 + i);
+  put16(38, static_cast<uint16_t>(0x7000 | (n - 38)));
+  put32(40, 2);
+  strcpy(reinterpret_cast<char *>(&p[44]), "Onyx");
+  p[108] = priority;
+  p[111] = seq;
+  put16(113, universe);
+  put16(115, static_cast<uint16_t>(0x7000 | (n - 115)));
+  p[117] = 0x02;
+  p[118] = 0xa1;
+  put16(121, 1);
+  put16(123, static_cast<uint16_t>(slots.size() + 1));
+  memcpy(&p[126], slots.data(), slots.size());
+  return p;
+}
+
+static FixtureValues fv(uint8_t dim, uint8_t r, uint8_t g, uint8_t b, uint8_t w = 0) {
+  FixtureValues v;
+  v.dim = dim, v.r = r, v.g = g, v.b = b, v.w = w;
+  return v;
+}
+
+struct Rig {
+  FakeClock clock;
+  FakeDriver drv;
+  NodeCore node{drv, clock};
+  Show show;
+  Playback pb{clock, node.merger(), node.patch(), show};
+  NodeConfig cfg;
+  uint8_t ip[4] = {10, 0, 0, 5};
+  uint8_t seq = 0;
+  Rig() {
+    addLight(cfg, 1);
+    addLight(cfg, 2);
+    node.applyConfig(cfg);
+    node.merger().config().crossfadeMs = 0;
+  }
+  void run(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i += 10) {
+      pb.tick();
+      node.tick();
+      clock.ms += 10;
+    }
+  }
+  void sacn(std::vector<uint8_t> slots) {
+    auto p = e131(1, 100, ++seq, slots);
+    node.onUdp(5568, p.data(), p.size(), ip, nullptr, 0);
+  }
+  Scene &scene(uint16_t id, uint32_t fadeMs, FixtureValues a, FixtureValues b, FadeCurve c = FadeCurve::Linear) {
+    Scene s;
+    s.id = id;
+    s.name = "S" + std::to_string(id);
+    s.fadeMs = fadeMs;
+    s.curve = c;
+    s.lights = {{1, a}, {2, b}};
+    show.scenes.push_back(s);
+    return show.scenes.back();
+  }
+};
+
+void test_show_json_round_trip_and_checks() {
+  Show s;
+  Scene a;
+  a.id = 3, a.name = "Warm", a.fadeMs = 2500, a.lights = {{1, fv(255, 255, 120, 40)}};
+  s.scenes.push_back(a);
+  Cue c;
+  c.sceneId = 3, c.name = "Walk-in", c.delayMs = 1000, c.follow = true, c.followMs = 500;
+  s.lists[0].cues.push_back(c);
+  CueList l2;
+  l2.id = 4, l2.name = "Effects", l2.cues = {c};
+  s.lists.push_back(l2);
+  s.powerUpScene = 3;
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(showToJson(s), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, back.scenes.size());
+  TEST_ASSERT_EQUAL(2500, back.scenes[0].fadeMs);
+  TEST_ASSERT_EQUAL(120, back.scenes[0].lights[0].v.g);
+  TEST_ASSERT_EQUAL(2, back.lists.size());
+  TEST_ASSERT_EQUAL(-1, back.lists[0].cues[0].fadeMs);
+  TEST_ASSERT_EQUAL(1000, back.lists[0].cues[0].delayMs);
+  TEST_ASSERT_TRUE(back.lists[0].cues[0].follow);
+  TEST_ASSERT_EQUAL(4, back.lists[1].id);
+  TEST_ASSERT_EQUAL_STRING("Effects", back.lists[1].name.c_str());
+  TEST_ASSERT_EQUAL(1, back.lists[1].cues.size());
+  TEST_ASSERT_EQUAL(3, back.powerUpScene);
+  TEST_ASSERT_EQUAL(2, cueCount(back));
+
+  // Before 0.5.0 a show had one top-level cue list: it reads as list 1
+  Show old;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"cues":[{"scene":1},{"scene":1}]})", old, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, old.lists.size());
+  TEST_ASSERT_EQUAL(1, old.lists[0].id);
+  TEST_ASSERT_EQUAL_STRING("Main", old.lists[0].name.c_str());
+  TEST_ASSERT_EQUAL(2, old.lists[0].cues.size());
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson("{}", old, err), err.c_str());  // an empty show still has list 1
+  TEST_ASSERT_EQUAL(1, old.lists.size());
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":9}]})", old, err));                 // id 1-8
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":2},{"id":2}]})", old, err));        // twice
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[]})", old, err));                        // none
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":1,"cues":[{"scene":9}]}]})", old, err));
+
+  TEST_ASSERT_FALSE(showFromJson(R"({"cues":[{"scene":9}]})", back, err));             // no such scene
+  TEST_ASSERT_FALSE(showFromJson(R"({"powerUpScene":4})", back, err));                  // no such scene
+  TEST_ASSERT_FALSE(showFromJson(R"({"scenes":[{"id":1},{"id":1}]})", back, err));      // twice
+  TEST_ASSERT_FALSE(showFromJson(R"({"scenes":[{"id":1,"lights":[[1,300,0,0,0,0]]}]})", back, err));
+  TEST_ASSERT_FALSE(showFromJson(R"({"scenes":[{"id":1,"fade":-2}]})", back, err));
+  TEST_ASSERT_EQUAL(1, back.scenes.size());  // unchanged after errors
+}
+
+void test_live_value_drives_light() {
+  Rig r;
+  TEST_ASSERT_TRUE(r.pb.setLight(1, fv(255, 0, 255, 0)));
+  r.run(20);
+  TEST_ASSERT_NOT_NULL(r.drv.last(1));
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
+  TEST_ASSERT_NULL(r.drv.last(2));  // untouched light left alone
+  TEST_ASSERT_FALSE(r.pb.setLight(9, fv(255, 0, 0, 0)));
+}
+
+void test_scene_fades() {
+  Rig r;
+  r.scene(1, 1000, fv(200, 255, 0, 0), fv(100, 0, 0, 255));
+  TEST_ASSERT_TRUE(r.pb.goScene(1));
+  r.run(500);
+  const FixtureValues *a = r.drv.last(1);
+  TEST_ASSERT_NOT_NULL(a);
+  TEST_ASSERT_INT_WITHIN(15, 100, a->dim);  // about halfway from 0 to 200
+  TEST_ASSERT_TRUE(r.pb.fading());
+  r.run(600);
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);
+  TEST_ASSERT_FALSE(r.pb.fading());
+  // fade override: 0 = snap
+  r.scene(2, 5000, fv(10, 0, 0, 0), fv(10, 0, 0, 0));
+  r.pb.goScene(2, 0);
+  r.run(20);
+  TEST_ASSERT_EQUAL(10, r.drv.last(1)->dim);
+}
+
+void test_network_takes_over_and_gives_back() {
+  Rig r;
+  r.pb.setLight(1, fv(255, 0, 0, 255));
+  r.run(20);
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;  // Onyx: light 1 red
+  for (int i = 0; i < 5; i++) {
+    r.sacn(s);
+    r.run(100);
+  }
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->b);
+  r.run(3000);  // Onyx stops: playback (still running underneath) comes back
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
+}
+
+void test_release_holds_look_and_hands_back() {
+  Rig r;
+  r.pb.setLight(1, fv(255, 0, 255, 0));
+  r.run(20);
+  const size_t n = r.drv.sets.size();
+  r.pb.release();
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n, r.drv.sets.size());  // holds what it had
+}
+
+void test_cue_list_go_back_delay_follow() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  r.scene(2, 0, fv(255, 0, 255, 0), fv(255, 0, 255, 0));
+  r.scene(3, 0, fv(255, 0, 0, 255), fv(255, 0, 0, 255));
+  Cue c1, c2, c3;
+  c1.sceneId = 1;
+  c2.sceneId = 2, c2.delayMs = 500;
+  c3.sceneId = 3;
+  c2.follow = true, c2.followMs = 300;  // cue 2 runs cue 3 by itself
+  r.show.lists[0].cues = {c1, c2, c3};
+
+  TEST_ASSERT_TRUE(r.pb.cueGo());
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue());
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+
+  r.pb.cueGo();  // cue 2 waits 500 ms
+  r.run(300);
+  TEST_ASSERT_TRUE(r.pb.cueWaiting());
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  r.run(300);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
+  r.run(400);  // follow: cue 3 after 300 ms
+  TEST_ASSERT_EQUAL(2, r.pb.currentCue());
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  TEST_ASSERT_FALSE(r.pb.cueGo());  // end of the list
+
+  TEST_ASSERT_TRUE(r.pb.cueBack());
+  r.run(1000);  // going back doesn't follow forward again
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue());
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
+  TEST_ASSERT_TRUE(r.pb.cueGoTo(0));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_FALSE(r.pb.cueBack());
+}
+
+void test_cue_lists_run_independently() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(0, 0, 0, 0));    // light 1 red
+  r.scene(2, 0, fv(0, 0, 0, 0), fv(255, 0, 0, 255));    // light 2 blue
+  r.scene(3, 0, fv(255, 0, 255, 0), fv(0, 0, 0, 0));    // light 1 green
+  Cue a, b, c;
+  a.sceneId = 1, b.sceneId = 2, c.sceneId = 3;
+  a.follow = true, a.followMs = 200;  // list 1 runs cue 2 by itself
+  r.show.lists[0].cues = {a, c};
+  CueList l2;
+  l2.id = 2, l2.name = "Side", l2.cues = {b};
+  r.show.lists.push_back(l2);
+
+  TEST_ASSERT_TRUE(r.pb.cueGo(1));
+  TEST_ASSERT_TRUE(r.pb.cueGo(2));
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(2));
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);
+  r.run(300);  // list 1 follows on, list 2 stays
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(2));
+  TEST_ASSERT_FALSE(r.pb.cueGo(2));  // end of list 2
+  TEST_ASSERT_FALSE(r.pb.cueGo(3));  // no list 3
+  TEST_ASSERT_FALSE(r.pb.cueGo(0));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(3));
+  r.pb.release();
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(2));
+}
+
+void test_schedule() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  r.scene(2, 0, fv(255, 0, 0, 255), fv(255, 0, 0, 255));
+  Cue c;
+  c.sceneId = 2;
+  r.show.lists[0].cues = {c};
+  ScheduleEvent doors, list, off, weekend;
+  doors.minute = 18 * 60 + 30, doors.look = 1;
+  list.minute = 19 * 60, list.act = ScheduleEvent::Do::Go, list.list = 1;
+  off.minute = 23 * 60, off.act = ScheduleEvent::Do::Release;
+  weekend.minute = 18 * 60 + 30, weekend.look = 2, weekend.days = 0x41;  // Sunday and Saturday
+  r.show.schedule = {doors, list, off, weekend};
+
+  TEST_ASSERT_TRUE(scheduleDue(doors, 3, 18 * 60 + 30));
+  TEST_ASSERT_FALSE(scheduleDue(doors, 3, 18 * 60 + 31));
+  TEST_ASSERT_FALSE(scheduleDue(weekend, 3, 18 * 60 + 30));  // Wednesday
+  TEST_ASSERT_TRUE(scheduleDue(weekend, 6, 18 * 60 + 30));   // Saturday
+  ScheduleEvent offEv = doors;
+  offEv.on = false;
+  TEST_ASSERT_FALSE(scheduleDue(offEv, 3, 18 * 60 + 30));
+
+  // Wednesday 18:30: doors only, once per minute however often it's called
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 18 * 60 + 30));
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + 30));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 19 * 60));  // GO cue list 1
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 23 * 60));  // release
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(1));
+  // Same minute the next week runs again (a different day key)
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(107, 3, 18 * 60 + 30));
+  // Saturday 18:30: both doors and weekend
+  TEST_ASSERT_EQUAL(2, r.pb.runSchedule(110, 6, 18 * 60 + 30));
+
+  // JSON round trip and checks
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(showToJson(r.show), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(4, back.schedule.size());
+  TEST_ASSERT_EQUAL(18 * 60 + 30, back.schedule[0].minute);
+  TEST_ASSERT_TRUE(back.schedule[1].act == ScheduleEvent::Do::Go);
+  TEST_ASSERT_TRUE(back.schedule[2].act == ScheduleEvent::Do::Release);
+  TEST_ASSERT_EQUAL(0x41, back.schedule[3].days);
+  TEST_ASSERT_EQUAL(2, back.schedule[3].look);
+  const char *bad[] = {
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"24:00","look":1}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"7","look":1}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","look":2}]})",     // no look 2
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","do":"go","list":3}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","do":"dance"}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","look":1,"days":200}]})",
+  };
+  for (const char *b : bad) TEST_ASSERT_FALSE_MESSAGE(showFromJson(b, back, err), b);
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"schedule":[{"time":"7:05","look":1}]})", back, err), err.c_str());
+  TEST_ASSERT_EQUAL(7 * 60 + 5, back.schedule[0].minute);
+
+  // Deleting a look drops its events
+  TEST_ASSERT_TRUE(r.pb.deleteScene(1));
+  TEST_ASSERT_EQUAL(3, r.show.schedule.size());
+}
+
+void test_record_captures_output() {
+  Rig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 10, s[2] = 20, s[3] = 30;  // from Onyx
+  s[5] = 128, s[9] = 200;
+  r.sacn(s);
+  r.run(20);
+  const uint16_t id = r.pb.record("From Onyx", 1500);
+  TEST_ASSERT_EQUAL(1, id);
+  const Scene *sc = findScene(r.show, id);
+  TEST_ASSERT_NOT_NULL(sc);
+  TEST_ASSERT_EQUAL(2, sc->lights.size());
+  TEST_ASSERT_EQUAL(20, sc->lights[0].v.g);
+  TEST_ASSERT_EQUAL(200, sc->lights[1].v.w);
+  TEST_ASSERT_EQUAL(1500, sc->fadeMs);
+  TEST_ASSERT_EQUAL(id, r.pb.record("", 1000, id));  // record over it
+  TEST_ASSERT_EQUAL_STRING("From Onyx", findScene(r.show, id)->name.c_str());
+  TEST_ASSERT_EQUAL(1, r.show.scenes.size());
+}
+
+void test_delete_scene_removes_its_cues() {
+  Rig r;
+  r.scene(1, 0, fv(1, 0, 0, 0), fv(1, 0, 0, 0));
+  r.scene(2, 0, fv(2, 0, 0, 0), fv(2, 0, 0, 0));
+  Cue a, b;
+  a.sceneId = 1, b.sceneId = 2;
+  r.show.lists[0].cues = {a, b, a};
+  CueList l2;
+  l2.id = 2, l2.cues = {a};
+  r.show.lists.push_back(l2);
+  r.show.powerUpScene = 1;
+  TEST_ASSERT_TRUE(r.pb.deleteScene(1));
+  TEST_ASSERT_EQUAL(1, r.show.lists[0].cues.size());
+  TEST_ASSERT_EQUAL(0, r.show.lists[1].cues.size());
+  TEST_ASSERT_EQUAL(0, r.show.powerUpScene);
+  TEST_ASSERT_FALSE(r.pb.deleteScene(1));
+}
+
+void test_master_and_park() {
+  Rig r;
+  r.pb.setLight(1, fv(200, 255, 0, 0));
+  r.run(20);
+  r.node.merger().setGrandMaster(128);
+  r.run(20);
+  TEST_ASSERT_INT_WITHIN(2, 100, r.drv.last(1)->dim);
+  r.node.merger().setGrandMaster(255);
+  TEST_ASSERT_TRUE(r.node.park(1, fv(255, 0, 0, 0, 255)));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  r.pb.setLight(1, fv(255, 0, 255, 0));  // playback changes underneath a park: no effect
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  TEST_ASSERT_TRUE(r.node.unpark(1));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
+}
+
+int main(int, char **) {
+  UNITY_BEGIN();
+  RUN_TEST(test_show_json_round_trip_and_checks);
+  RUN_TEST(test_live_value_drives_light);
+  RUN_TEST(test_scene_fades);
+  RUN_TEST(test_network_takes_over_and_gives_back);
+  RUN_TEST(test_release_holds_look_and_hands_back);
+  RUN_TEST(test_cue_list_go_back_delay_follow);
+  RUN_TEST(test_cue_lists_run_independently);
+  RUN_TEST(test_schedule);
+  RUN_TEST(test_record_captures_output);
+  RUN_TEST(test_delete_scene_removes_its_cues);
+  RUN_TEST(test_master_and_park);
+  return UNITY_END();
+}

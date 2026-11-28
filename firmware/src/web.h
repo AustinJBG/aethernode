@@ -1,0 +1,61 @@
+// Control page and HTTP API, served by the node itself (no internet needed).
+//
+// Setup:     GET /, GET /api/status, GET|POST /api/config, POST /api/pairing {"on":true},
+//            POST /api/reboot, GET /api/wifi/scan, GET /api/token, POST /api/token/new
+// Playback (SPEC "API for Companion"); values as query args (?dim=255&fade=2) or a JSON body:
+//   POST /api/scene/{id}/go?fade=2      recall a scene (fade in seconds; default the scene's)
+//   POST /api/cue/go, /api/cue/back     cue list GO / BACK; /api/cue/{n}/go jumps to cue n (1-based)
+//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade
+//   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
+//   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
+//   POST /api/release                   playback and parks hand back to the network
+//   POST /api/identify/{id}             flash for 5 s (ms=..., stop=1)
+//   POST /api/group/{id}/master?value=  group submaster 0-1
+//   POST /api/effect {type,target,period,size,spread}, POST /api/effect/{id|all}/stop
+//   POST /api/list/{id}/go, /back, /cue/{n}/go   cue list id (/api/cue/... is list 1, or ?list=)
+// OSC on UDP (default 8000): see aether/osc.h
+// Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
+//            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
+// With an admin password set, every POST needs it (basic auth, user "admin") or the API token
+// (?token=... or "Authorization: Bearer ...").
+#pragma once
+
+#include <functional>
+
+#include "aether/brmesh_driver.h"
+#include "aether/config.h"
+#include "aether/node_core.h"
+#include "aether/pairing.h"
+#include "aether/playback.h"
+#include "net.h"
+#include "settings_store.h"
+#include "show_store.h"
+
+namespace aether {
+
+struct WebContext {
+  NodeConfig *cfg;
+  SettingsStore *store;
+  NodeCore *node;
+  BrMeshDriver *drv;
+  Pairing *pairing;
+  Net *net;
+  Playback *playback;
+  Show *show;
+  ShowStore *showStore;
+  const uint32_t *configVersion;  // bumped on every settings change, so open pages reload them
+  std::function<void(bool)> setPairingMode;
+  std::function<bool()> pairingMode;
+  std::function<uint32_t()> pairingSecondsLeft;
+  std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving
+};
+
+class Web {
+ public:
+  void begin(const WebContext &ctx);
+  void loop();
+  // An OSC packet from the network (see aether/osc.h)
+  void onOsc(const uint8_t *buf, size_t len);
+};
+
+}  // namespace aether

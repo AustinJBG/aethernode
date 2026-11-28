@@ -1,0 +1,87 @@
+# Builds the firmware and runs the native (no-hardware) tests on every push and pull request,
+# and scans for committed secrets. Runs on AG's self-hosted Unraid runner, so nothing runs on the
+# dev PC.
+#
+# NOTE: runners are registered per repository on a personal account. Until a runner with the
+# "unraid" label is registered for THIS repo (Settings -> Actions -> Runners), jobs wait in the
+# queue. To use GitHub's hosted runners instead, change runs-on to ubuntu-latest.
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One self-hosted runner: a new push cancels the branch's older run instead of queueing behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The runner keeps ~/.platformio (toolchains, ~400 MB) on an Unraid volume, so it's
+      # downloaded once rather than on every run.
+      - run: pip install --upgrade platformio
+
+      # The native tests compile with the host's g++
+      - name: Check host compiler
+        run: g++ --version || { echo "::error::The runner needs g++ (build-essential) for the native tests"; exit 1; }
+
+      - name: Native tests
+        run: pio test -e native
+
+      # CI has no config/lights.local.json, so this builds with no mesh key (as intended)
+      - name: Build esp32dev
+        run: pio run -e esp32dev
+
+      - name: Build wt32-eth01
+        run: pio run -e wt32-eth01
+
+  changelog:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # changelog.json matches version.h, and CHANGELOG.md was regenerated
+      - run: node scripts/changelog-md.mjs --check
+
+  secrets:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 10
+    # gitleaks-action lists the PR's commits to know what to scan
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The runner container's /tmp survives between jobs, and gitleaks-action refuses to download
+      # over a file left by an earlier run
+      - run: rm -rf /tmp/gitleaks.tmp /tmp/gitleaks-*
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The report artifact upload assumes the workspace is under $HOME, which isn't true on
+          # this runner (HOME=/root, workspace /_work). Findings still fail the job and show in
+          # the log and job summary.
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"

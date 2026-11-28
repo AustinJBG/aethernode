@@ -1,0 +1,349 @@
+// Merge engine: priority, LTP/HTP, per-address priority, timeout, crossfade, hold last look,
+// park, grand master and blackout.
+#include <unity.h>
+
+#include <vector>
+
+#include "../fakes.h"
+#include "aether/merge.h"
+#include "aether/patch.h"
+
+using namespace aether;
+
+void setUp() {}
+void tearDown() {}
+
+static SourceId cid(uint8_t n) {
+  SourceId s;
+  s.bytes[0] = 'C';
+  s.bytes[1] = n;
+  return s;
+}
+
+struct Rig {
+  FakeClock clock;
+  Patch patch;
+  Merger merger{clock, patch};
+  std::vector<uint8_t> u = std::vector<uint8_t>(512, 0);
+  Rig() {
+    patch.autoAddress({1, 2}, 1, 1, Personality::Ch5);
+    merger.config().crossfadeMs = 0;  // snap unless a test wants a crossfade
+    merger.resize();
+  }
+  // fixture 0 = channels 1-5, fixture 1 = 6-10
+  void set(size_t fixture, uint8_t dim, uint8_t r, uint8_t g = 0, uint8_t b = 0) {
+    u[fixture * 5] = dim, u[fixture * 5 + 1] = r, u[fixture * 5 + 2] = g, u[fixture * 5 + 3] = b;
+  }
+  void sacn(uint8_t who, uint8_t prio, const char *name = "src") {
+    merger.onUniverse(cid(who), SourceKind::Sacn, name, 1, prio, u.data(), u.size());
+  }
+  void step(uint32_t ms) {
+    clock.ms += ms;
+    merger.tick();
+  }
+  const FixtureValues &out(size_t f) const { return merger.output(f); }
+};
+
+void test_highest_priority_wins_per_fixture() {
+  Rig r;
+  r.set(0, 255, 10);
+  r.sacn(1, 100, "onyx");
+  r.set(0, 255, 20);
+  r.sacn(2, 120, "app");
+  r.step(1);
+  TEST_ASSERT_EQUAL(20, r.out(0).r);
+  TEST_ASSERT_EQUAL_STRING("app", r.merger.controller(0));
+}
+
+void test_ltp_at_equal_priority() {
+  Rig r;
+  r.set(0, 255, 10);
+  r.sacn(1, 100, "a");
+  r.step(10);
+  r.set(0, 255, 30);
+  r.sacn(2, 100, "b");  // changed more recently
+  r.step(10);
+  TEST_ASSERT_EQUAL(30, r.out(0).r);
+  r.set(0, 255, 10);  // a resends the same values: not a change, b keeps control
+  r.sacn(1, 100, "a");
+  r.step(10);
+  TEST_ASSERT_EQUAL_STRING("b", r.merger.controller(0));
+  r.set(0, 255, 50);  // a changes: a wins
+  r.sacn(1, 100, "a");
+  r.step(10);
+  TEST_ASSERT_EQUAL(50, r.out(0).r);
+}
+
+void test_htp_dimmer_option() {
+  Rig r;
+  r.merger.config().htpDimmer = true;
+  r.set(0, 200, 10);
+  r.sacn(1, 100);
+  r.step(10);
+  r.set(0, 50, 99);
+  r.sacn(2, 100);
+  r.step(10);
+  TEST_ASSERT_EQUAL(200, r.out(0).dim);  // highest dimmer
+  TEST_ASSERT_EQUAL(99, r.out(0).r);     // colour from the latest change
+}
+
+void test_timeout_falls_through_then_holds() {
+  Rig r;
+  r.set(0, 255, 10);
+  r.sacn(1, 100, "low");
+  r.set(0, 255, 20);
+  r.sacn(2, 150, "high");
+  r.step(1);
+  TEST_ASSERT_EQUAL(20, r.out(0).r);
+  // high goes silent; low keeps sending
+  for (int i = 0; i < 30; i++) {
+    r.set(0, 255, 10);
+    r.sacn(1, 100, "low");
+    r.step(100);
+  }
+  TEST_ASSERT_EQUAL(10, r.out(0).r);
+  TEST_ASSERT_EQUAL_STRING("low", r.merger.controller(0));
+  // everyone silent: hold the last look
+  r.step(3000);
+  TEST_ASSERT_EQUAL(10, r.out(0).r);
+  TEST_ASSERT_EQUAL(255, r.out(0).dim);
+  TEST_ASSERT_EQUAL_STRING("", r.merger.controller(0));
+  TEST_ASSERT_EQUAL(0, r.merger.activeSources());
+}
+
+void test_stream_terminated_drops_at_once() {
+  Rig r;
+  r.set(0, 255, 10);
+  r.sacn(1, 100);
+  r.set(0, 255, 20);
+  r.sacn(2, 150);
+  r.step(1);
+  r.merger.onTerminated(cid(2));
+  r.step(1);
+  TEST_ASSERT_EQUAL(10, r.out(0).r);
+}
+
+void test_crossfade_on_handover() {
+  Rig r;
+  r.merger.config().crossfadeMs = 1000;
+  r.set(0, 255, 0);
+  r.sacn(1, 100);
+  r.step(1000);  // first control fades up from the power-up state
+  r.step(1);
+  TEST_ASSERT_EQUAL(0, r.out(0).r);
+  r.set(0, 255, 200);
+  r.sacn(2, 150);
+  r.step(1);    // takeover starts the crossfade
+  r.step(500);  // halfway
+  TEST_ASSERT_TRUE(r.out(0).r > 80 && r.out(0).r < 120);
+  r.sacn(2, 150);
+  r.step(600);
+  TEST_ASSERT_EQUAL(200, r.out(0).r);
+}
+
+void test_park_snaps_and_release_crossfades() {
+  // A local source taking over by its own change snaps (it has its own fades); falling back to
+  // the console after it's released crossfades
+  Rig r;
+  r.merger.config().crossfadeMs = 1000;
+  r.set(0, 255, 0);
+  r.sacn(1, 100);
+  r.step(1100);
+  FixtureValues red;
+  red.dim = 255, red.r = 200;
+  r.merger.setDirect(SourceKind::Park, 0, red);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.out(0).r);  // at once
+  r.merger.releaseDirect(SourceKind::Park, 0);
+  r.sacn(1, 100);
+  r.step(1);    // the console takes back over: crossfade starts
+  r.step(500);
+  TEST_ASSERT_TRUE(r.out(0).r > 80 && r.out(0).r < 120);  // halfway back
+  r.sacn(1, 100);
+  r.step(600);
+  TEST_ASSERT_EQUAL(0, r.out(0).r);
+}
+
+void test_merged_is_before_grand_master() {
+  Rig r;
+  r.set(0, 200, 10);
+  r.sacn(1, 100);
+  r.merger.setGrandMaster(128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(0).dim);
+  TEST_ASSERT_EQUAL(100, r.out(0).dim);
+}
+
+void test_per_address_priority() {
+  Rig r;
+  std::vector<uint8_t> pap(512, 0);
+  pap[0] = 0;    // fixture 0: source 2 not controlling it
+  pap[5] = 180;  // fixture 1: source 2 at 180
+  r.merger.onPerAddressPriority(cid(2), 1, pap.data(), pap.size());
+  r.set(0, 255, 1);
+  r.set(1, 255, 1);
+  r.sacn(1, 100, "base");
+  r.set(0, 255, 2);
+  r.set(1, 255, 2);
+  r.sacn(2, 100, "pap");
+  r.step(1);
+  TEST_ASSERT_EQUAL(1, r.out(0).r);  // pap source ignored here (priority 0)
+  TEST_ASSERT_EQUAL(2, r.out(1).r);  // and wins here (180 > 100)
+}
+
+void test_park_overrides_and_master_after_merge() {
+  Rig r;
+  r.set(0, 255, 10);
+  r.sacn(1, 200);
+  FixtureValues park{255, 0, 0, 255, 0};
+  r.merger.setDirect(SourceKind::Park, 0, park);
+  r.step(1);
+  TEST_ASSERT_EQUAL(255, r.out(0).b);
+  TEST_ASSERT_TRUE(r.merger.parked(0));
+  r.merger.setGrandMaster(128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(128, r.out(0).dim);  // master covers park too
+  r.merger.setBlackout(true);
+  r.step(1);
+  TEST_ASSERT_EQUAL(0, r.out(0).dim);
+  r.merger.setBlackout(false);
+  r.merger.releaseDirect(SourceKind::Park, 0);
+  r.sacn(1, 200);
+  r.step(1);
+  TEST_ASSERT_EQUAL(10, r.out(0).r);
+  TEST_ASSERT_FALSE(r.merger.parked(0));
+}
+
+void test_playback_below_network_and_no_timeout() {
+  Rig r;
+  FixtureValues look{255, 7, 0, 0, 0};
+  r.merger.setDirect(SourceKind::Playback, 0, look);
+  r.step(10000);  // playback never times out
+  TEST_ASSERT_EQUAL(7, r.out(0).r);
+  r.set(0, 255, 99);
+  r.sacn(1, 100);
+  r.step(1);
+  TEST_ASSERT_EQUAL(99, r.out(0).r);  // console takes over as soon as it sends
+  r.step(3000);                       // console stops: back to playback
+  TEST_ASSERT_EQUAL(7, r.out(0).r);
+}
+
+void test_artnet_uses_configured_priority() {
+  Rig r;
+  r.set(0, 255, 5);
+  const uint8_t ip[4] = {10, 0, 0, 9};
+  r.merger.onUniverse(SourceId::fromIp(ip), SourceKind::ArtNet, "artnet", 1, 0, r.u.data(), r.u.size());
+  r.set(0, 255, 6);
+  r.sacn(1, 90);
+  r.step(1);
+  TEST_ASSERT_EQUAL(5, r.out(0).r);  // Art-Net at 100 beats sACN at 90
+}
+
+void test_source_limit() {
+  Rig r;
+  for (uint8_t i = 0; i < Merger::kMaxSources + 3; i++) {
+    r.set(0, 255, i);
+    r.sacn(i, 100);
+  }
+  r.step(1);
+  TEST_ASSERT_EQUAL(Merger::kMaxSources, r.merger.activeSources());
+}
+
+void test_submaster_and_effects_after_merge() {
+  Rig r;
+  r.set(0, 200, 10);
+  r.set(1, 200, 20);
+  r.sacn(1, 100);
+  r.merger.setSubmaster(0, 128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(0).dim);
+  TEST_ASSERT_EQUAL(100, r.out(0).dim);  // 200 x 128/255
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+  r.merger.setGrandMaster(128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(50, r.out(0).dim);  // both masters
+  r.merger.setGrandMaster(255);
+  r.merger.setSubmaster(0, 255);
+  // A strobe on light 2 (fixture 1): on for the first half of each 1 s cycle, off for the second
+  Effects fx;
+  EffectSpec sp;
+  sp.type = EffectType::Strobe;
+  sp.lights = {2};
+  sp.periodMs = 1000;
+  TEST_ASSERT_NOT_EQUAL(0, fx.start(sp, r.clock.ms));
+  r.merger.setEffects(&fx);
+  r.step(100);
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+  r.step(500);
+  TEST_ASSERT_EQUAL(0, r.out(1).dim);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(1).dim);  // the look underneath is untouched
+  TEST_ASSERT_EQUAL(200, r.out(0).dim);            // light 1 isn't in it
+  fx.stopAll();
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+}
+
+void test_effect_shapes() {
+  Effects fx;
+  EffectSpec sp;
+  sp.lights = {1, 2};
+  sp.periodMs = 1000;
+  sp.type = EffectType::Chase;  // light 1 lit for the first half, light 2 for the second
+  fx.start(sp, 0);
+  FixtureValues a, b;
+  a.dim = b.dim = 255;
+  fx.apply(1, a, 100);
+  fx.apply(2, b, 100);
+  TEST_ASSERT_EQUAL(255, a.dim);
+  TEST_ASSERT_EQUAL(0, b.dim);
+  a.dim = b.dim = 255;
+  fx.apply(1, a, 700);
+  fx.apply(2, b, 700);
+  TEST_ASSERT_EQUAL(0, a.dim);
+  TEST_ASSERT_EQUAL(255, b.dim);
+  fx.stopAll();
+  sp.type = EffectType::Breathe;
+  sp.lights = {1};
+  sp.size = 255;
+  fx.start(sp, 0);
+  FixtureValues c;
+  c.dim = 255;
+  fx.apply(1, c, 0);
+  TEST_ASSERT_EQUAL(0, c.dim);  // starts low
+  c.dim = 255;
+  fx.apply(1, c, 500);
+  TEST_ASSERT_EQUAL(255, c.dim);  // peak at half a cycle
+  fx.stopAll();
+  sp.type = EffectType::Rainbow;
+  fx.start(sp, 0);
+  FixtureValues d;
+  d.dim = 255;
+  fx.apply(1, d, 0);
+  TEST_ASSERT_EQUAL(255, d.r);
+  TEST_ASSERT_EQUAL(0, d.b);
+  EffectType t;
+  TEST_ASSERT_TRUE(parseEffect("flicker", t));
+  TEST_ASSERT_FALSE(parseEffect("wobble", t));
+  for (int i = 0; i < 8; i++) fx.start(sp, 0);
+  TEST_ASSERT_EQUAL(0, fx.start(sp, 0));  // eight at most
+}
+
+int main(int, char **) {
+  UNITY_BEGIN();
+  RUN_TEST(test_highest_priority_wins_per_fixture);
+  RUN_TEST(test_ltp_at_equal_priority);
+  RUN_TEST(test_htp_dimmer_option);
+  RUN_TEST(test_timeout_falls_through_then_holds);
+  RUN_TEST(test_stream_terminated_drops_at_once);
+  RUN_TEST(test_crossfade_on_handover);
+  RUN_TEST(test_park_snaps_and_release_crossfades);
+  RUN_TEST(test_merged_is_before_grand_master);
+  RUN_TEST(test_per_address_priority);
+  RUN_TEST(test_park_overrides_and_master_after_merge);
+  RUN_TEST(test_playback_below_network_and_no_timeout);
+  RUN_TEST(test_artnet_uses_configured_priority);
+  RUN_TEST(test_source_limit);
+  RUN_TEST(test_submaster_and_effects_after_merge);
+  RUN_TEST(test_effect_shapes);
+  return UNITY_END();
+}

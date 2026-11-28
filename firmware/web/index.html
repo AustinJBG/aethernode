@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c0d10">
+<title>AetherNode</title>
+<style>
+/* ---- themes: a background (data-base) and an accent (data-accent) on <html>, saved in this browser ---- */
+:root{color-scheme:dark;--bg:#0c0d10;--p1:#14161a;--p2:#1a1d22;--p3:#22262c;--line:#262a31;--line2:#343a43;--ink:#e8eaed;--mute:#9298a2;--faint:#666c76;
+--ok:#3ecf8e;--info:#5b8def;--warn:#ff8a3d;--bad:#ff5d5d;--track:linear-gradient(90deg,#2b2f36,#cfd3da);--shadow:0 12px 40px #000b;--r:12px;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--acc:#5b8cff;--acc-ink:#fff}
+[data-base=black]{--bg:#000;--p1:#0b0c0e;--p2:#121418;--p3:#1a1d22;--line:#1e2126;--line2:#2b3038}
+[data-base=light]{color-scheme:light;--bg:#eef0f3;--p1:#fff;--p2:#f5f6f8;--p3:#e9ecf0;--line:#e0e3e8;--line2:#cdd2da;--ink:#15181d;--mute:#576070;--faint:#8a909b;
+--ok:#11a36a;--info:#3b6fe0;--warn:#e0690f;--bad:#dc3b3b;--track:linear-gradient(90deg,#d4d8de,#4a515d);--shadow:0 12px 40px #0002}
+[data-accent=blue]{--acc:#5b8cff;--acc-ink:#fff}[data-accent=cyan]{--acc:#22c3e6;--acc-ink:#03222a}[data-accent=teal]{--acc:#2dd4a7;--acc-ink:#032a1f}
+[data-accent=violet]{--acc:#9d7cff;--acc-ink:#fff}[data-accent=pink]{--acc:#f472b6;--acc-ink:#2d0618}[data-accent=red]{--acc:#ff5f5f;--acc-ink:#2a0505}
+[data-accent=amber]{--acc:#ffb020;--acc-ink:#1a1200}[data-accent=green]{--acc:#5ad45a;--acc-ink:#062006}
+[data-base=light][data-accent=cyan]{--acc:#0ea5c9}[data-base=light][data-accent=teal]{--acc:#10a984;--acc-ink:#fff}[data-base=light][data-accent=amber]{--acc:#e59700}[data-base=light][data-accent=green]{--acc:#2ea043;--acc-ink:#fff}
+:root{--acc2:color-mix(in srgb,var(--acc) 16%,transparent);--acc3:color-mix(in srgb,var(--acc) 45%,transparent)}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+/* ---- header ---- */
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:10px clamp(12px,2vw,24px);background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.brand{display:flex;flex-direction:column;line-height:1.1}.brand small{font:600 10px var(--mono);letter-spacing:.18em;color:var(--acc)}.brand b{font-size:16px;font-weight:600}
+nav{display:flex;gap:2px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow-x:auto}
+nav button{border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500}
+nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
+#flags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
+#ver{border:1px solid var(--line);background:var(--p1);border-radius:8px;padding:5px 10px;color:var(--mute);cursor:pointer;font:500 12px var(--mono)}#ver:hover{color:var(--ink);border-color:var(--line2)}
+/* ---- chips and tags ---- */
+.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:6px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
+.chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;display:none}.chip.dot::before{display:block}
+.chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+.chip.acc{color:var(--acc);border-color:var(--acc3)}.chip.bad{background:var(--bad);border-color:var(--bad);color:#160606}
+/* ---- layout ---- */
+main{padding:18px clamp(12px,2vw,24px) 80px;max-width:1800px;margin:0 auto}.tab{display:none}.tab.on{display:block}
+.pn{background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin:0 0 14px}
+.ph{display:flex;align-items:center;gap:8px;margin:0 0 14px;min-height:28px;flex-wrap:wrap}.ph h2{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:0}.ph .sp,.sp{flex:1}
+.cols{columns:3 360px;column-gap:14px}.cols>.pn{break-inside:avoid;width:100%;display:inline-block}
+.bar-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}.bar-h h2{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);margin:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+.acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px}.fields label.f{margin-top:0}.fields input,.fields select{width:100%}
+.tips{font-size:12.5px;color:var(--faint);margin:12px 0 0;line-height:1.5}.tips b{color:var(--mute);font-weight:500}
+.mute{color:var(--mute)}.faint{color:var(--faint)}.ok{color:var(--ok)}.warn{color:var(--warn)}.small{font-size:12px}
+.box{margin-top:12px;padding:11px 13px;border-radius:10px;background:var(--acc2);border:1px solid var(--acc3);font-size:13.5px}
+/* ---- form controls ---- */
+label.f{display:block;margin:12px 0 5px;color:var(--mute);font-size:12px;font-weight:500}.pn>label.f:first-of-type{margin-top:0}
+label.ck{display:flex;align-items:center;gap:9px;margin:9px 0;color:var(--ink);cursor:pointer}
+input[type=text],input[type=password],input[type=number],select{background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none;min-width:0;height:38px;transition:border-color .12s,box-shadow .12s}
+input[type=text],input[type=password],select.w{width:100%}input:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc2)}
+input[type=number]{font-family:var(--mono);font-variant-numeric:tabular-nums}
+input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px}
+input[type=file]{color:var(--mute);font-size:13px;min-width:0;max-width:100%}
+input[type=file]::file-selector-button{font:500 13px system-ui;color:var(--ink);background:var(--p2);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;margin-right:10px;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:var(--p3)}
+input[type=color]{width:64px;height:38px;padding:3px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}input[type=color]::-moz-color-swatch{border:0;border-radius:5px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line2);background:var(--p2);border-radius:8px;padding:0 14px;height:38px;cursor:pointer;font-weight:500;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+.btn:hover:not(:disabled){background:var(--p3);border-color:color-mix(in srgb,var(--line2),var(--ink) 18%)}.btn:disabled{opacity:.4;cursor:default}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}.btn.pri:hover:not(:disabled){background:color-mix(in srgb,var(--acc),#fff 14%);border-color:color-mix(in srgb,var(--acc),#fff 14%)}
+.btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.bad:hover:not(:disabled){background:color-mix(in srgb,var(--bad) 12%,var(--p2))}
+.btn.lit{background:var(--bad);border-color:var(--bad);color:#1a0505}
+.btn.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}.btn.ghost{background:none;border-color:transparent;color:var(--mute)}.btn.ghost:hover:not(:disabled){color:var(--ink);background:var(--p2)}
+.seg{display:inline-flex;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:2px;height:32px}.seg button{border:0;background:none;padding:0 11px;border-radius:6px;color:var(--mute);cursor:pointer;font:500 12px system-ui}
+.seg button:hover{color:var(--ink)}.seg button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
+table{width:100%;border-collapse:collapse}th{font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+td input[type=text]{max-width:300px}
+.tw{overflow-x:auto;margin:0 -8px}.empty{color:var(--faint);padding:22px 4px;text-align:center}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:28px;flex:1;min-width:80px;cursor:pointer;--t:var(--track)}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--t);border:1px solid #00000030}
+input[type=range]::-moz-range-track{height:8px;border-radius:5px;background:var(--t)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:#f4f5f7;border:2px solid var(--bg);box-shadow:0 1px 4px #0008}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#f4f5f7;border:2px solid var(--bg)}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px var(--acc3)}
+input[type=range]:disabled{opacity:.35;cursor:default}
+/* ---- live: programmer and fixtures ---- */
+.enc{display:grid;grid-template-columns:74px 1fr 62px auto;gap:8px;align-items:center;padding:3px 0}
+.enc .l{font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.enc input[type=number]{width:62px;height:34px;padding:6px;text-align:right;-moz-appearance:textfield}
+.enc input::-webkit-inner-spin-button{display:none}.enc .pm{display:flex;gap:3px}.enc .pm .btn{width:28px;padding:0}
+.enc.dim input[type=range]{--t:linear-gradient(90deg,#111,#fff)}.enc.r input[type=range]{--t:linear-gradient(90deg,#1a0a0a,#ff3b3b)}
+.enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}
+.enc.gm input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
+.live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
+.rail{position:sticky;top:76px}
+@media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
+.gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
+.sel-n{font:600 12px var(--mono);color:var(--acc)}
+.sw{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.sw button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;font:700 10px var(--mono);color:#3a2a00}
+.sw button:hover:not(:disabled){transform:scale(1.08);border-color:var(--ink)}.sw button:disabled{opacity:.35;cursor:default}
+.prog-a{display:grid;grid-template-columns:1fr 1fr 92px 1fr;gap:8px;margin-top:12px}.prog-a select{width:100%}
+.subs .enc{grid-template-columns:minmax(60px,110px) 1fr 44px}.subs .enc .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)}
+.subs .enc b{font:600 13px var(--mono);text-align:right}
+.fxl{display:flex;flex-direction:column;gap:6px;margin-top:12px}.fxl div{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--p2)}
+.fxl b{text-transform:capitalize}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
+.fx:hover{border-color:var(--line2)}.fx:active{transform:scale(.985)}
+.fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}
+.fx.parked{background:repeating-linear-gradient(135deg,var(--p1) 0 10px,color-mix(in srgb,var(--warn) 7%,var(--p1)) 10px 20px)}
+.fx-h{display:flex;align-items:center;justify-content:space-between;gap:6px}.fx-id{font:700 13px var(--mono);color:var(--mute)}.fx.sel .fx-id{color:var(--acc)}
+.st{font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:4px;color:var(--faint);border:1px solid var(--line2)}
+.st.console{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}.st.local{color:var(--info);border-color:color-mix(in srgb,var(--info) 45%,transparent)}
+.st.park{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}.st.identify{color:var(--ink);border-color:var(--ink)}
+.fx-n{font-weight:600;margin:6px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx-v{display:flex;align-items:baseline;gap:3px;font:600 26px var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}.fx-v small{font-size:12px;color:var(--faint);font-weight:500}
+.fx-c{height:6px;border-radius:3px;margin:8px 0;background:var(--p3)}
+.fx-f{display:flex;align-items:center;justify-content:space-between;gap:6px;font:500 11px var(--mono);color:var(--faint)}
+/* ---- scenes and cues ---- */
+.go{display:grid;grid-template-columns:1fr 2fr;gap:12px}.go .btn{height:88px;font:700 26px system-ui;letter-spacing:.08em;border-radius:14px}
+.go .btn.pri{box-shadow:0 10px 30px -14px var(--acc)}
+.cuenow{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}.cuenow div{display:flex;flex-direction:column;min-width:0}.cuenow small{font:600 10px system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.cuenow b{font:600 16px var(--mono)}
+tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
+.cueN{font:700 13px var(--mono);min-width:38px}
+.dots{display:inline-flex;gap:4px;flex-wrap:wrap}.dots i{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1px #ffffff1a}
+.scg{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.sc{background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}.sc .t{display:flex;align-items:center;gap:8px}.sc .t b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc input[type=number]{width:72px;height:30px}
+.rec{display:grid;grid-template-columns:1fr 110px auto;gap:10px;align-items:end}.rec label.f{margin-top:0}.rec input{width:100%}
+@media(max-width:520px){.enc{grid-template-columns:58px 1fr 54px auto}.fxg{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.go .btn{height:70px}.rec{grid-template-columns:1fr 90px}.rec .btn{grid-column:1/-1}.prog-a{grid-template-columns:1fr 1fr}}
+/* ---- setup ---- */
+.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}.kv b{font-weight:500;color:var(--faint);font-size:13px}.kv span{font-family:var(--mono);font-size:13px}
+.prog{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.accs{display:flex;gap:8px;flex-wrap:wrap}.accs button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;background:var(--c)}.accs button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
+/* ---- toast and dialogs ---- */
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9}
+dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:var(--shadow)}
+dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}dialog[open]{animation:pop .16s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
+dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
+dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6px;font-size:17px;color:var(--ink)}.ask p{margin:0 0 16px;color:var(--mute);line-height:1.45}
+.ask input{width:100%;margin:0 0 18px;font-size:15px}.ask .row{justify-content:flex-end;gap:8px}
+/* ---- changelog ---- */
+.rel{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--p2)}.rel.first{border-color:var(--acc3)}
+.rel h3{margin:0;font:700 18px var(--mono)}
+.cl{list-style:none;margin:8px 0 0;padding:0}.cl-e{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);min-height:38px;padding:6px 8px;margin:0 -8px;border:0;border-radius:8px;background:transparent;font:400 14px system-ui;text-align:left;cursor:pointer}
+.cl-e:hover:not(:disabled){background:var(--p3)}.cl-e:disabled{cursor:default}.cl-t{flex:1;min-width:0}.cl-c{color:var(--faint);font:500 16px var(--mono)}
+.cl-b{flex:0 0 74px;text-align:center;padding:2px 0;border-radius:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor}
+.cl-added{color:var(--ok)}.cl-changed{color:var(--info)}.cl-fixed{color:var(--warn)}.cl-removed{color:var(--bad)}
+.cl-d{margin:2px 0 10px 86px;color:var(--mute);font-size:14px;line-height:1.55}@media(max-width:520px){.cl-d{margin-left:0}.cl-b{flex-basis:66px}}
+</style>
+<script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
+<header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
+<nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
+<div id="flags"></div><button id="ver" title="What's new">v-</button></header>
+<main>
+
+<div class="tab on" id="t-live"><div class="live">
+<div class="rail">
+<div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
+<div class="enc gm" style="grid-template-columns:74px 1fr"><span class="l">Master</span><input type="range" id="master" min="0" max="100"></div>
+<div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
+<button class="btn grow" onclick="clearLocal()" title="Clears every level set here, stops effects and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
+<div id="control" class="tips"></div></div>
+<div class="pn subs" id="subsPn" style="display:none"><div class="ph"><h2>Submasters</h2><span class="sp"></span><button class="btn sm ghost" onclick="subsFull()" title="Every group master to full">All full</button></div><div id="subs"></div>
+<p class="tips">One fader per group: it scales that group's lights, like a grand master for the group. Companion: <span class="num">/api/group/&lt;n&gt;/master?value=0.5</span></p></div>
+<div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
+<div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
+<div id="encs"></div>
+<div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
+<div class="sw" id="sw"></div>
+<div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
+<select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
+<button class="btn" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
+<p class="tips">Tap lights to select them. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
+<div class="pn"><div class="ph"><h2>Effects</h2><span class="sp"></span><button class="btn sm ghost" id="fxStopAll" onclick="fxStop('all')">Stop all</button></div>
+<div class="fields"><div style="grid-column:span 2"><label class="f">Effect</label><select id="fxType"><option value="breathe">Breathe</option><option value="chase">Chase</option><option value="rainbow">Rainbow</option><option value="flicker">Flicker</option><option value="strobe">Strobe</option></select></div>
+<div style="grid-column:span 2"><label class="f">On</label><select id="fxOn"></select></div>
+<div><label class="f">Cycle (s)</label><input type="number" id="fxPeriod" value="2" min="0.1" max="60" step="0.1"></div>
+<div><label class="f">Size %</label><input type="number" id="fxSize" value="100" min="0" max="100"></div>
+<div><label class="f">Spread %</label><input type="number" id="fxSpread" value="100" min="0" max="100"></div></div>
+<div class="acts"><button class="btn pri" onclick="fxStart()">Start</button></div>
+<div class="fxl" id="fxList"></div>
+<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear local</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
+</div>
+<div><div class="bar-h" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
+</div></div>
+
+<div class="tab" id="t-scenes">
+<div class="pn"><div class="ph"><h2>Record a look</h2></div>
+<div class="rec"><div><label class="f">Name</label><input type="text" id="recName" placeholder="Look name" maxlength="32"></div><div><label class="f">Fade (s)</label><input type="number" id="recFade" value="2" min="0" max="600" step="0.1"></div><button class="btn pri" onclick="record()">Record</button></div>
+<p class="tips">A look stores every light's level and colour as they are now, whoever controls them (Live or the console); masters, blackout and effects aren't recorded. Cues recall looks: several cues can share one, and updating a look updates them all.</p></div>
+<div class="pn"><div class="ph"><h2>Looks</h2></div><div class="scg" id="scenes"></div></div>
+</div>
+
+<div class="tab" id="t-cues">
+<div class="pn"><div class="ph" id="lists"></div><div class="go"><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
+<div class="cuenow"><div><small>Current</small><b id="cueCur">-</b></div><div><small>Next</small><b id="cueNext">-</b></div><div><small>State</small><b id="cueState">-</b></div></div>
+<p class="tips">Space bar = GO while this tab is open. Each cue list keeps its own place, so several can run at once (the last one to set a light wins).</p></div>
+<div class="pn"><div class="ph"><h2 id="listName">Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new look and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing look">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
+<div class="tw"><table><thead><tr><th>Cue</th><th>Label</th><th>Look</th><th>Fade s</th><th>Delay s</th><th>Follow &middot; wait s</th><th></th></tr></thead><tbody id="cues"></tbody></table></div>
+<p class="tips"><b>Record cue</b> stores what is lit now as a new look and adds a cue for it at the end (it saves the cue list). Blank fade = the look's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
+<div class="pn"><div class="ph"><h2>Schedule</h2><span class="sp"></span><span class="faint small" id="schNow"></span><button class="btn sm" onclick="addEvent()">+ Event</button><button class="btn sm" id="saveSch" onclick="saveShow()">Save</button></div>
+<div class="tw"><table><thead><tr><th>On</th><th>Time</th><th>Days</th><th>Do</th><th></th><th>Label</th><th></th></tr></thead><tbody id="sched"></tbody></table></div>
+<p class="tips">At the time, on the days lit, the node recalls a look, runs a cue list's GO, jumps to a cue, or clears local control: doors open at 18:30, house lights off at 23:00. It runs on the node's clock, set over the internet (NTP), so it needs Wi-Fi or Ethernet with internet access; set your time zone in <b>Setup &gt; Clock</b>.</p></div>
+</div>
+
+<div class="tab" id="t-lights">
+<div class="pn"><div class="ph"><h2>Lights</h2><span class="sp"></span><button class="btn sm" onclick="findLights()" title="Flash each light in turn and name it">Find lights</button></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
+<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. <b>White from</b>: Auto uses the bulb's white LEDs for white alone and adds white through the RGB LEDs when there's a colour (the bulbs can't run both at once); RGB only always mixes white from red, green and blue.</p></div>
+<div class="bar-h"><h2>Bulb tools</h2><span class="sp"></span><span class="faint small">Test light</span><select id="testLight" style="min-width:200px"></select></div>
+<div class="cols">
+<div class="pn"><div class="ph"><h2>Pairing</h2><span class="sp"></span><span id="pairInfo" class="faint small"></span></div>
+<button class="btn pri" id="pairBtn">Start pairing</button>
+<p class="tips">Pairs every new bulb powered on nearby, for 5 minutes, giving each the next light number and DMX address. The BOOT button does the same.</p><div id="seen"></div></div>
+<div class="pn"><div class="ph"><h2>LED and blink tests</h2></div>
+<div class="row"><button class="btn" onclick="ledTest()">LED test</button><span class="sp"></span><select id="blinkHz" title="Blinks a second"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="faint small">/ s</span><button class="btn" onclick="blinkTest()">Blink test</button></div>
+<div id="ledInfo" class="box" style="display:none"></div>
+<p class="tips"><b>LED test</b>: 8 steps of 2 s (red, green, blue, the white LEDs three ways, red with white, white from RGB) show which LEDs the bulb has. <b>Blink test</b>: 5 s of blinks; raise the rate until they smear or skip. At <span class="sendMs">50</span> ms a command the node manages about <span class="maxRate">8</span> blinks a second.</p></div>
+<div class="pn"><div class="ph"><h2>RGB white</h2><span class="sp"></span><span class="num faint small" id="tintV">255, 255, 255</span></div>
+<div class="row"><input type="color" id="tint" value="#ffffff" title="The red, green and blue that make this light's white"><button class="btn" id="matchBtn" onclick="whiteMatch()">Match white</button><button class="btn ghost" onclick="tintSet([255,255,255])">Reset</button></div>
+<p class="tips">On Auto, a colour joining white makes the bulb switch from its white LEDs to its RGB LEDs, so it jumps. <b>Match white</b> flips between the two every 1.5 s for a minute: adjust the colour until they look the same (lower it to dim it), and the jump goes. Saved as you change it.</p></div>
+<div class="pn"><div class="ph"><h2>Command tester</h2></div>
+<div class="fields"><div style="grid-column:span 2"><label class="f">Command</label><select id="rtMode"><option value="color">Colour</option><option value="white">White</option></select></div>
+<div><label class="f">Brightness</label><input type="number" id="rtBri" min="1" max="127" value="127"></div>
+<div class="rtc"><label class="f">Red</label><input type="number" id="rtR" min="0" max="255" value="255"></div>
+<div class="rtc"><label class="f">Green</label><input type="number" id="rtG" min="0" max="255" value="0"></div>
+<div class="rtc"><label class="f">Blue</label><input type="number" id="rtB" min="0" max="255" value="0"></div>
+<div><label class="f">Warm</label><input type="number" id="rtWarm" min="0" max="255" value="0"></div>
+<div><label class="f">Cold</label><input type="number" id="rtCold" min="0" max="255" value="0"></div></div>
+<div class="acts"><button class="btn pri" onclick="rawTest()">Send</button><button class="btn" onclick="rawStop()">Release</button></div>
+<p class="tips">The bulbs don't have DMX channels: each command is a mode plus a few bytes, sent here exactly as typed, holding the light for a minute. Brightness is 1-127. Warm and cold are normally 0 on a colour command; the BR Mesh app's white is 127 and 127. Enter sends.</p></div>
+</div>
+</div>
+
+<div class="tab" id="t-setup"><div class="cols">
+<div class="pn"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
+<div class="pn"><div class="ph"><h2>Appearance</h2></div>
+<label class="f">Accent</label><div class="accs" id="accents"></div>
+<label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
+<p class="tips">Saved in this browser.</p></div>
+<div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
+<label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
+<p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
+<div class="pn"><div class="ph"><h2>Input</h2></div>
+<div class="fields" style="grid-template-columns:1fr 1fr"><div><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999"></div><div><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
+<label class="ck" style="margin-top:12px"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
+<div class="row" style="margin-top:4px"><label class="ck grow" style="margin:0"><input type="checkbox" id="osc"> OSC on UDP port</label><input type="number" id="oscPort" min="1024" max="65535" style="width:100px"></div>
+<div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div>
+<p class="tips">OSC: <span class="num">/cue/go</span>, <span class="num">/cue/3/go</span>, <span class="num">/look/2/go</span>, <span class="num">/master 0.5</span>, <span class="num">/group/1/master 0.8</span>, <span class="num">/light/g1/dim 0.75</span>, <span class="num">/light/1/rgb 1 0 0</span>, <span class="num">/blackout 1</span>, <span class="num">/release</span>. Levels are 0-1 (floats) or 0-255 (ints). Saving input settings restarts the node.</p></div>
+<div class="pn"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
+<div class="fields"><div><label class="f">Time zone</label><select id="tzPick"></select></div><div><label class="f">POSIX TZ</label><input id="tz" maxlength="63"></div><div><label class="f">Time server</label><input id="ntp" maxlength="63"></div></div>
+<div class="acts"><button class="btn pri" onclick="saveClock()">Save</button></div>
+<p class="tips">The node sets its clock over the internet (NTP) for the schedule. Pick a time zone, or type a POSIX TZ string for one not listed.</p></div>
+<div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
+<label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
+<p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
+<div class="pn"><div class="ph"><h2>Network</h2></div>
+<label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
+<label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
+<label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
+<label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
+<label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button></div><p class="tips">Saving network settings restarts the node.</p></div>
+<div class="pn"><div class="ph"><h2>Security</h2></div>
+<label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
+<div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
+<label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
+<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
+<div class="pn"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
+<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button></div><div class="prog" id="fwBar"><i></i></div>
+<p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself.</p></div>
+<div class="pn"><div class="ph"><h2>Backup and restore</h2></div>
+<label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
+<div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
+<label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
+<p class="tips">A backup holds settings, lights, looks and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
+<div class="pn"><div class="ph"><h2>System</h2></div>
+<div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
+<p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
+</div></div>
+</main><div id="msg"></div>
+<dialog id="ask" class="ask"><form method="dialog" class="in"><h2 id="askT"></h2><p id="askX"></p><input id="askI" type="text" autocomplete="off">
+<div class="row"><button type="button" class="btn" onclick="$('ask').close()">Cancel</button><button value="ok" id="askOk" class="btn pri">OK</button></div></form></dialog>
+<dialog id="log"><div class="in"><div class="row"><h2 style="margin:0;font-size:18px" class="grow">What's new</h2><button class="btn sm" id="clAll">Expand all</button><button class="btn sm" onclick="$('log').close()">Close</button></div>
+<p class="tips" style="margin-top:4px">Changes to AetherNode. Tap a line for details.</p><div id="logBody">Loading...</div></div></dialog>
+<script>
+const $=id=>document.getElementById(id),Q=s=>document.querySelectorAll(s);
+let cfg=null,show=null,st=null,lastEdit=0,cuesDirty=false,mode=localStorage.mode||'enc',units=localStorage.units||'pct';
+let sel=new Set(JSON.parse(localStorage.sel||'[]'));
+function note(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',3500)}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+ const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
+const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
+function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t}
+Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
+// One request in flight per control; only the newest value waits behind it, so values can't land
+// out of order and the rate follows what the node can take
+const q={};function push(k,fn){lastEdit=Date.now();if(q[k]){q[k].next=fn;return}q[k]={};run(k,fn)}
+async function run(k,fn){try{await fn()}catch(e){}const n=q[k].next;if(n){q[k].next=null;run(k,n)}else delete q[k]}
+const busy=()=>Object.keys(q).length||Date.now()-lastEdit<1500;
+const pct=v=>Math.round(v/2.55),toU=v=>units=='dmx'?v:pct(v),fromU=x=>units=='dmx'?x:x*2.55;
+const hex=a=>'#'+a.map(x=>x.toString(16).padStart(2,'0')).join(''),unhex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+// What a light looks like on screen: colour with white mixed in, scaled by intensity
+function lookColour(v){if(!v)return '#000';let[d,r,g,b,w]=v;if(!r&&!g&&!b){r=g=b=255;d=d*w/255}else{r+=(255-r)*w/255;g+=(255-g)*w/255;b+=(255-b)*w/255}
+ const k=Math.max(.06,d/255);return 'rgb('+[r,g,b].map(x=>Math.round(x*k)).join(',')+')'}
+// ---- programmer ----
+const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White']],IX={dim:0,r:1,g:2,b:3,w:4};
+let prog=[0,0,0,0,0];
+$('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number" min="0"><span class="pm"><button class="btn sm" data-d="-1">&minus;</button><button class="btn sm" data-d="1">+</button></span></div>').join('');
+function showProg(){Q('.enc[data-c]').forEach(e=>{const v=prog[IX[e.dataset.c]];e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=toU(v)});
+ $('picker').value=hex([prog[1],prog[2],prog[3]])}
+function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel({[c]:v},0.1)}
+Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
+ e.querySelector('[type=range]').oninput=ev=>setCh(c,+ev.target.value);
+ e.querySelector('[type=number]').onchange=ev=>setCh(c,fromU(+ev.target.value));
+ e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
+ e.addEventListener('wheel',ev=>{ev.preventDefault();setCh(c,prog[IX[c]]+(ev.deltaY<0?1:-1)*(ev.shiftKey?13:1))},{passive:false})});
+$('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
+const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
+$('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
+function swatch(i){const[r,g,b,w]=SW[i][1];prog[1]=r;prog[2]=g;prog[3]=b;prog[4]=w;if(!prog[0])prog[0]=255;showProg();setSel({dim:prog[0],r,g,b,w},pFade())}
+const pFade=()=>+$('pFade').value;
+function setMode(m){mode=localStorage.mode=m;Q('#modes button').forEach(b=>b.classList.toggle('on',b.dataset.m==m));Q('.enc.r,.enc.g,.enc.b').forEach(e=>e.style.display=m=='pick'?'none':'');$('pick').style.display=m=='pick'?'':'none'}
+Q('#modes button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+function setUnits(u){units=localStorage.units=u;Q('#units button').forEach(b=>b.classList.toggle('on',b.dataset.u==u));showProg();if(st)renderCards()}
+Q('#units button').forEach(b=>b.onclick=()=>setUnits(b.dataset.u));
+const lightById=id=>st&&st.lights.find(l=>l.id==id);
+// Parked lights get a new park level, the rest local levels
+function setSel(b,fade){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select a light first');const parked=ids.filter(i=>lightById(i).parked),loc=ids.filter(i=>!parked.includes(i));
+ if(loc.length)push('L'+loc.join(),()=>api('/api/fixture/'+loc.join(','),fade?{...b,fade}:b));
+ for(const i of parked)push('P'+i,()=>api('/api/park/'+i,b))}
+function parkSel(){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select a light first');const all=ids.every(i=>lightById(i).parked);
+ Promise.all(ids.map(i=>api((all?'/api/unpark/':'/api/park/')+i))).then(tick)}
+function selChanged(){localStorage.sel=JSON.stringify([...sel]);renderGroups();Q('.fx').forEach(c=>c.classList.toggle('sel',sel.has(+c.dataset.id)));loadProg(true)}
+// ---- groups: tap to select its lights (Shift or Ctrl adds them); the edit buttons act on the last one tapped ----
+let curGroup=0;
+const groups=()=>(cfg&&cfg.groups)||[];
+const sameSet=(a,b)=>a.length==b.length&&a.every(x=>b.includes(x));
+function renderGroups(){const g=groups(),box=$('groups');if(!box)return;const s=[...sel].filter(lightById),cur=g.find(x=>x.id==curGroup);if(!cur)curGroup=0;
+ box.innerHTML='<h2>Fixtures</h2>'+(g.length?'<span class="faint">·</span>':'')+'<span class="grp">'+g.map(x=>'<button class="btn sm'+(x.lights.length&&sameSet(x.lights,s)?' on':'')+'" data-g="'+x.id+'" title="'+x.lights.length+' light'+(x.lights.length==1?'':'s')+': '+x.lights.join(', ')+' (API target g'+x.id+')">'+esc(x.name)+'</button>').join('')+'</span>'+
+ '<span class="sp"></span>'+(cur?'<span class="faint small">'+esc(cur.name)+':</span><button class="btn sm ghost" onclick="groupUpdate()" title="Make the group the lights selected now">Update</button><button class="btn sm ghost" onclick="groupRename()">Rename</button><button class="btn sm ghost" onclick="groupDelete()">Delete</button>':'')+
+ '<button class="btn sm" onclick="groupNew()" title="Save the selected lights as a group (tap a group to select its lights; Shift adds)">+ Group</button>';
+ Q('#groups [data-g]').forEach(b=>b.onclick=e=>{const x=g.find(y=>y.id==+b.dataset.g);curGroup=x.id;if(!(e.shiftKey||e.ctrlKey||e.metaKey))sel.clear();x.lights.forEach(i=>sel.add(i));selChanged()})}
+function saveGroups(list,msg){return api('/api/config',{groups:list}).then(()=>{note(msg);loadCfg()})}
+async function groupNew(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');const g=groups();if(g.length>=32)return note('32 groups at most');
+ const n=await askText('New group','Group '+(g.length+1),{ok:'Save group',text:'Saves the '+s.length+' selected light'+(s.length==1?'':'s')+' as a group.'});if(!n||!n.trim())return;let id=1;while(g.some(x=>x.id==id))id++;curGroup=id;saveGroups([...g,{id,name:n.trim().slice(0,32),lights:s}],'Group saved')}
+function groupUpdate(){const s=[...sel].filter(lightById);if(!s.length)return note('Select the lights first');saveGroups(groups().map(x=>x.id==curGroup?{...x,lights:s}:x),'Group updated')}
+async function groupRename(){const x=groups().find(y=>y.id==curGroup),n=x&&await askText('Rename group',x.name,{ok:'Rename'});if(!n||!n.trim())return;saveGroups(groups().map(y=>y.id==curGroup?{...y,name:n.trim().slice(0,32)}:y),'Group renamed')}
+async function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!await ask('Delete group "'+x.name+'"?','Its lights stay. Companion buttons using g'+x.id+' stop working.',{ok:'Delete',danger:true}))return;curGroup=0;saveGroups(groups().filter(y=>y.id!=x.id),'Group deleted')}
+// ---- in-page dialogs (instead of the browser's confirm and prompt) ----
+// ask(title, text, {ok, danger}) -> true/false; askText(title, value, {text, ok, placeholder, max, confirmWord}) -> string or null
+function askBox(title,text,o){return new Promise(res=>{const d=$('ask'),i=$('askI'),ok=$('askOk'),x=$('askX');
+ $('askT').textContent=title;x.textContent=text||'';x.style.display=text?'':'none';
+ i.style.display=o.input?'':'none';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
+ ok.textContent=o.ok||'OK';ok.className='btn '+(o.danger?'bad':'pri');
+ const chk=()=>ok.disabled=!!(o.confirmWord?i.value!==o.confirmWord:o.input&&!i.value.trim());i.oninput=chk;chk();
+ d.returnValue='';d.onclose=()=>res(d.returnValue=='ok'?(o.input?i.value.trim():true):(o.input?null:false));
+ d.showModal();if(o.input){i.focus();i.select()}else ok.focus()})}
+const ask=(t,x,o={})=>askBox(t,x,o),askText=(t,v,o={})=>askBox(t,o.text,{...o,input:true,value:v});
+// ---- appearance: accent and background, saved in this browser ----
+const ACCENTS=[['blue','#5b8cff'],['cyan','#22c3e6'],['teal','#2dd4a7'],['green','#5ad45a'],['violet','#9d7cff'],['pink','#f472b6'],['red','#ff5f5f'],['amber','#ffb020']];
+function setTheme(a,b){const h=document.documentElement;if(a)h.dataset.accent=localStorage.accent=a;if(b)h.dataset.base=localStorage.base=b;
+ Q('#accents button').forEach(x=>x.classList.toggle('on',x.dataset.a==h.dataset.accent));Q('#bases button').forEach(x=>x.classList.toggle('on',x.dataset.b==h.dataset.base));
+ document.querySelector('meta[name=theme-color]').content=getComputedStyle(h).getPropertyValue('--bg').trim()}
+$('accents').innerHTML=ACCENTS.map(([n,c])=>'<button data-a="'+n+'" title="'+n[0].toUpperCase()+n.slice(1)+'" style="--c:'+c+'"></button>').join('');
+Q('#accents button').forEach(x=>x.onclick=()=>setTheme(x.dataset.a));Q('#bases button').forEach(x=>x.onclick=()=>setTheme(0,x.dataset.b));setTheme();
+function selectAll(){st.lights.forEach(l=>sel.add(l.id));selChanged()}function selectNone(){sel.clear();selChanged()}
+// The programmer shows the first selected light: what Live set it to, else its look
+function loadProg(force){if(!st||(!force&&busy()))return;const ids=[...sel].filter(lightById),l=ids.length&&lightById(ids[0]);
+ $('selInfo').textContent=ids.length?ids.length+' SELECTED':'';
+ Q('#prog input,#prog .enc button,#prog .sw button').forEach(e=>e.disabled=!ids.length);
+ const all=ids.length&&ids.every(i=>lightById(i).parked);$('parkBtn').textContent=all?'Unpark':'Park';$('parkBtn').classList.toggle('on',ids.some(i=>lightById(i).parked));
+ if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0]).slice();showProg()}}
+// ---- fixture tiles ----
+let cardIds='';
+const STN={console:'console',local:'local',park:'parked',identify:'identify'};
+function stTag(l){const k=l.control=='identify'?'identify':l.parked?'park':(l.control=='sacn'||l.control=='artnet')?'console':l.control=='local'?'local':'';
+ return '<span class="st '+k+'" title="'+(k=='console'?esc(l.source):k?'':'Nothing controls it: it holds its last look')+'">'+(STN[k]||'idle')+'</span>'}
+function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').style.display=st.lights.length?'none':'';
+ if(ids!=cardIds){cardIds=ids;$('cards').innerHTML=st.lights.map(l=>'<div class="fx" data-id="'+l.id+'"><div class="fx-h"><span class="fx-id">'+l.id+'</span><span class="t"></span></div><div class="fx-n"></div><div class="fx-v"></div><div class="fx-c"></div>'+
+  '<div class="fx-f"><span class="inf"></span><button class="btn sm ghost" data-a="id" title="Flash it full white for 5 s">ID</button></div></div>').join('');
+  Q('.fx').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}sel.has(id)?sel.delete(id):sel.add(id);selChanged()});selChanged()}
+ for(const l of st.lights){const c=document.querySelector('.fx[data-id="'+l.id+'"]');if(!c)continue;
+  c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=stTag(l);c.classList.toggle('parked',!!l.parked);
+  const v=l.out?l.out[0]:0;c.querySelector('.fx-v').innerHTML=(units=='dmx'?v:pct(v))+(units=='dmx'?'':'<small>%</small>');
+  const col=lookColour(l.out);c.querySelector('.fx-c').style.cssText='background:'+col+';box-shadow:0 0 14px -2px '+(v?col:'transparent');
+  c.querySelector('.inf').textContent='DMX '+l.address+'-'+l.last}}
+// ---- output ----
+// ---- submasters and effects ----
+let subsKey='';
+function renderSubs(){const g=groups();$('subsPn').style.display=g.length?'':'none';const key=JSON.stringify(g.map(x=>[x.id,x.name]));
+ if(key!=subsKey){subsKey=key;$('subs').innerHTML=g.map(x=>'<div class="enc" data-g="'+x.id+'"><span class="l" title="'+esc(x.name)+'">'+esc(x.name)+'</span><input type="range" min="0" max="100" value="100"><b class="num">100</b></div>').join('');
+  Q('#subs .enc').forEach(e=>{const id=e.dataset.g,r=e.querySelector('input'),b=e.querySelector('b');
+   r.oninput=()=>{b.textContent=r.value;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
+   e.addEventListener('wheel',ev=>{ev.preventDefault();r.value=Math.max(0,Math.min(100,+r.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));r.oninput()},{passive:false})})}
+ const lv=st&&st.groupMasters||[];Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r)return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
+function subsFull(){groups().forEach(x=>api('/api/group/'+x.id+'/master',{value:1}));setTimeout(tick,300)}
+function fxTargets(){const cur=$('fxOn').value,o=[['sel','Selected lights'],['all','All lights'],...groups().map(x=>['g'+x.id,x.name])];
+ const html=o.map(([v,n])=>'<option value="'+v+'"'+(v==cur?' selected':'')+'>'+esc(n)+'</option>').join('');if($('fxOn').innerHTML!=html)$('fxOn').innerHTML=html}
+function fxStart(){let t=$('fxOn').value;if(t=='sel'){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select lights first, or pick a group');t=ids.join(',')}
+ api('/api/effect',{type:$('fxType').value,target:t,period:+$('fxPeriod').value,size:$('fxSize').value/100,spread:$('fxSpread').value/100}).then(()=>{note('Effect started');tick()})}
+function fxStop(id){api('/api/effect/'+id+'/stop').then(tick)}
+const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?g.name:ids.length==st.lights.length?'all lights':'lights '+ids.join(', ')};
+function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length?'':'none';
+ $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
+function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
+function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
+$('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
+$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();const m=$('master');m.value=Math.max(0,Math.min(100,+m.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));m.dispatchEvent(new Event('input'))},{passive:false});
+function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
+ if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
+ $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
+ const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
+ $('control').innerHTML=(con.length?'Console: '+con.map(s=>'<b>'+esc(s.name||s.kind)+'</b> ('+(s.kind=='sacn'?'sACN':'Art-Net')+' '+s.priority+')').join(', '):'No console sending.')+
+  ' Local priority '+st.localPriority+(con.length?(con.some(s=>s.priority>st.localPriority)?', so the console wins.':', so local wins.'):'.')}
+function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
+ if(st.mode=='access-point')f.push('<span class="chip warn dot">Own access point</span>');else if(st.mode=='connecting')f.push('<span class="chip warn dot">Connecting</span>');
+ else f.push('<span class="chip ok dot">'+(st.mode=='ethernet'?'Ethernet':'Wi-Fi')+'</span>');
+ if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
+ if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
+ if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
+// ---- scenes ----
+async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists()}
+const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
+function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
+ '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
+ '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
+ '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
+ :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
+function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded look '+j.id);loadShow()})}
+async function rerecord(id){if(await ask('Update "'+sceneName(id)+'"?','Replaces it with what is lit now.',{ok:'Update'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
+async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
+function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
+function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
+async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
+// ---- cues ----
+function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on;$('saveSch').disabled=!on}
+// Cue lists: the one on screen is curList (per browser)
+let curList=+localStorage.curList||1;
+function CL(){let l=show.lists.find(x=>x.id==curList);if(!l){l=show.lists[0];curList=l.id}return l}
+function pickList(id){curList=id;localStorage.curList=id;renderCues();renderLists();if(st)renderCueNow()}
+function renderLists(){if(!show)return;const pl=st&&st.playback.lists||[],cur=CL();
+ $('lists').innerHTML='<span class="grp">'+show.lists.map(l=>{const p=pl.find(x=>x.id==l.id),at=p&&p.cue?' <span class="faint">'+p.cue+'</span>':'';
+  return '<button class="btn sm'+(l.id==cur.id?' on':'')+'" onclick="pickList('+l.id+')" title="Cue list '+l.id+' (API: /api/list/'+l.id+'/go)">'+esc(l.name)+at+'</button>'}).join('')+'</span><span class="sp"></span>'+
+  '<button class="btn sm ghost" onclick="listRename()">Rename</button>'+(show.lists.length>1?'<button class="btn sm ghost" onclick="listDelete()">Delete</button>':'')+
+  (show.lists.length<8?'<button class="btn sm" onclick="listNew()" title="Another cue list, with its own GO">+ List</button>':'')}
+function saveLists(msg){return api('/api/show',show).then(()=>{dirty(false);note(msg);loadShow()})}
+async function listNew(){let id=1;while(show.lists.some(l=>l.id==id))id++;
+ const n=await askText('New cue list','List '+id,{ok:'Add list',text:'A cue list has its own GO, BACK and place, and runs alongside the others. Saves any cue changes too.'});if(!n||!n.trim())return;
+ show.lists.push({id,name:n.trim().slice(0,32),cues:[]});curList=id;localStorage.curList=id;saveLists('Cue list added')}
+async function listRename(){const l=CL(),n=await askText('Rename cue list',l.name,{ok:'Rename'});if(!n||!n.trim())return;l.name=n.trim().slice(0,32);saveLists('Renamed')}
+async function listDelete(){const l=CL();if(!await ask('Delete '+l.name+'?',l.cues.length+' cue'+(l.cues.length==1?'':'s')+' go with it. The looks stay.',{ok:'Delete',danger:true}))return;
+ show.lists=show.lists.filter(x=>x.id!=l.id);saveLists('Cue list deleted')}
+function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'Cue list';const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+ const num=(i,f,v,w)=>'<input type="number" step="0.1" min="0" style="width:'+(w||72)+'px" data-i="'+i+'" data-f="'+f+'" value="'+v+'">';
+ $('cues').innerHTML=CL().cues.length?CL().cues.map((c,i)=>'<tr id="cue'+i+'"><td><button class="btn sm cueN" onclick="api(\'/api/list/'+CL().id+'/cue/'+(i+1)+'/go\').then(tick)" title="Go to this cue">'+(i+1)+'</button></td>'+
+ '<td><input type="text" maxlength="32" data-i="'+i+'" data-f="name" value="'+esc(c.name)+'" placeholder="label"></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
+ '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
+ '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
+ '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
+ :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue();renderSchedule()}
+// ---- schedule ----
+const DAYS=[[1,'M','Monday'],[2,'T','Tuesday'],[3,'W','Wednesday'],[4,'T','Thursday'],[5,'F','Friday'],[6,'S','Saturday'],[0,'S','Sunday']];
+function renderSchedule(){if(!show)return;const ev=show.schedule||(show.schedule=[]);
+ const sel=(i,f,o,v)=>'<select data-e="'+i+'" data-f="'+f+'">'+o.map(([k,n])=>'<option value="'+k+'"'+(k==v?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select>';
+ const looks=show.scenes.map(x=>[x.id,x.name]),lists=show.lists.map(x=>[x.id,x.name]);
+ $('sched').innerHTML=ev.length?ev.map((e,i)=>{let t='';
+  if(e.do=='look')t=sel(i,'look',looks,e.look)+' <input type="number" step="0.1" min="0" style="width:64px" placeholder="fade" title="Fade s (blank = the look\'s own)" data-e="'+i+'" data-f="fade" value="'+(e.fade<0||e.fade==null?'':e.fade)+'">';
+  else if(e.do=='go')t=sel(i,'list',lists,e.list);
+  else if(e.do=='cue')t=sel(i,'list',lists,e.list)+' cue <input type="number" min="1" max="100" style="width:58px" data-e="'+i+'" data-f="cue" value="'+(e.cue||1)+'">';
+  return '<tr><td><input type="checkbox" data-e="'+i+'" data-f="on"'+(e.on!==false?' checked':'')+'></td><td><input type="time" data-e="'+i+'" data-f="time" value="'+e.time+'"></td>'+
+  '<td><span class="grp" style="flex-wrap:nowrap;gap:3px">'+DAYS.map(([d,l,n])=>'<button class="btn sm'+(e.days>>d&1?' on':'')+'" style="min-width:28px;padding:0 6px" data-e="'+i+'" data-d="'+d+'" title="'+n+'">'+l+'</button>').join('')+'</span></td>'+
+  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear local']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
+  '<td><input type="text" maxlength="32" placeholder="label" data-e="'+i+'" data-f="name" value="'+esc(e.name||'')+'"></td>'+
+  '<td><button class="btn sm bad" onclick="show.schedule.splice('+i+',1);dirty(true);renderSchedule()">Delete</button></td></tr>'}).join('')
+  :'<tr><td colspan="7" class="empty">Nothing scheduled.</td></tr>'}
+function addEvent(){const ev=show.schedule||(show.schedule=[]);if(ev.length>=32)return note('32 events at most');
+ const e=show.scenes.length?{on:true,name:'',time:'18:00',days:127,do:'look',look:show.scenes[0].id,fade:-1}:{on:true,name:'',time:'18:00',days:127,do:'go',list:CL().id};
+ ev.push(e);dirty(true);renderSchedule()}
+$('sched').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;const x=show.schedule[b.dataset.e];x.days^=1<<+b.dataset.d;dirty(true);renderSchedule()});
+$('sched').addEventListener('change',e=>{const i=e.target.dataset.e,f=e.target.dataset.f;if(i==null||!f)return;const x=show.schedule[i],v=e.target.value;dirty(true);
+ if(f=='on')x.on=e.target.checked;else if(f=='time'){if(v)x.time=v}else if(f=='name')x.name=v;else if(f=='fade')x.fade=v===''?-1:+v;
+ else if(f=='do'){x.do=v;if(v=='look'&&!x.look&&show.scenes.length)x.look=show.scenes[0].id;if((v=='go'||v=='cue')&&!x.list)x.list=1;if(v=='cue'&&!x.cue)x.cue=1;renderSchedule()}
+ else x[f]=+v});
+function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[i],CL().cues[j]]=[CL().cues[j],CL().cues[i]];dirty(true);renderCues()}
+$('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
+ if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
+async function recordCue(){const n=CL().cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
+ const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
+ api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
+function addCue(){if(!show.scenes.length)return note('Record a look first');CL().cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
+function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
+function cueGo(){if(cuesDirty)note('Unsaved changes: GO runs the saved cue list');api('/api/list/'+CL().id+'/go').then(tick)}
+function cueBack(){api('/api/list/'+CL().id+'/back').then(tick)}
+// This list's place, from the status (list 1 only, from a node before 0.5.0)
+function listNow(){const pb=st.playback;return show&&(pb.lists||[]).find(l=>l.id==CL().id)||(show&&CL().id!=1?{cue:0,cues:0}:pb)}
+function markCue(){if(!st||!show)return;const c=listNow().cue;Q('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(c-1)))}
+let listsKey='';
+function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.lists||[]).map(l=>[l.id,l.cue]));if(k!=listsKey){listsKey=k;renderLists()}
+ const pb=Object.assign({},listNow(),{fading:st.playback.fading}),c=pb.cue,lab=i=>{const x=show&&CL().cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
+ $('cueCur').textContent=c?lab(c):'-';$('cueNext').textContent=c<pb.cues?lab(c+1):pb.cues?'end of list':'-';$('cueState').textContent=pb.waiting?'delay':pb.fading?'fading':c?'complete':pb.cues?'ready':'no cues';markCue()}
+document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
+// ---- lights tab ----
+let lightsKey='';
+function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
+ $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
+ $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
+ const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
+ $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
+  '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
+  '<td><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select></td>'+
+  '<td class="num small faint">'+(l.bulb?esc(l.bulb):'not recorded')+'</td>'+
+  '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
+  :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
+// Find lights: flash each light in turn and ask for its name
+async function findLights(){const ls=st.lights.slice();if(!ls.length)return note('No lights yet');
+ for(let i=0;i<ls.length;i++){const l=ls[i];await api('/api/identify/'+l.id,{ms:120000});
+  const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
+  await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
+ lightsKey='';note('Find lights done');tick()}
+function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
+async function forget(id){if(!await ask('Remove light '+id+'?','The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
+ sel.delete(id);api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}
+$('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
+const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
+function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
+function rawTest(){const v=k=>+$('rt'+k).value,m=$('rtMode').value;api('/api/rawtest/'+$('testLight').value,{mode:m,bri:v('Bri'),r:v('R'),g:v('G'),b:v('B'),warm:v('Warm'),cold:v('Cold')}).then(()=>note('Sent '+m+' bri '+v('Bri')+(m=='color'?' rgb '+v('R')+','+v('G')+','+v('B'):'')+' warm '+v('Warm')+' cold '+v('Cold')))}
+function rawStop(){api('/api/rawtest/'+$('testLight').value,{stop:true}).then(()=>note('Released'))}
+$('rtMode').onchange=()=>Q('.rtc').forEach(e=>e.style.opacity=$('rtMode').value=='white'?.4:1);
+Q('[id^=rt]').forEach(e=>e.onkeydown=k=>{if(k.key=='Enter')rawTest()});
+const hex2=a=>'#'+a.map(c=>c.toString(16).padStart(2,'0')).join(''),rgbOf=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+let tintAt=0;function tintShow(){if(Date.now()-tintAt<3000)return;const l=lightById(+$('testLight').value),t=(l&&l.rgbWhite)||[255,255,255];if(document.activeElement!=$('tint'))$('tint').value=hex2(t);$('tintV').textContent=t.join(', ')}
+let tintT=0;function tintSet(t){tintAt=Date.now();$('tint').value=hex2(t);$('tintV').textContent=t.join(', ');clearTimeout(tintT);tintT=setTimeout(()=>editLight(+$('testLight').value,{rgbWhite:t}),250)}
+$('tint').oninput=e=>tintSet(rgbOf(e.target.value));$('testLight').addEventListener('change',tintShow);
+let matching=0;function whiteMatch(){const id=$('testLight').value;if(matching){api('/api/whitematch/'+id,{stop:true});matchOff();return}
+ api('/api/whitematch/'+id).then(()=>{matching=setTimeout(matchOff,60000);$('matchBtn').textContent='Stop';$('matchBtn').classList.add('on');note('Flipping: white LEDs, then RGB white')})}
+function matchOff(){clearTimeout(matching);matching=0;$('matchBtn').textContent='Match white';$('matchBtn').classList.remove('on')}
+function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz').value}).then(()=>note('Blinking for 5 s'))}
+function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
+ b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}
+// ---- setup ----
+async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGroups();
+ $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
+ $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
+ $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
+ $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
+ const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
+function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms';const s=cfg?cfg.sendMs:v;Q('.sendMs').forEach(e=>e.textContent=s);Q('.maxRate').forEach(e=>e.textContent=Math.floor(1000/(s+10)/2))}
+$('sendMs').oninput=sendMsShow;
+async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json(),s=$('ssid'),cur=s.value;
+ s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
+const TZ=[['UTC0','UTC'],['GMT0BST,M3.5.0/1,M10.5.0','London, Dublin, Lisbon'],['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Paris, Berlin)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Athens, Kyiv)'],
+ ['EST5EDT,M3.2.0,M11.1.0','US Eastern'],['CST6CDT,M3.2.0,M11.1.0','US Central'],['MST7MDT,M3.2.0,M11.1.0','US Mountain'],['MST7','Arizona'],['PST8PDT,M3.2.0,M11.1.0','US Pacific'],
+ ['AKST9AKDT,M3.2.0,M11.1.0','Alaska'],['HST10','Hawaii'],['AEST-10AEDT,M10.1.0,M4.1.0/3','Sydney, Melbourne'],['AEST-10','Brisbane'],['NZST-12NZDT,M9.5.0,M4.1.0/3','New Zealand'],
+ ['JST-9','Japan'],['IST-5:30','India'],['<+08>-8','Singapore, Perth, China']];
+$('tzPick').innerHTML=TZ.map(([v,n])=>'<option value="'+esc(v)+'">'+esc(n)+'</option>').join('')+'<option value="">Other (type it)</option>';
+$('tzPick').onchange=()=>{if($('tzPick').value)$('tz').value=$('tzPick').value};
+$('tz').oninput=()=>{$('tzPick').value=TZ.some(t=>t[0]==$('tz').value)?$('tz').value:''};
+function saveClock(){saveCfg({tz:$('tz').value.trim(),ntp:$('ntp').value.trim()})}
+function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked,osc:$('osc').checked,oscPort:+$('oscPort').value})}
+function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
+ if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
+ api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
+function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
+function clearAdmin(){api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
+async function showToken(){const r=await fetch('/api/token');if(r.ok)$('token').value=(await r.json()).token}
+async function newToken(){if(await ask('Make a new API token?','Companion buttons using the old one stop working.',{ok:'Make new token',danger:true}))api('/api/token/new').then(j=>$('token').value=j.token)}
+async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');if(!await ask('Update the firmware?','Installs '+f.name+' and restarts the node. Lights hold their look meanwhile.',{ok:'Update'}))return;
+ const x=new XMLHttpRequest(),fd=new FormData(),bar=$('fwBar');fd.append('firmware',f,f.name);bar.style.display='block';
+ x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
+ x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
+ x.onerror=()=>note('Upload failed');x.open('POST','/api/update');x.send(fd)}
+async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('Backup password: at least 6 characters');
+ const j=await api('/api/backup',{password:pw}),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));
+ a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
+async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose a backup file first');let b;try{b=JSON.parse(await f.text())}catch(e){return note('That file is not a backup')}
+ if(!await ask('Restore this backup?',"Replaces this node's settings, lights, scenes and cues, then restarts it.",{ok:'Restore',danger:true}))return;
+ api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');setTimeout(()=>location.reload(),12000)})}
+async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
+ api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
+function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
+function renderSetup(){$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+ $('fwNow').textContent='v'+st.firmware;
+ $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
+  '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';
+ const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, looks, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
+ $('sources').innerHTML='<table><thead><tr><th>Source</th><th>Type</th><th>Priority</th><th>Lights</th></tr></thead><tbody>'+(st.sources.length?st.sources.map(s=>'<tr><td>'+esc(con(s)?s.name:K[s.kind])+'</td><td class="faint">'+(con(s)?K[s.kind]:'node')+'</td><td class="num">'+s.priority+'</td><td class="num">'+s.lights+'</td></tr>').join(''):'<tr><td colspan="4" class="empty">Nothing is sending.</td></tr>')+'</tbody></table>'}
+// ---- changelog, Ocelot style ----
+const CLT={added:'Added',changed:'Changed',fixed:'Fixed',removed:'Removed'},CLO=['added','changed','fixed','removed'];
+function clToggle(b){const d=b.nextElementSibling;if(!d)return;const o=d.hidden;d.hidden=!o;b.querySelector('.cl-c').textContent=o?'−':'+';b.setAttribute('aria-expanded',o)}
+$('clAll').onclick=()=>{const ds=[...Q('#logBody .cl-d')],open=ds.some(d=>d.hidden);ds.forEach(d=>{if(d.hidden==open)clToggle(d.previousElementSibling)});$('clAll').textContent=open?'Collapse all':'Expand all'};
+$('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('/api/changelog',{cache:'no-store'})).json(),runV=st&&st.firmware.split(' ')[0];
+ $('logBody').innerHTML=c.releases.map((r,ri)=>'<section class="rel'+(ri?'':' first')+'"><div class="row"><h3>v'+esc(r.version)+'</h3>'+(r.stage?'<span class="chip">'+esc(r.stage)+'</span>':'')+(r.version==runV?'<span class="chip ok">Running</span>':'')+
+  '<span class="grow"></span><span class="faint small">'+esc(new Date(r.date+'T12:00:00Z').toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}))+'</span></div><ul class="cl">'+
+  r.entries.map((e,i)=>({e,i})).sort((a,b)=>CLO.indexOf(a.e.type)-CLO.indexOf(b.e.type)||a.i-b.i).map(({e})=>'<li><button class="cl-e"'+(e.detail?' aria-expanded="false" onclick="clToggle(this)"':' disabled')+'><span class="cl-b cl-'+esc(e.type)+'">'+(CLT[e.type]||esc(e.type))+'</span><span class="cl-t">'+esc(e.title)+'</span>'+(e.detail?'<span class="cl-c">+</span>':'')+'</button>'+(e.detail?'<p class="cl-d" hidden>'+esc(e.detail)+'</p>':'')+'</li>').join('')+'</ul></section>').join('');$('clAll').textContent='Expand all'}
+ catch(e){$('logBody').textContent='Could not load the changelog.'}};
+// ---- poll ----
+async function tick(){try{await paint(await (await fetch('/api/status')).json())}catch(e){if(!wsOk)$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
+// Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
+let ws=null,wsOk=false;
+function wsOpen(){try{ws=new WebSocket('ws://'+location.hostname+':81/')}catch(e){return}
+ ws.onopen=()=>{wsOk=true};ws.onmessage=e=>{try{paint(JSON.parse(e.data))}catch(x){}};
+ ws.onclose=()=>{wsOk=false;setTimeout(wsOpen,3000)}}
+let painting=false;
+async function paint(s){if(painting)return;painting=true;try{st=s;
+ $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
+ if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
+ flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();
+}finally{painting=false}}
+setMode(mode);setUnits(units);dirty(false);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
+</script></body></html>

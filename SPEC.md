@@ -13,8 +13,9 @@ We're building **AetherNode**: a network lighting node that takes sACN in and tr
 - Live control with no lag: faders and the colour picker update while you drag, unlike the BR Mesh app.
 - Programmable fade times, groups, scenes and cue lists.
 - Standard sACN input, so the node behaves like any other node on the production network.
-- Production reliability: hold last look on signal loss, a known state at power-up, no dependency on Home Assistant or the cloud.
+- Production reliability: hold last look on signal loss, a known state at power-up, no dependency on Home Assistant or the cloud, and nodes that keep talking to each other and the lights even when the network goes down.
 - Portable and repeatable: set up once, plug in at every event, and run standalone (own access point or USB) when there's no network.
+- No reliance on the BR Mesh app: AetherNode pairs lights to its own mesh key.
 
 **Out of scope for v1:** any driver other than BR Mesh (the driver interface is built now so more can be added later), pixel effects, Home Assistant integration.
 
@@ -79,6 +80,8 @@ Every input becomes a source with a priority, and the node merges them per fixtu
 - Every default priority above is configurable, and the web app and API show which source is controlling each fixture.
 - Grand master and blackout apply after the merge, so they cover every source.
 
+In a cluster, input that reaches any member travels the cluster link with its original priority, so every member computes the same merge and sends the same look.
+
 **Output: FastCon over Bluetooth**
 
 - Converts each fixture's channels to a FastCon command (on/off, brightness 0–127, colour; white mode if the bulbs support it).
@@ -132,14 +135,58 @@ The node runs on the production network when there is one, and on a single cable
 
 - Keep it on the production VLAN/SSID with no internet needed. Use unicast sACN by default; if you use multicast on wired links, turn on IGMP snooping on the UniFi switches. Never use multicast to Wi-Fi nodes.
 - Wi-Fi nodes: 2.4 GHz, a fixed channel, mounted near the AP. The web app shows signal strength and warns when it's weak.
-- **Multiple nodes:** each one gets a unique name, and every light is patched to exactly one node. Two nodes sending to the same light will fight each other. Give each node its own start address or universe.
+- **Multiple nodes:** each one gets a unique name. Nodes either work as a cluster (shared patch, all sending the same state) or standalone (their own patch and universe). Two nodes that aren't in the same cluster must never drive the same light. See Clusters and redundancy.
 
 **Security**
 
 - Admin password on the web app and API, with an optional read-only status view without login. An API token for Companion.
-- OTA updates need a password. The mesh key is write-only in the UI and never shown again after saving.
+- OTA updates need a password. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
 - The own-AP network uses WPA2 with a configurable password.
 - sACN and Art-Net have no authentication, which is why they stay on the production VLAN.
+
+## Clusters and redundancy
+
+Nodes can form a **cluster** and behave as one device: one patch, one look, and any node reaching any light. The **cluster link** keeps them talking to each other and to the lights even when the production network goes down. Both are part of v1.
+
+**Node roles** (set per node in the web app, changeable at any time)
+
+| Role | What it does | Use it for |
+| --- | --- | --- |
+| Standalone | Its own patch, universe and scenes; ignores other nodes | A one-off job: a special fixture group, a different universe, a separate area |
+| Cluster member | Shares the cluster's patch and look, and sends every change to the lights it can reach | Covering a big area; lights can move anywhere with no re-pairing |
+| Cluster leader | A member that also runs the cluster's playback (scenes, cues, fades) and owns the FastCon sequence counter | Elected automatically; set a preferred leader if you want one |
+
+- A site can run several clusters and standalone nodes at once, each on its own universes. Each cluster has a name, a cluster key and a universe list.
+- A node belongs to one cluster at a time. Moving it is a setting, not a reflash.
+- Every light belongs to one cluster or one standalone node, never both. The patch enforces it.
+
+**The cluster link (ESP-NOW)**
+
+- Nodes talk directly over ESP-NOW: peer to peer, with no access point or router, encrypted with the cluster key.
+- What it carries: the merged look (only the fixtures that changed), cue and scene state, the leader's sequence counter, heartbeats, and config sync (patch, groups, scenes), so every member holds a full copy.
+- **Any node is a way in.** Input arriving at any member, whether network, USB, or its own web app over its own access point, is passed to the rest of the cluster over the link.
+- **Relay:** a node beyond Wi-Fi range gets its data from its neighbours, hopping node to node with a configurable hop limit.
+- **Fixed channel:** ESP-NOW uses the same radio channel as Wi-Fi. Every node and the production AP sit on one fixed 2.4 GHz channel, set in the cluster config, so the link keeps working on that channel when the AP disappears.
+- **Airtime:** Wi-Fi, ESP-NOW and Bluetooth share one radio, so the link sends only changes at a capped rate. Measure the effect on fades in testing. Ethernet nodes make the best backbone because their radio carries no Wi-Fi.
+
+**What keeps working when something fails**
+
+| Failure | What still works |
+| --- | --- |
+| Production Wi-Fi or AP down | The cluster runs on over the link. The leader keeps playback; a phone on any node's own access point, or a laptop on USB or Ethernet into any node, controls the whole cluster |
+| Lighting PC loses the network | If it has a direct cable (USB or Ethernet) to any node, Onyx keeps working: its sACN enters that node and travels the link to the rest |
+| Leader dies | The next member by priority takes over within a few seconds with the current look and cue position, because every member already holds the state |
+| A member dies | The rest carry on. Lights only it could reach hold their last look, and the web app flags the gap |
+| Nothing left but power | The leader runs stored scenes and cues; Companion or a phone on a node's access point still triggers them |
+
+- **Recommended show setup:** the lighting PC wired (USB or Ethernet) into the booth node, every node on the cluster link, production Wi-Fi as the normal path. Lose the Wi-Fi and nothing visible changes.
+- **No conflicts:** members send identical commands with the leader's sequence counter, so a light that hears two nodes gets duplicates, not conflicting commands. Phase 1 confirms how the bulbs treat repeats.
+- **Coverage:** by default every member sends to every light. An optional per-node coverage list limits each node to nearby lights if overlapping nodes cost too much airtime.
+
+**Power and mounting**
+
+- Any node can run from a USB power bank. Pick one with a low-current or always-on mode (many shut off when the draw is light) and measure the runtime with a USB meter. If a battery dies, that node's lights hold their last look.
+- Magnetic mounting is fine: magnets don't affect 2.4 GHz radio. Keep the antenna end of the board facing away from metal surfaces, which do cut range.
 
 ## Fixture profile and channel map
 
@@ -202,7 +249,7 @@ Served from the board's own flash, with no internet or CDN needed. Laid out for 
 | --- | --- |
 | Live | Faders per fixture and group, colour wheel, swatches and white, all updating while you drag; grand master, blackout, park; shows which source controls each light |
 | Scenes | Record from output, edit, set fades, recall; cue list with GO/BACK; choose the power-up scene |
-| Patch | Add fixtures (driver, light ID, address, personality, group); auto-address; **Find lights** steps through the IDs, flashing each light so you can name it by where it is |
+| Patch | Add fixtures (driver, light ID, address, personality, group); auto-address; Pair lights finds unpaired bulbs and pairs them in a batch (see Pairing); **Find lights** steps through the IDs, flashing each light so you can name it by where it is |
 | Groups | Create groups, add fixtures, group masters |
 | Inputs | sACN universe and priority, Art-Net, USB, merge mode, source timeout, behaviour on signal loss |
 | Network | Mode, IP, mDNS name, access point settings, signal strength |
@@ -211,6 +258,17 @@ Served from the board's own flash, with no internet or CDN needed. Laid out for 
 
 - Keep the bundle small (Preact or plain JS, gzipped) so it fits the flash alongside the firmware.
 - Patch, groups and scenes use the same JSON format as the controller app, so a show file can be pushed to a node or pulled from one.
+
+**Pairing**
+
+New lights are paired in batches, never one by one. When a bulb powers up unpaired, it advertises for a pairing window; that behaviour is in the bulb's firmware, which we can't change. What we control is the node's side: it listens all the time, so nothing is missed.
+
+- **Continuous scan:** while Pair lights is open, the node lists every unpaired bulb it hears, with signal strength, and keeps the list updated.
+- **Pair all:** pairs every bulb in the list to the site's mesh key in one go, back to back, well inside the pairing window.
+- **Auto-pair mode:** pairs each new bulb the moment it appears. Plug in a whole string, walk away, come back to a paired rig.
+- **After pairing:** each bulb gets the next free light ID and DMX address, then Find lights walks through them, flashing each one so you can name it by where it is.
+- **Re-pairing:** a bulb already paired elsewhere needs its factory reset (usually a power-cycle sequence). A future relay driver could power-cycle a whole branch to reset and re-open the pairing window automatically.
+- If a cluster is running, pairing happens on one node and the new lights sync to every member over the cluster link.
 
 ## Controller app spec
 
@@ -243,7 +301,7 @@ The app is the brain: it runs on the production PC, does all the fade calculatio
 **Nodes and transport**
 
 - Discovers nodes by mDNS and ArtPoll, and shows each one's mode, signal, active source and firmware version.
-- Multi-node patch: every fixture belongs to exactly one node, and the app refuses a patch that assigns a light twice.
+- Clusters: shows every cluster and standalone node, patches each fixture to one cluster or one standalone node, and refuses a light assigned to two of them. It sets node roles, the preferred leader and the cluster's fixed channel.
 - Pushes patch, groups and scenes to a node so it can run standalone, and pulls them back. Both use the node's JSON format.
 - **USB mode:** sends to a node over USB serial instead of the network. It also receives sACN from Onyx on the laptop and relays it down the cable, so Onyx works with no network.
 - Show files are saved automatically with dated backups, and the last show reopens on launch.
@@ -262,13 +320,13 @@ Every failure should leave the lights in a known, sensible state, never dark by 
 | Node loses power or reboots | Power-up scene from config until a source arrives |
 | Bluetooth command lost | The next change resends full state, with an optional refresh of every light every few seconds to catch strays |
 | Two sources at once | Merged by priority (see Inputs and arbitration); the web app shows who is in control |
-| A light patched on two nodes | Blocked in the controller app; optionally the node listens for another node driving the same light ID and flags it |
+| A light driven by two nodes | Normal inside a cluster (identical commands). Across clusters or standalone nodes it's blocked in the patch; optionally a node listens for an outside node driving its light IDs and flags it |
 | Firmware update fails | Dual-partition OTA rolls back to the previous firmware automatically |
 | Config corrupt or invalid | Boots with safe defaults plus its own access point, and keeps the last good config for restore |
 
 - **Network:** unicast sACN on the production SSID/VLAN (2.4 GHz for the dev boards), with a DHCP reservation for each node.
 - **Watchdog:** a hardware watchdog restarts the node if the firmware hangs; the power-up look covers the restart.
-- **Fallback:** keep the BR Mesh app installed and paired until the system has run a full event.
+- **Fallback:** keep the BR Mesh app until own-key pairing is proven and the system has run a full event. After that it isn't needed.
 
 ## Development practices
 
@@ -339,13 +397,15 @@ Use the **MIT licence**, with a `LICENSE` file in the repo from the first commit
 
 Phase 1 is the gate: measure what the bulbs can actually take before building anything on top.
 
-1. **Protocol proof.** Firmware sends on/off, brightness and colour to one light from serial commands, then to all lights.
-   - Done when: every light responds reliably, and we've measured commands per second, latency and the ideal burst/gap timing.
+1. **Protocol proof.** Firmware sends on/off, brightness and colour to one light from serial commands, then to all lights. Also try pairing a factory-reset light to our own mesh key, so the BR Mesh app is never needed, then several at once. Measure how long a new bulb stays in pairing mode after power-up, and whether unpaired bulbs keep advertising until paired. Check how a bulb handles the same command arriving from two transmitters.
+   - Done when: every light responds reliably; we've measured commands per second, latency and the ideal burst/gap timing; we know whether own-key pairing works and how a bulb is put into pairing mode.
 2. **Node core.** sACN and Art-Net in, merge by priority, patch, the BR Mesh driver behind the driver interface, rate-limited scheduler, hold last look. Config hard-coded.
    - Done when: Onyx (or the sacn CLI) drives every light, and a 5 s fade on all lights looks acceptable.
 3. **Node platform.** Config stored on the board; Ethernet, Wi-Fi and its own access point with fallback; mDNS; ArtPoll reply; OTA with rollback; watchdog; backup and restore; password.
    - Done when: a fresh board is set up from a phone without touching code, and pulling the network drops it into its own access point.
-4. **Node web app and API.** Live, Patch (with Find lights), Groups, Inputs, Network, Status and System pages; HTTP and OSC API; WebSocket.
+4. **Clusters and the cluster link.** ESP-NOW link, node roles, leader election and failover, config sync, relay between nodes, fixed channel, cluster key.
+   - Done when: switching off the production AP changes nothing visible, killing the leader hands over within a few seconds, and a laptop on USB into any node controls every light.
+5. **Node web app and API.** Live, Patch (with Find lights), Groups, Inputs, Network, Status and System pages; HTTP and OSC API; WebSocket.
    - Done when: a whole event can be patched and run from a phone, and a Companion button controls a light over both HTTP and OSC.
 5. **Standalone playback.** Stored scenes, record from output, cue list, power-up scene, park.
    - Done when: with nothing but power connected, the node runs a show from Companion over its own access point.

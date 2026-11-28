@@ -1,0 +1,47 @@
+// Network bring-up (SPEC "Network and connection modes"):
+//   Ethernet if the board has it and the link is up (WT32-ETH01 build), else Wi-Fi client, else
+//   the node's own access point after a timeout. Forced AP starts the access point at once.
+// In access-point mode a captive DNS sends every name to the node, so a phone that joins the
+// network opens the setup page by itself.
+#pragma once
+
+#include <Arduino.h>
+#include <DNSServer.h>
+#include <IPAddress.h>
+
+#include "aether/config.h"
+
+namespace aether {
+
+class Net {
+ public:
+  enum class Mode : uint8_t { Connecting, Wifi, Ethernet, AccessPoint };
+
+  void begin(const NodeConfig &cfg);
+  void loop();
+  void startAccessPoint();  // now, until restart (BOOT held 3 s)
+
+  Mode mode() const { return mode_; }
+  const char *modeName() const;
+  bool up() const { return mode_ != Mode::Connecting; }
+  bool apOn() const { return apOn_; }
+  IPAddress ip() const;
+  bool dhcp() const { return true; }
+  int rssi() const;
+  String ssid() const;
+  void mac(uint8_t out[6]) const;
+  // Bumped every time the address changes, so UDP listeners know to restart
+  uint32_t generation() const { return gen_; }
+
+ private:
+  void setMode(Mode m);
+  NodeConfig cfg_;
+  Mode mode_ = Mode::Connecting;
+  bool apOn_ = false;
+  bool wifiTried_ = false;
+  uint32_t startMs_ = 0;
+  uint32_t gen_ = 0;
+  DNSServer dns_;
+};
+
+}  // namespace aether

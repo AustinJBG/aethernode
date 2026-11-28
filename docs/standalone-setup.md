@@ -1,0 +1,239 @@
+# Running a node on its own
+
+How to set up an AetherNode, pair lights and drive them from Onyx with no computer plugged into
+the node. Built ahead of Phase 1's results (branch `standalone-node`): own-key pairing still has
+to be proven on a real bulb.
+
+## 1. First power-up
+
+A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight away.
+
+1. Power the node from any USB supply.
+2. On your phone, join the Wi-Fi network named **aethernode-xxxx** (the last four characters are
+   from the board's MAC address). Password: **aethernode**.
+3. The setup page should open by itself. If it doesn't, browse to **http://192.168.4.1**.
+
+## 2. Join the production network (optional)
+
+On the setup page, under **Network**: tap **Scan**, pick the network, type its password and tap
+**Save and restart**. The node restarts and joins it; browse to **http://aethernode-xxxx.local**
+(or the node's IP from your router) to get back to the page.
+
+If the network isn't there at power-up, the node keeps trying for 30 seconds and then starts its
+own access point again, so you can always reach it. It looks for the Wi-Fi again every minute.
+
+Set an **admin password** under **Security** before the node goes on a shared network. Without
+one, anyone on the network can change its settings.
+
+The WT32-ETH01 build joins a wired network on its own (DHCP): plug in Ethernet and find it at
+http://aethernode-xxxx.local.
+
+## 3. Pair lights
+
+1. Press the **BOOT** button once (or **Start pairing** on the setup page). The blue LED blinks
+   twice a second: the node is listening for 5 minutes.
+2. Power on the new bulbs. Each one the node hears is paired to the site's mesh key and added as
+   the next light: light 1 on DMX 1-5, light 2 on 6-10 and so on.
+3. New bulbs obey straight away (no power-cycle was needed on the first one).
+4. Press BOOT again to stop, or let it time out.
+5. On the setup page, tap **Flash** next to each light to find it, then tap its name to say where
+   it is.
+
+A bulb that was paired somewhere else needs a factory reset first (usually a power-cycle
+sequence: see the bulb's manual).
+
+## 4. Run a show from the node (no console)
+
+The control page has five tabs: **Live**, **Cues**, **Looks**, **Lights** and **Setup**. It fills
+whatever screen it's on: phone, tablet or laptop. Tap the version at the top right for what's new.
+Open pages update live: the node pushes changes over a WebSocket (port 81), so a GO pressed on
+one phone shows on every other page at once. If that port is blocked, pages poll once a second.
+
+- **Live** works like a console's programmer. Tap lights to select them (tap again to deselect,
+  **All** / **None**), then set them with the encoders: **Intensity**, **Red**, **Green**, **Blue**
+  and **White**, each with a fader, a value box, **-**/**+** buttons and the mouse wheel (fine
+  steps; Shift for coarse). The **% / 0-255** toggle shows levels as percent or DMX values. **Colour picker** mode swaps the R/G/B encoders for a picker that sets
+  the same values, so the two always agree. Swatches, **Full** and **Out** are shortcuts.
+  - Each light's card shows what it's outputting (colour and %) and who controls it: **console**
+    (Onyx or another sACN/Art-Net source), **local** (set here, or by a look or cue), **parked**,
+    or **idle** (nothing is controlling it, so it holds its last look).
+  - **Grand master** and **Blackout** act on everything, after the merge, parks included.
+  - **Clear local** forgets every level set here and stops the cue list. Lights go back to the
+    console if it's sending, or hold their look.
+  - **Park** locks the selected lights at their level: nothing else (console, cues, Live) can
+    change them until you unpark. While a light is parked the encoders change its parked level.
+    Park only matters when something else is also trying to control the light: on a node with no
+    console running it looks no different from setting a level.
+  - **Identify** flashes a light white and off, twice a second, for 5 s. It goes over a park without removing it.
+- **Groups:** the row above the lights. Tap a group to select its lights (Shift adds them to the
+  selection). **+ Group** saves the selected lights as a group; tap a group, then **Update**,
+  **Rename** or **Delete** to change it. Each group is also an API target, `g<number>` (hover a
+  group to see its number), so a Companion button can set a whole group.
+- **Submasters:** each group gets a fader under the lights. It scales the group's intensity after
+  everything else (console, cues, parks), like a console's submaster; a light in two groups gets
+  both. They start at full and aren't saved: a restart puts them back to full.
+- **Effects:** pick an effect (**Breathe**, **Chase**, **Rainbow**, **Flicker** or **Strobe**), the
+  lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
+  size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
+  shape whatever the lights are already doing (Rainbow sets the colour), but not parked lights or
+  a light being identified. **Clear local** stops them all.
+- **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
+- **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
+  encoders always change at once.
+- **Looks** (called scenes before 0.5.0): set the lights (in Live, or from Onyx) and tap
+  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Update**
+  records over it; **At power-up** makes it the look the node starts with after a power cut. The
+  dots show each light's colour in the look.
+- **Cues:** the cue list. Each cue recalls a look, with a label, fade, delay and optional follow
+  (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
+  for it in one step; **Add cue** uses a look you already have. Big **GO** and **BACK** buttons;
+  the space bar is GO while the tab is open. **Save** lights up when there are unsaved changes.
+- **Cue lists:** **+ List** adds another cue list (up to 8, 100 cues in all), shown as buttons
+  above GO; tap one to work on it, with its own GO and BACK. Each list keeps its own place, so a
+  house-lights list and a show list can run side by side. When two lists set the same light, the
+  last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
+- **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
+  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear local. For
+  example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
+  its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
+  access; set the time zone under **Setup > Clock** (a list of common ones, or any POSIX TZ
+  string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
+  with the looks and cues, and in backups.
+- **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
+  the rig and label everything. Cancel stops.
+
+**Who wins.** Every source has a priority, sACN-style, and the highest wins each light: Identify
+(1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and
+local control (Live, looks, cues: 50 by default). So out of the box the node is a backup: as
+soon as Onyx sends, Onyx is in control, and when it stops, control comes back to local, with a
+1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
+control priority** above the console's. The Sources table shows everything sending right now.
+
+**White.** The bulbs are in colour mode or white mode, never both: a command carrying colour and
+white-LED levels together is dropped. So each light's **White from** setting (Lights tab) says:
+
+- **Auto** (the default): White alone uses the bulb's white LEDs, a clean neutral white. With a
+  colour set too, White is added to the colour through the RGB LEDs and the mix scaled to fit:
+  red with full white is pink, and moving either one changes it. A fade from a colour
+  to white goes through pastels, then switches to the white LEDs at the end.
+- **RGB only**: white is always mixed from red, green and blue (it looks slightly purple on C-2).
+  For a bulb without white LEDs: the **LED test** shows it (step 6 stays dark or blue).
+
+**RGB white** (Lights > Bulb tools). On Auto, the bulb has to switch from its white LEDs to its RGB
+LEDs when a colour joins white, and the two whites don't look alike, so the light jumps. Set the
+light's RGB white (the red, green and blue that make its white) to look like the white LEDs and the
+jump goes: **Match white** flips the light between the two every 1.5 s for a minute while you
+adjust it.
+
+**Command tester** (Lights > Bulb tools). The bulbs don't have DMX channels: each command is a
+mode (colour or white) plus a few bytes. The tester sends exactly the bytes you type and holds the
+light for a minute so nothing else overwrites them; **Release** gives it back. Use it to find out
+what a bulb's warm and cold bytes do, or whether some other combination mixes colour and white.
+
+**Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
+so the node sends about 16 commands a second, shared by every light that's changing. Shorter is
+faster but bulbs may miss commands. A bulb misses the odd one anyway, so once a light stops
+changing its last value goes out twice more (after 0.12 s and 1 s), using air time nothing else
+needs: a missed Out or end of a fade corrects itself. **Lights > Bulb tests > Blink test** blinks a light at a set
+rate to find where it stops keeping up.
+
+Looks and cues are stored on the board and survive a restart.
+
+## 5. Firmware, backup and reset (Setup tab)
+
+- **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it. If the new
+  firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
+  previous firmware by itself. Lights hold their look while it restarts.
+- **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
+  the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
+  password. Keep a backup of every node, and the password.
+- **Restore:** choose a backup file, type its password, tap **Restore**. It replaces everything on
+  the node and restarts it: a spare node takes over without re-pairing any bulb.
+- **Factory reset** erases everything, mesh key included, after you type RESET. Bulbs paired to
+  that key would need resetting and pairing again, so download a backup first.
+- A **watchdog** restarts the node by itself if it ever freezes for 10 seconds.
+
+Updates, backups, restores and factory reset need the admin password once one is set (the API
+token isn't enough).
+
+## 6. Companion
+
+Use Companion's **Generic HTTP** module and send **POST** requests to the node:
+
+| Button | URL |
+| --- | --- |
+| GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
+| Jump to cue 3 | `.../api/cue/3/go` |
+| GO / BACK on cue list 2 | `.../api/list/2/go`, `.../api/list/2/back`, cue 3 of it: `.../api/list/2/cue/3/go` |
+| Look 2 with a 3 s fade | `.../api/look/2/go?fade=3` (leave out `fade` for the look's own; `/api/scene/2/go` still works) |
+| Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `g2` for group 2, mixes like `1,g2`, `all` for every light) |
+| Master to 80% | `.../api/master?value=0.8` |
+| Group 1 submaster to half | `.../api/group/1/master?value=0.5` |
+| Chase on group 2 | `.../api/effect?type=chase&target=g2&period=2&size=0.5&spread=1` (types: `breathe`, `chase`, `rainbow`, `flicker`, `strobe`) |
+| Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
+| Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
+| Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
+| Clear local | `.../api/release` |
+| Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
+
+Each look's number is shown under its name in the Looks tab. Once an admin
+password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
+
+### OSC
+
+The node also listens for OSC on UDP port 8000 (**Setup > Input** turns it off or changes the
+port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can send it.
+
+| Address | Does |
+| --- | --- |
+| `/cue/go`, `/cue/back` | GO, BACK |
+| `/cue/3/go` (or `/cue/go 3`) | jump to cue 3 |
+| `/list/2/go`, `/list/2/back`, `/list/2/cue/3/go` | the same on cue list 2 (`/cue/...` is list 1) |
+| `/look/2/go [fade s]` | recall look 2 |
+| `/master <level>` | grand master |
+| `/group/1/master <level>` | group 1 submaster |
+| `/blackout 1`, `/blackout 0` | blackout on, off |
+| `/release` | clear local levels and effects |
+| `/effect/stop` | stop every effect |
+| `/light/<target>/dim\|red\|green\|blue\|white <level> [fade s]` | set one channel |
+| `/light/<target>/rgb <r> <g> <b> [fade s]` | set the colour |
+
+`<target>` is the same as in the URLs: `4`, `1,2,5`, `g2` or `all`. A level is a float 0-1 or an
+integer 0-255. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
+network you don't trust, turn it off.
+
+## 7. Onyx
+
+- Output **sACN** to the node's IP (unicast), on the node's universe (1 unless you changed it
+  under **Input**). Art-Net also works: Onyx's Art-Net universe 0 is the node's universe 1.
+- Each light is a 5-channel fixture: **Dimmer, Red, Green, Blue, White**, starting at the address
+  shown on the setup page.
+- When Onyx stops sending, the lights hold their last look.
+
+## BOOT button
+
+| Do this | What happens |
+| --- | --- |
+| Press | Pairing mode on or off |
+| Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now |
+| Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. Lights and the mesh key are kept |
+
+Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loader instead.
+
+## Status LED (blue)
+
+| LED | Meaning |
+| --- | --- |
+| Short blink every 2 s | On the network, no lighting data |
+| Double blink every 2 s | Running its own access point |
+| Slow blink, once a second | Joining the network |
+| Mostly on | Receiving sACN or Art-Net |
+| Steady blink, twice a second | Pairing mode |
+| Fast flicker | Sending pairing packets to a bulb |
+| Quick flash | A command went out to a light |
+
+## USB console
+
+Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
+secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear local).

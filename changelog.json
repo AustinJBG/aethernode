@@ -1,0 +1,346 @@
+{
+  "releases": [
+    {
+      "version": "0.6.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Several cue lists",
+          "detail": "Up to 8 cue lists, each with its own GO, BACK and place, running side by side. + List on the Cues tab; /api/list/{id}/go and OSC /list/{id}/go. Shows from before keep their cues as list 1, Main."
+        },
+        {
+          "type": "added",
+          "title": "Schedule",
+          "detail": "Timed events on the Cues tab: at a time, on chosen days, recall a look, GO a cue list, jump to a cue or clear local control. The node keeps time over NTP; set the time zone in Setup > Clock."
+        }
+      ]
+    },
+    {
+      "version": "0.5.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Group submasters",
+          "detail": "Each group gets a fader on the Live tab that scales its lights' intensity after everything else, like a console's submaster. Also /api/group/{id}/master."
+        },
+        {
+          "type": "added",
+          "title": "Effects",
+          "detail": "Breathe, chase, rainbow, flicker and strobe on the selection, all lights or a group, with period, size and spread. Up to 8 at once, over the API too."
+        },
+        {
+          "type": "added",
+          "title": "Record cue",
+          "detail": "Stores what is lit now as a new look and adds a cue that recalls it, in one tap."
+        },
+        {
+          "type": "added",
+          "title": "Find lights",
+          "detail": "Flashes each light in turn and asks for its name, to label a rig quickly. Identify can now run longer and be stopped."
+        },
+        {
+          "type": "added",
+          "title": "OSC input",
+          "detail": "Cues, looks, masters, group submasters, blackout, effects and lights over OSC on UDP port 8000 (Setup > Input)."
+        },
+        {
+          "type": "added",
+          "title": "Live updates",
+          "detail": "Open pages get changes pushed from the node over a WebSocket, so every phone and laptop shows the same thing at once. Polling is the fallback."
+        },
+        {
+          "type": "changed",
+          "title": "Scenes are now Looks",
+          "detail": "The console names: a look is a stored state, the cue list runs looks. The Cues tab comes first. Old scene URLs still work."
+        }
+      ]
+    },
+    {
+      "version": "0.4.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Themes",
+          "detail": "Setup > Appearance: pick an accent colour (blue by default) and a dark, black or light background. Saved in each browser."
+        },
+        {
+          "type": "added",
+          "title": "RGB white per light, with Match white",
+          "detail": "Lights > RGB white sets the red, green and blue that make a light's white. Match white flips between the white LEDs and the RGB white so you can tune them to look the same, which takes out the jump when a colour joins white."
+        },
+        {
+          "type": "changed",
+          "title": "Dialogs built into the page",
+          "detail": "Naming, deleting and confirming now use the page's own dialogs instead of the browser's pop-ups. Factory reset waits until RESET is typed."
+        },
+        {
+          "type": "changed",
+          "title": "Cleaner, consistent layout",
+          "detail": "Setup and Lights panels pack without gaps, every form has labels and the same buttons, the Lights table comes first with one test-light picker for all bulb tools, and the light tiles have a Fixtures header with the groups."
+        },
+        {
+          "type": "fixed",
+          "title": "Mouse wheel on the master fader",
+          "detail": "The master fader now follows the wheel like the encoders (Shift for steps of 10)."
+        }
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Command tester",
+          "detail": "Lights > Bulb tests: send a light one raw command, exactly the bytes you type (colour or white mode, brightness, R, G, B, warm, cold), to find out what each one does."
+        },
+        {
+          "type": "added",
+          "title": "Fade time for Full, Out and swatches",
+          "detail": "A fade selector beside Full and Out on the programmer: Snap, 0.5, 1, 2, 3 or 5 s. Encoders still change at once."
+        },
+        {
+          "type": "added",
+          "title": "Edit a scene's fade",
+          "detail": "Each scene card has its fade time: change it any time after recording."
+        },
+        {
+          "type": "added",
+          "title": "Light groups",
+          "detail": "Save selected lights as a named group, then tap it on the Live tab to select them all at once (Shift adds). Groups are API targets too: /api/fixture/g2 sets group 2 from Companion."
+        },
+        {
+          "type": "changed",
+          "title": "White from is now Auto or RGB only",
+          "detail": "Auto (the new default) uses the bulb's white LEDs for white alone, a clean neutral white; with a colour, white is added through the RGB LEDs, so colour and white each change the mix. RGB only always mixes white from red, green and blue, for a bulb without white LEDs. Lights set to RGB LEDs or White LEDs move to Auto."
+        },
+        {
+          "type": "fixed",
+          "title": "Identify seemed to do nothing",
+          "detail": "It set the light to full white, which shows nothing on a light already white. It now flashes white and off twice a second."
+        },
+        {
+          "type": "fixed",
+          "title": "Missed commands: Out left lights on, blinks skipped",
+          "detail": "A bulb misses the odd command and nothing sent it again. Commands now advertise more often, and once a light settles its value goes out twice more (after 0.12 s and 1 s), in air time nothing else needs."
+        },
+        {
+          "type": "fixed",
+          "title": "Fading from a colour to white didn't work",
+          "detail": "The steps in between carried colour and white together, which the bulbs drop. They now go as pastels."
+        },
+        {
+          "type": "fixed",
+          "title": "What's new showed an old changelog",
+          "detail": "The browser kept the changelog for an hour, so after an update it showed the previous firmware's."
+        },
+        {
+          "type": "fixed",
+          "title": "Colour did nothing with white up",
+          "detail": "With white at full, white washed out any colour added to it. White is now added to the colour and the mix scaled to fit, so red and full white make pink."
+        }
+      ]
+    },
+    {
+      "version": "0.2.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Console-style programmer",
+          "detail": "Select lights on the Live tab and set Intensity, Red, Green, Blue and White on encoders: fader, value box, - and + buttons, mouse wheel (Shift for coarse). Colour picker mode and swatches set the same values. Levels show as % or DMX 0-255."
+        },
+        {
+          "type": "added",
+          "title": "New control page",
+          "detail": "A dark, full-width page built like a lighting console: fixture tiles with each light's output and who controls it, a cue list with current and next cue, scene cards, and status chips along the top. Works on a laptop, tablet or phone."
+        },
+        {
+          "type": "added",
+          "title": "Firmware updates from the page",
+          "detail": "Setup > Firmware uploads a new firmware over the network. If the new firmware doesn't run properly three boots in a row, the node goes back to the previous one by itself."
+        },
+        {
+          "type": "added",
+          "title": "Backup and restore",
+          "detail": "One file with settings, lights, scenes and cues, so a spare node can take over. The mesh key and passwords inside are encrypted with a password you choose."
+        },
+        {
+          "type": "added",
+          "title": "Watchdog",
+          "detail": "If the node ever freezes for 10 seconds it restarts by itself. Lights hold their look meanwhile."
+        },
+        {
+          "type": "added",
+          "title": "Factory reset",
+          "detail": "Setup > System erases everything on the node, mesh key included, after you type RESET."
+        },
+        {
+          "type": "added",
+          "title": "Bulb tests",
+          "detail": "The LED test steps a light through each kind of command to show which LEDs it has; the blink test finds how fast it follows. Each newly paired bulb's code is recorded."
+        },
+        {
+          "type": "added",
+          "title": "White from RGB or white LEDs, per light",
+          "detail": "Lights tab, White from: RGB LEDs (the default, works on every bulb and makes pastels with a colour) or the bulb's own white LEDs."
+        },
+        {
+          "type": "added",
+          "title": "Sources and local priority",
+          "detail": "Setup lists everything sending and its priority. Local control's priority is a setting: below the console it's a backup, above it overrides."
+        },
+        {
+          "type": "added",
+          "title": "Send time setting",
+          "detail": "How long each command is broadcast to the bulbs: shorter is faster, longer is more reliable."
+        },
+        {
+          "type": "added",
+          "title": "What's new",
+          "detail": "Tap the version at the top right to see this changelog."
+        },
+        {
+          "type": "changed",
+          "title": "Release to network is now Clear local",
+          "detail": "It clears everything set on the page and stops the cue list. Lights are labelled console, local, parked or idle."
+        },
+        {
+          "type": "changed",
+          "title": "Faders, park and GO take effect at once",
+          "detail": "A local change no longer waits for a 1 s crossfade. Falling back when the console stops still crossfades."
+        },
+        {
+          "type": "changed",
+          "title": "Identify no longer removes a park",
+          "detail": "Identify sits above park: the light flashes, then goes back to its parked level."
+        },
+        {
+          "type": "fixed",
+          "title": "Page stopping and jumpy faders",
+          "detail": "The node was short of memory. Bluetooth now uses less and the page is sent compressed."
+        },
+        {
+          "type": "fixed",
+          "title": "Faders showing the wrong level",
+          "detail": "A fader now shows what you set, not the output after the master, and a late request can no longer overwrite a newer value."
+        },
+        {
+          "type": "fixed",
+          "title": "White did nothing, and blocked colour changes",
+          "detail": "The tested bulbs ignore white-LED commands and drop any command carrying them, so white did nothing and colour changes were lost while white was up. White now comes from the RGB LEDs."
+        },
+        {
+          "type": "fixed",
+          "title": "Identify and scenes with white did nothing",
+          "detail": "Same cause: they used the white LEDs. Both now light up."
+        },
+        {
+          "type": "fixed",
+          "title": "Full did nothing on a fresh light",
+          "detail": "A light with no colour set now opens white when its intensity goes up."
+        },
+        {
+          "type": "fixed",
+          "title": "Scenes recorded with the master down",
+          "detail": "Scenes and fades now use the look itself, not the output after the grand master."
+        }
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "stage": "InDev",
+      "date": "2026-11-27",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Control BR Mesh lights from the USB serial console",
+          "detail": "On, off, brightness, colour and white mode for one light, a list of lights or all of them, plus a DMX-style command that goes through the 5-channel fixture map."
+        },
+        {
+          "type": "added",
+          "title": "Pair bulbs to our own mesh key, no BR Mesh app",
+          "detail": "scan lists unpaired bulbs with signal strength; pair, pair all and autopair give each one the next free light ID. newkey makes a site key. Not yet tried on real bulbs."
+        },
+        {
+          "type": "added",
+          "title": "Pairing window timing",
+          "detail": "While scanning, every unpaired bulb is logged when first heard, when it goes quiet and when it comes back, with how long it advertised."
+        },
+        {
+          "type": "added",
+          "title": "Throughput tests",
+          "detail": "burst, ramp and sweep log commands per second, per-light update rate and latency, with burst length, gap, interval and repeats adjustable live."
+        },
+        {
+          "type": "added",
+          "title": "Duplicate-command test tools",
+          "detail": "seq sets or freezes the sequence number so two boards can send identical commands, and sniff logs every FastCon packet heard."
+        },
+        {
+          "type": "added",
+          "title": "Automatic builds and tests",
+          "detail": "Every push builds the firmware, runs the hardware-free tests and scans for committed secrets on the Unraid runner."
+        },
+        {
+          "type": "added",
+          "title": "Scan health check",
+          "detail": "While scanning for bulbs, the node prints how many Bluetooth adverts it hears every 10 seconds, so you can tell a quiet room from a scanner that isn't working."
+        },
+        {
+          "type": "added",
+          "title": "Status light",
+          "detail": "The board's blue LED shows what the node is doing: a short blink every 2 seconds when idle, a steady blink while scanning for bulbs, a fast flicker while pairing, and a quick flash whenever it sends to a light."
+        },
+        {
+          "type": "added",
+          "title": "Runs on its own",
+          "detail": "The node keeps its settings, mesh key and light list on the board, so it works after a restart with no computer attached."
+        },
+        {
+          "type": "added",
+          "title": "Setup page",
+          "detail": "Open http://<node name>.local, or join the node's own Wi-Fi network from a phone, to pick a Wi-Fi network, set the universe and first address, pair and name lights, flash a light to find it, and set an admin password."
+        },
+        {
+          "type": "added",
+          "title": "Pairing button",
+          "detail": "Press BOOT to pair every new bulb nearby for 5 minutes; each one gets the next light number and DMX address. Hold 3 s to start the node's own access point, or 10 s to reset the network settings (lights and mesh key are kept)."
+        },
+        {
+          "type": "added",
+          "title": "sACN and Art-Net input",
+          "detail": "Onyx or any console drives the lights over sACN or Art-Net on the node's universe, merged by priority, holding the last look when the console stops. Consoles find the node with ArtPoll."
+        },
+        {
+          "type": "added",
+          "title": "Ethernet board",
+          "detail": "Builds for the WT32-ETH01, which joins a wired network on its own."
+        },
+        {
+          "type": "added",
+          "title": "Live control on the node",
+          "detail": "Dimmer, colour and white for each light and for all lights, a master, blackout, park and release, from any phone or laptop on the node's page."
+        },
+        {
+          "type": "added",
+          "title": "Scenes and cue list",
+          "detail": "Record what's lit as a scene, recall it with a fade, and build a cue list with fades, delays, follow and big GO/BACK buttons. Pick a scene for the node to start with after a power cut. Stored on the board."
+        },
+        {
+          "type": "added",
+          "title": "Companion control",
+          "detail": "Companion's Generic HTTP module can fire cues and scenes, set lights, the master and blackout, park and release, with an API token once a password is set."
+        }
+      ]
+    }
+  ]
+}

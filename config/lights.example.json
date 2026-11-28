@@ -1,0 +1,10 @@
+{
+  "_readme": "Template. Copy to config/lights.local.json (git-ignored) and fill it in. The firmware build reads lights.local.json; this example is never used.",
+  "schemaVersion": 1,
+  "meshKey": "",
+  "_meshKey": "8 hex characters from the BR Mesh app, e.g. 1A2B3C4D. See the esphome-fastcon README, 'Finding Your Mesh Key'. Never commit it.",
+  "lights": [
+    { "id": 1, "name": "", "location": "", "model": "", "rgbw": null }
+  ],
+  "_lights": "One entry per bulb. id = BR Mesh light ID (1-255, usually the order they were added in the app). rgbw: true, false, or null if not checked yet. Leave out any you don't know."
+}

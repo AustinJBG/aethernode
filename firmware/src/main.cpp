@@ -1,0 +1,491 @@
+// AetherNode firmware: sACN / Art-Net in over Wi-Fi or Ethernet, BR Mesh lights out over Bluetooth.
+// Runs on its own: settings live on the board, the BOOT button starts pairing, and a setup page is
+// served at http://<name>.local (or 192.168.4.1 on the node's own access point). The USB console
+// stays available for testing. Logic lives in lib/aether_core; this file wires up the hardware.
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <esp_mac.h>
+#include <esp_task_wdt.h>
+#include <time.h>
+
+#include <cstring>
+#include <string>
+
+#include "aether/brmesh_driver.h"
+#include "aether/button.h"
+#include "aether/config.h"
+#include "aether/console.h"
+#include "aether/node_core.h"
+#include "aether/pairing.h"
+#include "aether/playback.h"
+#include "aether/sacn.h"
+#include "aether/throughput_test.h"
+#include "aether/version.h"
+#include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
+#include "esp32_advertiser.h"
+#include "esp32_scanner.h"
+#include "net.h"
+#include "ota_guard.h"
+#include "settings_store.h"
+#include "show_store.h"
+#include "web.h"
+
+using namespace aether;
+
+#ifndef AETHER_STATUS_LED
+#define AETHER_STATUS_LED 2  // DevKit blue LED (the red one is power). -1 = none
+#endif
+#ifndef AETHER_BUTTON_PIN
+#define AETHER_BUTTON_PIN 0  // BOOT. -1 = no button (WT32-ETH01: GPIO0 is the Ethernet clock)
+#endif
+static constexpr uint32_t kPairingModeMs = 5 * 60 * 1000;  // pairing mode turns itself off
+
+static Esp32Advertiser g_adv;
+static Esp32Clock g_clock;
+static SerialSink g_log;
+static BrMeshDriver g_driver(g_adv, g_clock);
+static ThroughputTest g_test(g_driver, g_clock, g_log);
+static Esp32Scanner g_scanner;
+static Pairing g_pairing(g_driver, g_scanner, g_clock, g_log);
+static uint32_t hwRandom() { return esp_random(); }
+static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
+
+static NodeConfig g_cfg;
+static SettingsStore g_store;
+static NodeCore g_node(g_driver, g_clock);
+static Show g_show;
+static ShowStore g_showStore;
+static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
+static Net g_net;
+static Web g_web;
+static ButtonGesture g_button;
+static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
+static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
+static uint32_t g_netGen = 0;
+static std::string g_ntpApplied;  // tz + server the clock was last started with
+static uint32_t g_configVersion = 1;
+
+static bool g_pairingMode = false;
+static uint32_t g_pairingUntil = 0;
+static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
+
+static std::string g_line;
+static uint32_t g_lastAsyncErrors = 0;
+
+// ---- settings -------------------------------------------------------------------------------
+
+static void configChanged() {
+  g_node.applyConfig(g_cfg);
+  g_pairing.setUsedIds(lightIds(g_cfg));
+  g_pairing.tunables().group = g_cfg.pairGroup;
+  g_console.setLightIds(lightIds(g_cfg));
+  if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
+  g_driver.tunables().advDurationMs = g_cfg.sendMs;
+  // Advertise every 20 ms (the least BLE allows) so each command gets 2-3 tries in its burst, and
+  // resend settled values: both make up for the commands a bulb misses.
+  g_driver.tunables().advIntervalMin = 0x20;
+  g_driver.tunables().advIntervalMax = 0x20;
+  g_driver.tunables().refresh1Ms = 120;
+  g_driver.tunables().refresh2Ms = 1000;
+  for (const FixtureConfig &f : g_cfg.fixtures)
+    g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
+                            RgbWhite{f.rgbWhite[0], f.rgbWhite[1], f.rgbWhite[2]});
+  // Clock: the time zone applies at once; NTP (re)starts once the network is up (see loop)
+  setenv("TZ", g_cfg.tz.c_str(), 1);
+  tzset();
+  g_store.markDirty(millis());
+  g_configVersion++;
+}
+
+// Starts or restarts NTP when the network is up and the server or time zone changed
+static void clockLoop(uint32_t now) {
+  if (g_netGen && g_ntpApplied != g_cfg.tz + "|" + g_cfg.ntp) {
+    g_ntpApplied = g_cfg.tz + "|" + g_cfg.ntp;
+    configTzTime(g_cfg.tz.c_str(), g_cfg.ntp.c_str());
+  }
+  static uint32_t at = 0;
+  if (now - at < 1000) return;
+  at = now;
+  const time_t t = time(nullptr);
+  if (t < 1700000000) return;  // not set yet
+  struct tm lt;
+  localtime_r(&t, &lt);
+  const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
+  if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
+}
+
+static void loadSettings() {
+  bool corrupt = false;
+  const bool loaded = g_store.load(g_cfg, corrupt);
+  bool save = false;
+  if (!loaded) {
+    // First boot (or unreadable settings): defaults, named after the board
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char name[24];
+    snprintf(name, sizeof(name), "aethernode-%02x%02x", mac[4], mac[5]);
+    g_cfg = NodeConfig();
+    g_cfg.name = name;
+    if (corrupt) {
+      g_cfg.forceAp = true;
+      g_log.write("WARN stored settings are unreadable: starting with defaults and the access point\n");
+    } else {
+      save = true;
+      static const uint8_t ids[] = AETHER_LIGHT_IDS;
+      for (uint8_t id : ids)
+        if (id) addLight(g_cfg, id);
+    }
+  }
+#if AETHER_HAS_MESH_KEY
+  // A key in config/lights.local.json seeds a board that doesn't have one yet
+  if (!g_cfg.hasMeshKey) {
+    static const uint8_t key[4] = AETHER_MESH_KEY_BYTES;
+    memcpy(g_cfg.meshKey, key, 4);
+    g_cfg.hasMeshKey = true;
+    save = true;
+    g_log.write("Mesh key: copied from config/lights.local.json into the board's settings\n");
+  }
+#endif
+  if (g_cfg.apiToken.empty()) {  // for Companion; shown on the control page
+    char t[17];
+    snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    g_cfg.apiToken = t;
+    save = true;
+  }
+  if (save) g_store.saveNow(g_cfg);
+}
+
+// The console's 'key' and 'newkey' set the driver's key: keep the stored settings in step
+static void syncKeyFromConsole() {
+  if (!g_driver.hasMeshKey()) return;
+  const uint8_t *k = g_driver.encoder().meshKey();
+  if (g_cfg.hasMeshKey && memcmp(k, g_cfg.meshKey, 4) == 0) return;
+  memcpy(g_cfg.meshKey, k, 4);
+  g_cfg.hasMeshKey = true;
+  g_store.saveNow(g_cfg);
+  g_configVersion++;
+  g_log.write("Mesh key saved to the board's settings\n");
+}
+
+// Newly paired bulbs become lights at the next free DMX address
+static void syncPairedLights() {
+  const std::vector<uint8_t> &paired = g_pairing.pairedIds();
+  bool changed = false;
+  for (; g_pairedSeen < paired.size(); g_pairedSeen++) {
+    const uint8_t id = paired[g_pairedSeen];
+    if (addLight(g_cfg, id)) {
+      for (FixtureConfig &f : g_cfg.fixtures)
+        if (f.lightId == id) {
+          if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
+          g_log.printf("LIGHT %u added at DMX %u-%u, universe %u\n", id,
+                       f.address, f.address + footprint(f.personality) - 1, g_cfg.universe);
+        }
+      changed = true;
+    } else {
+      g_log.printf("WARN light %u paired but the universe is full: not patched\n", id);
+    }
+  }
+  if (changed) configChanged();
+}
+
+// ---- pairing mode (BOOT press or setup page) ------------------------------------------------
+
+static void setPairingMode(bool on) {
+  if (on && !g_driver.hasMeshKey()) {
+    g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
+    return;
+  }
+  g_pairingMode = on;
+  g_pairing.setAutoPair(on);
+  if (on) {
+    g_pairing.startScan();
+    g_pairingUntil = millis() + kPairingModeMs;
+    g_log.write("PAIRING MODE on for 5 minutes: power on the new bulbs\n");
+  } else {
+    g_pairing.stopScan();
+    g_log.write("PAIRING MODE off\n");
+  }
+}
+
+static uint32_t pairingSecondsLeft() {
+  return g_pairingMode ? (g_pairingUntil - millis()) / 1000 : 0;
+}
+
+// ---- network --------------------------------------------------------------------------------
+
+static void restartUdp() {
+  g_sacnUdp.stop();
+  g_artUdp.stop();
+  g_oscUdp.stop();
+  g_sacnOpen = g_artOpen = g_oscOpen = false;
+  if (!g_net.up()) return;
+  if (g_cfg.sacn) {
+    if (g_cfg.multicast && g_net.mode() == Net::Mode::Ethernet) {
+      uint8_t g[4];
+      sacn::multicastAddress(g_cfg.universe, g);
+      g_sacnOpen = g_sacnUdp.beginMulticast(IPAddress(g[0], g[1], g[2], g[3]), sacn::kPort);  // + unicast
+    } else {
+      g_sacnOpen = g_sacnUdp.begin(sacn::kPort);
+    }
+  }
+  if (g_cfg.artnet) g_artOpen = g_artUdp.begin(artnet::kPort);
+  if (g_cfg.osc) {
+    g_oscOpen = g_oscUdp.begin(g_cfg.oscPort);
+    if (!g_oscOpen) g_log.printf("WARN couldn't open OSC port %u\n", g_cfg.oscPort);
+  }
+  if (g_cfg.sacn && !g_sacnOpen) g_log.write("WARN couldn't open the sACN port\n");
+  if (g_cfg.artnet && !g_artOpen) g_log.write("WARN couldn't open the Art-Net port\n");
+
+  const IPAddress ip = g_net.ip();
+  const uint8_t ipb[4] = {ip[0], ip[1], ip[2], ip[3]};
+  uint8_t mac[6];
+  g_net.mac(mac);
+  g_node.setNetInfo(ipb, mac, g_net.dhcp(), g_cfg.name.c_str());
+}
+
+static void printNet() {
+  g_log.printf("NET %s ip=%s name=%s.local", g_net.modeName(), g_net.ip().toString().c_str(), g_cfg.name.c_str());
+  if (g_net.mode() == Net::Mode::Wifi) g_log.printf(" ssid=%s rssi=%d", g_net.ssid().c_str(), g_net.rssi());
+  if (g_net.apOn()) g_log.printf(" access-point=%s", g_cfg.name.c_str());
+  g_log.printf(" universe=%u lights=%u\n", g_cfg.universe, (unsigned)g_cfg.fixtures.size());
+}
+
+static void pollUdp(WiFiUDP &u, uint16_t port) {
+  static uint8_t buf[700];
+  static uint8_t reply[artnet::kPollReplySize];
+  for (int i = 0; i < 16; i++) {
+    const int n = u.parsePacket();
+    if (n <= 0) return;
+    const int len = u.read(buf, sizeof(buf));
+    if (len <= 0) continue;
+    const IPAddress from = u.remoteIP();
+    const uint8_t src[4] = {from[0], from[1], from[2], from[3]};
+    const size_t r = g_node.onUdp(port, buf, static_cast<size_t>(len), src, reply, sizeof(reply));
+    if (r) {
+      u.beginPacket(from, artnet::kPort);
+      u.write(reply, r);
+      u.endPacket();
+    }
+  }
+}
+
+// ---- status LED -----------------------------------------------------------------------------
+//   short blink every 2 s   network up, idle         double blink every 2 s   own access point
+//   slow 1 Hz blink         joining the network      mostly on                receiving sACN/Art-Net
+//   steady 2 Hz blink       pairing mode             fast flicker             sending pairing packets
+//   quick flash             a command went to a light
+//   held BOOT: on after 3 s (release = access point), fast flicker at 10 s (network reset)
+
+static void updateLed() {
+  static uint32_t lastSends = 0, flashUntil = 0;
+  const uint32_t now = millis();
+  const uint32_t sends = g_driver.status().sends;
+  if (sends != lastSends) {
+    lastSends = sends;
+    flashUntil = now + 40;
+  }
+  bool provisioning = false;
+  for (const SeenBulb &b : g_pairing.bulbs()) provisioning = provisioning || b.pairing;
+
+  const uint32_t held = g_button.heldMs(now);
+  bool on;
+  bool flashable = true;
+  if (held >= ButtonGesture::kResetHoldMs) on = (now / 50) % 2, flashable = false;
+  else if (held >= ButtonGesture::kApHoldMs) on = true, flashable = false;
+  else if (provisioning) on = (now / 62) % 2, flashable = false;
+  else if (g_pairing.scanning()) on = (now / 250) % 2;
+  else if (g_node.receiving()) on = true;
+  else if (g_net.mode() == Net::Mode::Connecting) on = (now / 500) % 2;
+  else if (g_net.mode() == Net::Mode::AccessPoint) {
+    const uint32_t t = now % 2000;
+    on = t < 60 || (t >= 200 && t < 260);
+  } else on = (now % 2000) < 60;
+  if (flashable && now < flashUntil) on = !on;
+  if (AETHER_STATUS_LED >= 0) digitalWrite(AETHER_STATUS_LED, on ? HIGH : LOW);
+}
+
+// ---- console extras (node-level commands the core console doesn't know) --------------------
+
+static bool nodeCommand(const std::string &line) {
+  if (line == "net") return printNet(), true;
+  if (line == "pairmode on") return setPairingMode(true), true;
+  if (line == "pairmode off") return setPairingMode(false), true;
+  if (line.rfind("go ", 0) == 0) {  // go <scene>
+    const long id = strtol(line.c_str() + 3, nullptr, 10);
+    g_log.write(g_playback.goScene(static_cast<uint16_t>(id)) ? "OK\n" : "ERR no such scene\n");
+    return true;
+  }
+  if (line == "cue go") return g_log.write(g_playback.cueGo() ? "OK\n" : "ERR no next cue\n"), true;
+  if (line == "cue back") return g_log.write(g_playback.cueBack() ? "OK\n" : "ERR no previous cue\n"), true;
+  if (line == "release") {
+    g_playback.release();
+    g_node.releaseParks();
+    g_log.write("OK released to the network\n");
+    return true;
+  }
+  if (line == "config") {
+    g_log.printf("%s\n", configToJson(g_cfg, false).c_str());
+    return true;
+  }
+  if (line.rfind("wifi ", 0) == 0) {  // wifi <ssid> [password]  (no spaces in the name)
+    const size_t sp = line.find(' ', 5);
+    NodeConfig next = g_cfg;
+    next.wifiSsid = line.substr(5, sp == std::string::npos ? std::string::npos : sp - 5);
+    next.wifiPass = sp == std::string::npos ? "" : line.substr(sp + 1);
+    next.forceAp = false;
+    std::string err;
+    if (!validateConfig(next, err)) return g_log.printf("ERR %s\n", err.c_str()), true;
+    g_cfg = next;
+    g_store.saveNow(g_cfg);
+    g_log.write("OK Wi-Fi saved, restarting\n");
+    delay(300);
+    ESP.restart();
+  }
+  return false;
+}
+
+// ---- setup and loop -------------------------------------------------------------------------
+
+void setup() {
+  Serial.begin(115200);
+  ota_guard::onBoot();  // after a failed update: back to the previous firmware
+  if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
+  if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
+  delay(200);
+  g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
+
+  const bool ok = g_driver.begin();
+  g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
+
+  loadSettings();
+  if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
+  g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
+  configChanged();
+  g_store.markClean();  // loading isn't a change
+  g_pairedSeen = g_pairing.pairedIds().size();
+
+  // Show (scenes, cues); the power-up scene gives a known look until a console sends
+  if (!g_showStore.begin()) g_log.write("WARN show storage didn't mount: scenes won't be saved\n");
+  if (g_showStore.load(g_show))
+    g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)cueCount(g_show));
+  if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
+    g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
+
+  g_net.begin(g_cfg);
+  WebContext ctx;
+  ctx.cfg = &g_cfg;
+  ctx.store = &g_store;
+  ctx.node = &g_node;
+  ctx.drv = &g_driver;
+  ctx.pairing = &g_pairing;
+  ctx.net = &g_net;
+  ctx.playback = &g_playback;
+  ctx.show = &g_show;
+  ctx.showStore = &g_showStore;
+  ctx.configVersion = &g_configVersion;
+  ctx.setPairingMode = setPairingMode;
+  ctx.pairingMode = [] { return g_pairingMode; };
+  ctx.pairingSecondsLeft = pairingSecondsLeft;
+  ctx.configChanged = configChanged;
+  g_web.begin(ctx);
+
+  g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
+               g_cfg.name.c_str(), g_cfg.universe, (unsigned)g_cfg.fixtures.size(), g_cfg.name.c_str());
+  g_log.write("BOOT button: press = pairing mode, hold 3 s = access point, hold 10 s = reset network settings\n");
+  g_console.printStatus();
+  g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off', 'go <scene>', 'cue go/back', 'release' too).\n> ");
+}
+
+void loop() {
+  ota_guard::loop(millis());
+  while (Serial.available()) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r' || c == '\n') {
+      if (!g_line.empty()) {
+        g_log.write("\n");
+        if (!nodeCommand(g_line)) g_console.handleLine(g_line);
+        g_line.clear();
+        g_log.write("> ");
+      }
+    } else if (c == 0x08 || c == 0x7f) {
+      if (!g_line.empty()) g_line.pop_back();
+    } else if (g_line.size() < 200) {
+      g_line += c;
+      Serial.write(c);  // echo
+    }
+  }
+
+  const uint32_t now = millis();
+  if (AETHER_BUTTON_PIN >= 0) {
+    switch (g_button.update(digitalRead(AETHER_BUTTON_PIN) == LOW, now)) {
+      case ButtonGesture::Event::Press:
+        setPairingMode(!g_pairingMode);
+        break;
+      case ButtonGesture::Event::HoldAp:
+        g_log.write("BUTTON access point on until restart\n");
+        g_net.startAccessPoint();
+        break;
+      case ButtonGesture::Event::HoldReset:
+        g_log.write("BUTTON network settings and passwords reset (lights and mesh key kept). Restarting.\n");
+        resetNetwork(g_cfg);
+        g_store.saveNow(g_cfg);
+        delay(500);
+        ESP.restart();
+        break;
+      default:
+        break;
+    }
+  }
+  if (g_pairingMode && static_cast<int32_t>(now - g_pairingUntil) >= 0) setPairingMode(false);
+
+  g_net.loop();
+  if (g_net.generation() != g_netGen) {
+    g_netGen = g_net.generation();
+    restartUdp();
+    printNet();
+    g_ntpApplied.clear();  // new network: start NTP again
+  }
+  clockLoop(now);
+  if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
+  if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
+  if (g_oscOpen) {
+    static uint8_t obuf[512];
+    for (int i = 0; i < 8; i++) {
+      const int n = g_oscUdp.parsePacket();
+      if (n <= 0) break;
+      const int len = g_oscUdp.read(obuf, sizeof(obuf));
+      if (len > 0) g_web.onOsc(obuf, static_cast<size_t>(len));
+    }
+  }
+
+  g_pairing.tick();
+  g_console.syncPairedLights();
+  syncPairedLights();
+  syncKeyFromConsole();
+  g_playback.tick();
+  g_node.tick();
+  g_test.tick();
+  g_driver.tick();
+  g_web.loop();
+  g_store.loop(g_cfg, now);
+  g_showStore.loop(g_show, now);
+  updateLed();
+
+  static uint32_t lastDropped = 0;
+  if (g_scanner.dropped() != lastDropped) {
+    lastDropped = g_scanner.dropped();
+    g_log.printf("WARN scan buffer full, %lu results dropped\n", (unsigned long)lastDropped);
+  }
+  static uint32_t lastScanBeat = 0;
+  if (g_scanner.scanning() && now - lastScanBeat >= 10000) {
+    lastScanBeat = now;
+    g_log.printf("SCAN heard=%lu fastcon=%lu start=%d\n", (unsigned long)g_scanner.reportsHeard(),
+                 (unsigned long)g_scanner.fastconHeard(), g_scanner.startStatus());
+  }
+  const uint32_t errs = Esp32Advertiser::asyncErrors;
+  if (errs != g_lastAsyncErrors) {
+    g_log.printf("WARN Bluetooth controller reported %lu advertising errors\n", (unsigned long)errs);
+    g_lastAsyncErrors = errs;
+  }
+}
