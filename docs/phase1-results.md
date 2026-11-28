@@ -30,10 +30,10 @@ Not measured yet. Fill in from the `RESULT,...` lines and visual checks (procedu
 
 ## Pairing
 
-- Factory-reset sequence that worked:
-- Pairing window (`advertised_ms` from GONE), with and without wake broadcasts:
+- Factory-reset sequence that worked: not needed for the first bulb (to confirm with AG: new out of the box?)
+- Pairing window (`advertised_ms` from GONE), with and without wake broadcasts: not measured yet. The first bulb was heard only once (RSSI -80 dBm, far from the node) and paired on that single advert, so `advertised_ms=0`. Re-measure with a bulb near the node.
 - Does an unpaired bulb keep advertising until paired?
-- Single bulb paired to our own key? Power-cycle needed before control?
+- Single bulb paired to our own key? **Yes** (2026-11-27). Node aethernode-aa34 (ESP32-WROOM-32 DevKit, `standalone-node` firmware 5950866) with a key it generated itself. Bulb `ec0bf10d9f4a` was paired as light 1 by pairing mode (auto-pair), then flashed full white on command from the setup page (Flash = park at dim 255, W 255). The BR Mesh app was never used. Power-cycle needed before control: AG was asked to power-cycle first; whether it also works without one is still to check.
 - Batch: bulbs powered on together / paired:
 - Autopair:
 
@@ -60,5 +60,5 @@ Not measured yet. Fill in from the `RESULT,...` lines and visual checks (procedu
 - [ ] Commands per second measured
 - [ ] Latency measured
 - [ ] Ideal burst/gap timing chosen
-- [ ] Own-key pairing works (or we know why not)
+- [x] Own-key pairing works (or we know why not): yes, first bulb, 2026-11-27
 - [ ] We know how a bulb is put into pairing mode
