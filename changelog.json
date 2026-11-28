@@ -1,6 +1,48 @@
 {
   "releases": [
     {
+      "version": "0.5.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Group submasters",
+          "detail": "Each group gets a fader on the Live tab that scales its lights' intensity after everything else, like a console's submaster. Also /api/group/{id}/master."
+        },
+        {
+          "type": "added",
+          "title": "Effects",
+          "detail": "Breathe, chase, rainbow, flicker and strobe on the selection, all lights or a group, with period, size and spread. Up to 8 at once, over the API too."
+        },
+        {
+          "type": "added",
+          "title": "Record cue",
+          "detail": "Stores what is lit now as a new look and adds a cue that recalls it, in one tap."
+        },
+        {
+          "type": "added",
+          "title": "Find lights",
+          "detail": "Flashes each light in turn and asks for its name, to label a rig quickly. Identify can now run longer and be stopped."
+        },
+        {
+          "type": "added",
+          "title": "OSC input",
+          "detail": "Cues, looks, masters, group submasters, blackout, effects and lights over OSC on UDP port 8000 (Setup > Input)."
+        },
+        {
+          "type": "added",
+          "title": "Live updates",
+          "detail": "Open pages get changes pushed from the node over a WebSocket, so every phone and laptop shows the same thing at once. Polling is the fallback."
+        },
+        {
+          "type": "changed",
+          "title": "Scenes are now Looks",
+          "detail": "The console names: a look is a stored state, the cue list runs looks. The Cues tab comes first. Old scene URLs still work."
+        }
+      ]
+    },
+    {
       "version": "0.4.0",
       "stage": "InDev",
       "date": "2026-11-28",

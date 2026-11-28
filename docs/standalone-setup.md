@@ -44,8 +44,10 @@ sequence: see the bulb's manual).
 
 ## 4. Run a show from the node (no console)
 
-The control page has five tabs: **Live**, **Scenes**, **Cues**, **Lights** and **Setup**. It fills
+The control page has five tabs: **Live**, **Cues**, **Looks**, **Lights** and **Setup**. It fills
 whatever screen it's on: phone, tablet or laptop. Tap the version at the top right for what's new.
+Open pages update live: the node pushes changes over a WebSocket (port 81), so a GO pressed on
+one phone shows on every other page at once. If that port is blocked, pages poll once a second.
 
 - **Live** works like a console's programmer. Tap lights to select them (tap again to deselect,
   **All** / **None**), then set them with the encoders: **Intensity**, **Red**, **Green**, **Blue**
@@ -53,7 +55,7 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
   steps; Shift for coarse). The **% / 0-255** toggle shows levels as percent or DMX values. **Colour picker** mode swaps the R/G/B encoders for a picker that sets
   the same values, so the two always agree. Swatches, **Full** and **Out** are shortcuts.
   - Each light's card shows what it's outputting (colour and %) and who controls it: **console**
-    (Onyx or another sACN/Art-Net source), **local** (set here, or by a scene or cue), **parked**,
+    (Onyx or another sACN/Art-Net source), **local** (set here, or by a look or cue), **parked**,
     or **idle** (nothing is controlling it, so it holds its last look).
   - **Grand master** and **Blackout** act on everything, after the merge, parks included.
   - **Clear local** forgets every level set here and stops the cue list. Lights go back to the
@@ -67,19 +69,31 @@ whatever screen it's on: phone, tablet or laptop. Tap the version at the top rig
   selection). **+ Group** saves the selected lights as a group; tap a group, then **Update**,
   **Rename** or **Delete** to change it. Each group is also an API target, `g<number>` (hover a
   group to see its number), so a Companion button can set a whole group.
+- **Submasters:** each group gets a fader under the lights. It scales the group's intensity after
+  everything else (console, cues, parks), like a console's submaster; a light in two groups gets
+  both. They start at full and aren't saved: a restart puts them back to full.
+- **Effects:** pick an effect (**Breathe**, **Chase**, **Rainbow**, **Flicker** or **Strobe**), the
+  lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
+  size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
+  shape whatever the lights are already doing (Rainbow sets the colour), but not parked lights or
+  a light being identified. **Clear local** stops them all.
 - **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
-- **Scenes:** set a look (in Live, or from Onyx) and tap **Record**. **Go** recalls a scene with
-  its fade (change it on the card any time); **Update** records over it; **At power-up** makes it the look the node starts with
-  after a power cut. The dots show each light's colour in the scene.
-- **Cues:** a cue list built from scenes, each with a label, fade, delay and optional follow (run
-  the next cue by itself). Big **GO** and **BACK** buttons; the space bar is GO while the tab is
-  open. **Save cue list** lights up when there are unsaved changes.
+- **Looks** (called scenes before 0.5.0): set the lights (in Live, or from Onyx) and tap
+  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Update**
+  records over it; **At power-up** makes it the look the node starts with after a power cut. The
+  dots show each light's colour in the look.
+- **Cues:** the cue list. Each cue recalls a look, with a label, fade, delay and optional follow
+  (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
+  for it in one step; **Add cue** uses a look you already have. Big **GO** and **BACK** buttons;
+  the space bar is GO while the tab is open. **Save** lights up when there are unsaved changes.
+- **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
+  the rig and label everything. Cancel stops.
 
 **Who wins.** Every source has a priority, sACN-style, and the highest wins each light: Identify
 (1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and
-local control (Live, scenes, cues: 50 by default). So out of the box the node is a backup: as
+local control (Live, looks, cues: 50 by default). So out of the box the node is a backup: as
 soon as Onyx sends, Onyx is in control, and when it stops, control comes back to local, with a
 1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
 control priority** above the console's. The Sources table shows everything sending right now.
@@ -112,7 +126,7 @@ changing its last value goes out twice more (after 0.12 s and 1 s), using air ti
 needs: a missed Out or end of a fade corrects itself. **Lights > Bulb tests > Blink test** blinks a light at a set
 rate to find where it stops keeping up.
 
-Scenes and cues are stored on the board and survive a restart.
+Looks and cues are stored on the board and survive a restart.
 
 ## 5. Firmware, backup and reset (Setup tab)
 
@@ -120,7 +134,7 @@ Scenes and cues are stored on the board and survive a restart.
   firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
   previous firmware by itself. Lights hold their look while it restarts.
 - **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
-  the settings, lights, scenes and cues; the mesh key and passwords inside are encrypted with that
+  the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
   password. Keep a backup of every node, and the password.
 - **Restore:** choose a backup file, type its password, tap **Restore**. It replaces everything on
   the node and restarts it: a spare node takes over without re-pairing any bulb.
@@ -139,17 +153,41 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | --- | --- |
 | GO / BACK | `http://aethernode-xxxx.local/api/cue/go`, `.../api/cue/back` |
 | Jump to cue 3 | `.../api/cue/3/go` |
-| Scene 2 with a 3 s fade | `.../api/scene/2/go?fade=3` (leave out `fade` for the scene's own) |
+| Look 2 with a 3 s fade | `.../api/look/2/go?fade=3` (leave out `fade` for the look's own; `/api/scene/2/go` still works) |
 | Light 1 to half, red | `.../api/fixture/1?dim=128&r=255&g=0&b=0&fade=1` (`1,2,5` for several, `g2` for group 2, mixes like `1,g2`, `all` for every light) |
 | Master to 80% | `.../api/master?value=0.8` |
+| Group 1 submaster to half | `.../api/group/1/master?value=0.5` |
+| Chase on group 2 | `.../api/effect?type=chase&target=g2&period=2&size=0.5&spread=1` (types: `breathe`, `chase`, `rainbow`, `flicker`, `strobe`) |
+| Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
 | Clear local | `.../api/release` |
-| Identify light 4 | `.../api/identify/4` |
+| Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
-Each scene's number is shown under its name in the Scenes tab. Once an admin
+Each look's number is shown under its name in the Looks tab. Once an admin
 password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
-OSC isn't built yet.
+
+### OSC
+
+The node also listens for OSC on UDP port 8000 (**Setup > Input** turns it off or changes the
+port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can send it.
+
+| Address | Does |
+| --- | --- |
+| `/cue/go`, `/cue/back` | GO, BACK |
+| `/cue/3/go` (or `/cue/go 3`) | jump to cue 3 |
+| `/look/2/go [fade s]` | recall look 2 |
+| `/master <level>` | grand master |
+| `/group/1/master <level>` | group 1 submaster |
+| `/blackout 1`, `/blackout 0` | blackout on, off |
+| `/release` | clear local levels and effects |
+| `/effect/stop` | stop every effect |
+| `/light/<target>/dim\|red\|green\|blue\|white <level> [fade s]` | set one channel |
+| `/light/<target>/rgb <r> <g> <b> [fade s]` | set the colour |
+
+`<target>` is the same as in the URLs: `4`, `1,2,5`, `g2` or `all`. A level is a float 0-1 or an
+integer 0-255. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
+network you don't trust, turn it off.
 
 ## 7. Onyx
 
