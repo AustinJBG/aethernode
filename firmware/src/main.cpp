@@ -58,6 +58,7 @@ static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
 static WiFiUDP g_sacnUdp, g_artUdp;
+static bool g_sacnOpen = false, g_artOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
 static uint32_t g_configVersion = 1;
 
@@ -180,17 +181,20 @@ static uint32_t pairingSecondsLeft() {
 static void restartUdp() {
   g_sacnUdp.stop();
   g_artUdp.stop();
+  g_sacnOpen = g_artOpen = false;
   if (!g_net.up()) return;
   if (g_cfg.sacn) {
     if (g_cfg.multicast && g_net.mode() == Net::Mode::Ethernet) {
       uint8_t g[4];
       sacn::multicastAddress(g_cfg.universe, g);
-      g_sacnUdp.beginMulticast(IPAddress(g[0], g[1], g[2], g[3]), sacn::kPort);  // also receives unicast
+      g_sacnOpen = g_sacnUdp.beginMulticast(IPAddress(g[0], g[1], g[2], g[3]), sacn::kPort);  // + unicast
     } else {
-      g_sacnUdp.begin(sacn::kPort);
+      g_sacnOpen = g_sacnUdp.begin(sacn::kPort);
     }
   }
-  if (g_cfg.artnet) g_artUdp.begin(artnet::kPort);
+  if (g_cfg.artnet) g_artOpen = g_artUdp.begin(artnet::kPort);
+  if (g_cfg.sacn && !g_sacnOpen) g_log.write("WARN couldn't open the sACN port\n");
+  if (g_cfg.artnet && !g_artOpen) g_log.write("WARN couldn't open the Art-Net port\n");
 
   const IPAddress ip = g_net.ip();
   const uint8_t ipb[4] = {ip[0], ip[1], ip[2], ip[3]};
@@ -398,8 +402,8 @@ void loop() {
     restartUdp();
     printNet();
   }
-  pollUdp(g_sacnUdp, sacn::kPort);
-  pollUdp(g_artUdp, artnet::kPort);
+  if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
+  if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
 
   g_pairing.tick();
   g_console.syncPairedLights();
