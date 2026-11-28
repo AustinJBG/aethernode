@@ -202,6 +202,25 @@ void handleStatus() {
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
   d["master"] = g_master;
+  {
+    JsonArray gm = d["groupMasters"].to<JsonArray>();
+    for (const GroupConfig &g : c.groups) {
+      JsonObject o = gm.add<JsonObject>();
+      o["id"] = g.id;
+      o["level"] = g_ctx.node->groupMaster(g.id);
+    }
+    JsonArray fx = d["effects"].to<JsonArray>();
+    for (const Effects::Running &r : g_ctx.node->effects().running()) {
+      JsonObject o = fx.add<JsonObject>();
+      o["id"] = r.id;
+      o["type"] = effectName(r.spec.type);
+      JsonArray l = o["lights"].to<JsonArray>();
+      for (uint8_t id : r.spec.lights) l.add(id);
+      o["period"] = r.spec.periodMs / 1000.0;
+      o["size"] = r.spec.size;
+      o["spread"] = r.spec.spread;
+    }
+  }
   d["blackout"] = g_blackout;
   d["blinkTest"] = g_ctx.node->blinkTesting();
   if (g_ledStep >= 0) {
@@ -466,6 +485,7 @@ void handleUnpark() {
 
 void handleRelease() {
   if (!authorised()) return;
+  g_ctx.node->effects().stopAll();
   g_ctx.playback->release();
   g_ctx.node->releaseParks();
   sendOk();
@@ -588,6 +608,59 @@ void matchLoop() {
   g_ctx.drv->send(g_matchLight,
                   mapBrMesh5ch(w, phase ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
                   true);
+}
+
+// ---- group submasters and effects ----------------------------------------------------------
+
+// /api/group/{id}/master {"value":0-1}
+void handleGroupMaster() {
+  if (!authorised()) return;
+  Params p;
+  const long id = g_server.pathArg(0).toInt();
+  double v = p.num("value", 1);
+  v = v < 0 ? 0 : v > 1 ? 1 : v;
+  if (id < 1 || id > 255 || !g_ctx.node->setGroupMaster(static_cast<uint8_t>(id), static_cast<uint8_t>(std::lround(v * 255))))
+    return sendError(404, "no such group");
+  sendOk();
+}
+
+// /api/effect {"type":"chase","target":"g1" | "1,2" | "all","period":2,"size":1,"spread":1}
+void handleEffect() {
+  if (!authorised()) return;
+  Params p;
+  EffectSpec sp;
+  if (!parseEffect(p.str("type"), sp.type)) return sendError(400, "type must be breathe, chase, rainbow, flicker or strobe");
+  const char *err = "";
+  std::string target = p.str("target");
+  if (target.empty()) target = "all";
+  if (!parsePathTargets(String(target.c_str()), sp.lights, err)) return sendError(404, err);
+  if (sp.lights.empty()) return sendError(400, "no lights to run it on");
+  const double period = p.num("period", 2);
+  sp.periodMs = static_cast<uint32_t>(std::lround((period < 0.1 ? 0.1 : period > 60 ? 60 : period) * 1000));
+  auto unit = [&](const char *k) {
+    double x = p.num(k, 1);
+    return static_cast<uint8_t>(std::lround((x < 0 ? 0 : x > 1 ? 1 : x) * 255));
+  };
+  sp.size = unit("size");
+  sp.spread = unit("spread");
+  const uint8_t id = g_ctx.node->startEffect(sp);
+  if (!id) return sendError(409, "8 effects are running: stop one first");
+  JsonDocument d;
+  d["ok"] = true;
+  d["id"] = id;
+  sendJson(200, d);
+}
+
+void handleEffectStop() {
+  if (!authorised()) return;
+  const String a = g_server.pathArg(0);
+  if (a == "all") {
+    g_ctx.node->effects().stopAll();
+    return sendOk();
+  }
+  const long id = a.toInt();
+  if (id < 1 || id > 255 || !g_ctx.node->effects().stop(static_cast<uint8_t>(id))) return sendError(404, "no such effect");
+  sendOk();
 }
 
 // ---- system: update, backup, restore, factory reset ----------------------------------------
@@ -773,6 +846,9 @@ void Web::begin(const WebContext &ctx) {
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
   g_server.on(UriBraces("/api/rawtest/{}"), HTTP_POST, handleRawTest);
   g_server.on(UriBraces("/api/whitematch/{}"), HTTP_POST, handleWhiteMatch);
+  g_server.on(UriBraces("/api/group/{}/master"), HTTP_POST, handleGroupMaster);
+  g_server.on("/api/effect", HTTP_POST, handleEffect);
+  g_server.on(UriBraces("/api/effect/{}/stop"), HTTP_POST, handleEffectStop);
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/powerup", HTTP_POST, handlePowerUp);

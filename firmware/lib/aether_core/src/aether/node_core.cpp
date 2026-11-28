@@ -1,5 +1,6 @@
 #include "node_core.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -58,6 +59,43 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
         everPushed_[i] = oldEver[j];
       }
   info_.portAddress = static_cast<uint16_t>(universe_ > 0 ? universe_ - 1 : 0);
+  groups_ = cfg.groups;
+  // Forget levels of groups that are gone
+  groupLevels_.erase(std::remove_if(groupLevels_.begin(), groupLevels_.end(),
+                                    [&](const std::pair<uint8_t, uint8_t> &g) { return !findGroup(cfg, g.first); }),
+                     groupLevels_.end());
+  applySubmasters();
+}
+
+bool NodeCore::setGroupMaster(uint8_t groupId, uint8_t level) {
+  if (std::none_of(groups_.begin(), groups_.end(), [&](const GroupConfig &g) { return g.id == groupId; })) return false;
+  auto it = std::find_if(groupLevels_.begin(), groupLevels_.end(), [&](const std::pair<uint8_t, uint8_t> &g) { return g.first == groupId; });
+  if (level == 255) {
+    if (it != groupLevels_.end()) groupLevels_.erase(it);
+  } else if (it != groupLevels_.end()) {
+    it->second = level;
+  } else {
+    groupLevels_.push_back({groupId, level});
+  }
+  applySubmasters();
+  return true;
+}
+
+uint8_t NodeCore::groupMaster(uint8_t groupId) const {
+  for (const auto &g : groupLevels_)
+    if (g.first == groupId) return g.second;
+  return 255;
+}
+
+void NodeCore::applySubmasters() {
+  merger_.resize();
+  for (size_t i = 0; i < patch_.size(); i++) {
+    uint32_t level = 255;
+    for (const GroupConfig &g : groups_)
+      if (std::find(g.lights.begin(), g.lights.end(), patch_[i].lightId) != g.lights.end())
+        level = (level * groupMaster(g.id) + 127) / 255;
+    merger_.setSubmaster(i, static_cast<uint8_t>(level));
+  }
 }
 
 void NodeCore::setNetInfo(const uint8_t ip[4], const uint8_t mac[6], bool dhcp, const char *name) {

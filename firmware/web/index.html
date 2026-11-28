@@ -92,6 +92,10 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .sw{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}.sw button{width:28px;height:28px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;font:700 10px var(--mono);color:#3a2a00}
 .sw button:hover:not(:disabled){transform:scale(1.08);border-color:var(--ink)}.sw button:disabled{opacity:.35;cursor:default}
 .prog-a{display:grid;grid-template-columns:1fr 1fr 92px 1fr;gap:8px;margin-top:12px}.prog-a select{width:100%}
+.subs .enc{grid-template-columns:minmax(60px,110px) 1fr 44px}.subs .enc .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink)}
+.subs .enc b{font:600 13px var(--mono);text-align:right}
+.fxl{display:flex;flex-direction:column;gap:6px;margin-top:12px}.fxl div{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--p2)}
+.fxl b{text-transform:capitalize}
 .grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
@@ -149,8 +153,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
 <div class="enc gm" style="grid-template-columns:74px 1fr"><span class="l">Master</span><input type="range" id="master" min="0" max="100"></div>
 <div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
-<button class="btn grow" onclick="clearLocal()" title="Clears every level set here and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
+<button class="btn grow" onclick="clearLocal()" title="Clears every level set here, stops effects and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
 <div id="control" class="tips"></div></div>
+<div class="pn subs" id="subsPn" style="display:none"><div class="ph"><h2>Submasters</h2><span class="sp"></span><button class="btn sm ghost" onclick="subsFull()" title="Every group master to full">All full</button></div><div id="subs"></div>
+<p class="tips">One fader per group: it scales that group's lights, like a grand master for the group. Companion: <span class="num">/api/group/&lt;n&gt;/master?value=0.5</span></p></div>
 <div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
 <div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
@@ -160,6 +166,15 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
 <button class="btn" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
 <p class="tips">Tap lights to select them. Wheel over an encoder for fine steps, Shift+wheel for coarse. Full, Out and the swatches fade over the time beside them.</p></div>
+<div class="pn"><div class="ph"><h2>Effects</h2><span class="sp"></span><button class="btn sm ghost" id="fxStopAll" onclick="fxStop('all')">Stop all</button></div>
+<div class="fields"><div style="grid-column:span 2"><label class="f">Effect</label><select id="fxType"><option value="breathe">Breathe</option><option value="chase">Chase</option><option value="rainbow">Rainbow</option><option value="flicker">Flicker</option><option value="strobe">Strobe</option></select></div>
+<div style="grid-column:span 2"><label class="f">On</label><select id="fxOn"></select></div>
+<div><label class="f">Cycle (s)</label><input type="number" id="fxPeriod" value="2" min="0.1" max="60" step="0.1"></div>
+<div><label class="f">Size %</label><input type="number" id="fxSize" value="100" min="0" max="100"></div>
+<div><label class="f">Spread %</label><input type="number" id="fxSpread" value="100" min="0" max="100"></div></div>
+<div class="acts"><button class="btn pri" onclick="fxStart()">Start</button></div>
+<div class="fxl" id="fxList"></div>
+<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear local</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
 </div>
 <div><div class="bar-h" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
@@ -357,11 +372,28 @@ function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').sty
   const col=lookColour(l.out);c.querySelector('.fx-c').style.cssText='background:'+col+';box-shadow:0 0 14px -2px '+(v?col:'transparent');
   c.querySelector('.inf').textContent='DMX '+l.address+'-'+l.last}}
 // ---- output ----
+// ---- submasters and effects ----
+let subsKey='';
+function renderSubs(){const g=groups();$('subsPn').style.display=g.length?'':'none';const key=JSON.stringify(g.map(x=>[x.id,x.name]));
+ if(key!=subsKey){subsKey=key;$('subs').innerHTML=g.map(x=>'<div class="enc" data-g="'+x.id+'"><span class="l" title="'+esc(x.name)+'">'+esc(x.name)+'</span><input type="range" min="0" max="100" value="100"><b class="num">100</b></div>').join('');
+  Q('#subs .enc').forEach(e=>{const id=e.dataset.g,r=e.querySelector('input'),b=e.querySelector('b');
+   r.oninput=()=>{b.textContent=r.value;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
+   e.addEventListener('wheel',ev=>{ev.preventDefault();r.value=Math.max(0,Math.min(100,+r.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));r.oninput()},{passive:false})})}
+ const lv=st&&st.groupMasters||[];Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r)return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
+function subsFull(){groups().forEach(x=>api('/api/group/'+x.id+'/master',{value:1}));setTimeout(tick,300)}
+function fxTargets(){const cur=$('fxOn').value,o=[['sel','Selected lights'],['all','All lights'],...groups().map(x=>['g'+x.id,x.name])];
+ const html=o.map(([v,n])=>'<option value="'+v+'"'+(v==cur?' selected':'')+'>'+esc(n)+'</option>').join('');if($('fxOn').innerHTML!=html)$('fxOn').innerHTML=html}
+function fxStart(){let t=$('fxOn').value;if(t=='sel'){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select lights first, or pick a group');t=ids.join(',')}
+ api('/api/effect',{type:$('fxType').value,target:t,period:+$('fxPeriod').value,size:$('fxSize').value/100,spread:$('fxSpread').value/100}).then(()=>{note('Effect started');tick()})}
+function fxStop(id){api('/api/effect/'+id+'/stop').then(tick)}
+const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?g.name:ids.length==st.lights.length?'all lights':'lights '+ids.join(', ')};
+function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length?'':'none';
+ $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
-function clearLocal(){api('/api/release').then(()=>{note('Local levels cleared');tick()})}
+function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
 $('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();const m=$('master');m.value=Math.max(0,Math.min(100,+m.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));m.dispatchEvent(new Event('input'))},{passive:false});
-function renderLive(){renderCards();loadProg(false);
+function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
  const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');

@@ -235,9 +235,12 @@ bool Merger::tick() {
       o.merged = m;
     }
 
-    // Grand master and blackout, after the merge, over every source (park included)
+    // Effects over the look (park and identify hold still), then submaster, grand master and
+    // blackout over every source (park included)
     FixtureValues fin = o.merged;
-    fin.dim = blackout_ ? 0 : static_cast<uint8_t>((fin.dim * gm_ + 127) / 255);
+    const bool held = o.controller >= 0 && (o.controllerKind == SourceKind::Park || o.controllerKind == SourceKind::Identify);
+    if (fx_ && fx_->any() && !held && f < patch_.size()) fx_->apply(patch_[f].lightId, fin, now);
+    fin.dim = blackout_ ? 0 : static_cast<uint8_t>((static_cast<uint32_t>(fin.dim) * gm_ * o.sub + 32512) / 65025);
     if (!sameValues(fin, o.finalV)) changed = true;
     o.finalV = fin;
   }

@@ -9,7 +9,8 @@
 // - A network source drops out after `timeoutMs` (2.5 s) of silence, or at once on stream
 //   terminated. Control passes to the next source through a crossfade, never a snap.
 // - With no source left the fixture holds its last look.
-// - Park overrides everything but identify. Grand master and blackout apply after the merge.
+// - Park overrides everything but identify. Effects, then submasters, grand master and blackout
+//   apply after the merge.
 // - A local source (playback, park, identify) that takes over because of its own change snaps:
 //   it brings its own fade. Falling back to a source after one drops out crossfades.
 #pragma once
@@ -21,6 +22,7 @@
 
 #include "hal.h"
 #include "output_driver.h"
+#include "effects.h"
 #include "patch.h"
 
 namespace aether {
@@ -71,6 +73,14 @@ class Merger {
   void releaseAll(SourceKind kind);
 
   void setGrandMaster(uint8_t gm) { gm_ = gm; }
+  // Submaster level per fixture (the group masters it's in, combined), after the merge like the
+  // grand master. 255 = no change.
+  void setSubmaster(size_t fixture, uint8_t level) {
+    if (fixture < out_.size()) out_[fixture].sub = level;
+  }
+  uint8_t submaster(size_t fixture) const { return fixture < out_.size() ? out_[fixture].sub : 255; }
+  // Effects applied to each merged look (not over park or identify), before the masters
+  void setEffects(const Effects *fx) { fx_ = fx; }
   void setBlackout(bool on) { blackout_ = on; }
   MergeConfig &config() { return cfg_; }
 
@@ -125,6 +135,7 @@ class Merger {
     uint32_t controllerGen = 0;
     FixtureValues merged;  // before grand master
     FixtureValues finalV;
+    uint8_t sub = 255;
     FixtureValues fadeFrom;
     uint32_t fadeStartMs = 0;
     bool fading = false;
@@ -142,6 +153,7 @@ class Merger {
   std::vector<Out> out_;
   uint32_t nextGen_ = 0;
   uint8_t gm_ = 255;
+  const Effects *fx_ = nullptr;
   bool blackout_ = false;
 };
 

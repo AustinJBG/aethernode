@@ -249,6 +249,85 @@ void test_source_limit() {
   TEST_ASSERT_EQUAL(Merger::kMaxSources, r.merger.activeSources());
 }
 
+void test_submaster_and_effects_after_merge() {
+  Rig r;
+  r.set(0, 200, 10);
+  r.set(1, 200, 20);
+  r.sacn(1, 100);
+  r.merger.setSubmaster(0, 128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(0).dim);
+  TEST_ASSERT_EQUAL(100, r.out(0).dim);  // 200 x 128/255
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+  r.merger.setGrandMaster(128);
+  r.step(1);
+  TEST_ASSERT_EQUAL(50, r.out(0).dim);  // both masters
+  r.merger.setGrandMaster(255);
+  r.merger.setSubmaster(0, 255);
+  // A strobe on light 2 (fixture 1): on for the first half of each 1 s cycle, off for the second
+  Effects fx;
+  EffectSpec sp;
+  sp.type = EffectType::Strobe;
+  sp.lights = {2};
+  sp.periodMs = 1000;
+  TEST_ASSERT_NOT_EQUAL(0, fx.start(sp, r.clock.ms));
+  r.merger.setEffects(&fx);
+  r.step(100);
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+  r.step(500);
+  TEST_ASSERT_EQUAL(0, r.out(1).dim);
+  TEST_ASSERT_EQUAL(200, r.merger.merged(1).dim);  // the look underneath is untouched
+  TEST_ASSERT_EQUAL(200, r.out(0).dim);            // light 1 isn't in it
+  fx.stopAll();
+  r.step(1);
+  TEST_ASSERT_EQUAL(200, r.out(1).dim);
+}
+
+void test_effect_shapes() {
+  Effects fx;
+  EffectSpec sp;
+  sp.lights = {1, 2};
+  sp.periodMs = 1000;
+  sp.type = EffectType::Chase;  // light 1 lit for the first half, light 2 for the second
+  fx.start(sp, 0);
+  FixtureValues a, b;
+  a.dim = b.dim = 255;
+  fx.apply(1, a, 100);
+  fx.apply(2, b, 100);
+  TEST_ASSERT_EQUAL(255, a.dim);
+  TEST_ASSERT_EQUAL(0, b.dim);
+  a.dim = b.dim = 255;
+  fx.apply(1, a, 700);
+  fx.apply(2, b, 700);
+  TEST_ASSERT_EQUAL(0, a.dim);
+  TEST_ASSERT_EQUAL(255, b.dim);
+  fx.stopAll();
+  sp.type = EffectType::Breathe;
+  sp.lights = {1};
+  sp.size = 255;
+  fx.start(sp, 0);
+  FixtureValues c;
+  c.dim = 255;
+  fx.apply(1, c, 0);
+  TEST_ASSERT_EQUAL(0, c.dim);  // starts low
+  c.dim = 255;
+  fx.apply(1, c, 500);
+  TEST_ASSERT_EQUAL(255, c.dim);  // peak at half a cycle
+  fx.stopAll();
+  sp.type = EffectType::Rainbow;
+  fx.start(sp, 0);
+  FixtureValues d;
+  d.dim = 255;
+  fx.apply(1, d, 0);
+  TEST_ASSERT_EQUAL(255, d.r);
+  TEST_ASSERT_EQUAL(0, d.b);
+  EffectType t;
+  TEST_ASSERT_TRUE(parseEffect("flicker", t));
+  TEST_ASSERT_FALSE(parseEffect("wobble", t));
+  for (int i = 0; i < 8; i++) fx.start(sp, 0);
+  TEST_ASSERT_EQUAL(0, fx.start(sp, 0));  // eight at most
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_highest_priority_wins_per_fixture);
@@ -264,5 +343,7 @@ int main(int, char **) {
   RUN_TEST(test_playback_below_network_and_no_timeout);
   RUN_TEST(test_artnet_uses_configured_priority);
   RUN_TEST(test_source_limit);
+  RUN_TEST(test_submaster_and_effects_after_merge);
+  RUN_TEST(test_effect_shapes);
   return UNITY_END();
 }

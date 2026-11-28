@@ -461,6 +461,34 @@ void test_removing_a_light_doesnt_shift_held_looks() {
   TEST_ASSERT_EQUAL(n, r.drv.sets.size());  // light 3 isn't sent light 2's held green
 }
 
+void test_group_masters_scale_their_lights() {
+  NodeRig r;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[{"id":1,"name":"A","lights":[1]},{"id":2,"name":"B","lights":[1,2]}]})", r.cfg, err));
+  r.node.applyConfig(r.cfg);
+  FixtureValues full;
+  full.dim = 255, full.w = 255;
+  r.node.park(1, full);
+  r.node.park(2, full);
+  r.run(20);
+  TEST_ASSERT_TRUE(r.node.setGroupMaster(1, 128));
+  r.run(20);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->dim);
+  TEST_ASSERT_TRUE(r.node.setGroupMaster(2, 128));
+  r.run(20);
+  TEST_ASSERT_EQUAL(64, r.drv.last(1)->dim);  // in both groups: 128 x 128
+  TEST_ASSERT_EQUAL(128, r.drv.last(2)->dim);
+  TEST_ASSERT_EQUAL(128, r.node.groupMaster(2));
+  TEST_ASSERT_FALSE(r.node.setGroupMaster(9, 0));
+  // Deleting a group drops its master
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"groups":[{"id":1,"name":"A","lights":[1]}]})", r.cfg, err));
+  r.node.applyConfig(r.cfg);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->dim);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
@@ -482,5 +510,6 @@ int main(int, char **) {
   RUN_TEST(test_patch_edit_keeps_state);
   RUN_TEST(test_removing_a_light_doesnt_shift_held_looks);
   RUN_TEST(test_groups_round_trip_and_follow_lights);
+  RUN_TEST(test_group_masters_scale_their_lights);
   return UNITY_END();
 }

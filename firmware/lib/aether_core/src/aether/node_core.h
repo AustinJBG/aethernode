@@ -27,7 +27,9 @@ struct InputStats {
 
 class NodeCore {
  public:
-  NodeCore(OutputDriver &drv, const Clock &clock) : drv_(drv), clock_(clock), merger_(clock, patch_) {}
+  NodeCore(OutputDriver &drv, const Clock &clock) : drv_(drv), clock_(clock), merger_(clock, patch_) {
+    merger_.setEffects(&effects_);
+  }
 
   // Rebuilds the patch and input settings. Lights keep their last look.
   void applyConfig(const NodeConfig &cfg);
@@ -43,7 +45,6 @@ class NodeCore {
   // Merge and send changed lights to the driver. Call every loop.
   void tick();
 
-  // Flash a light at full white for `ms` (overrides every input, park included), or stop
   // Identify: the light flashes white and off over every input for `ms`. flash=false holds it
   // steady at full white instead: the bulb tests use that to keep the node off the light while
   // they send it raw commands.
@@ -59,6 +60,16 @@ class NodeCore {
   bool park(uint8_t lightId, const FixtureValues &v);
   bool unpark(uint8_t lightId);
   void releaseParks();
+
+  // Group submasters: each group (from the config) has a level, 255 = full. A light's output is
+  // scaled by every group master it's in, after the merge (like the grand master). Not stored:
+  // every group starts at full.
+  bool setGroupMaster(uint8_t groupId, uint8_t level);
+  uint8_t groupMaster(uint8_t groupId) const;
+
+  // Effects (breathe, chase, ...) over the look
+  Effects &effects() { return effects_; }
+  uint8_t startEffect(const EffectSpec &spec) { return effects_.start(spec, clock_.millis()); }
 
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
@@ -82,6 +93,10 @@ class NodeCore {
   const Clock &clock_;
   Patch patch_;
   Merger merger_;
+  Effects effects_;
+  std::vector<GroupConfig> groups_;
+  std::vector<std::pair<uint8_t, uint8_t>> groupLevels_;  // group id, level (only groups not at full)
+  void applySubmasters();
   InputStats stats_;
   uint16_t universe_ = 1;
   bool sacnOn_ = true, artnetOn_ = true;
