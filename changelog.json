@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.7.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Fader scroll goes the same way everywhere",
+          "detail": "Wheel up raises every fader and encoder and wheel down lowers it. Shift+wheel (bigger steps) used to always lower, because browsers send it as a sideways scroll. The Send time slider scrolls too now."
+        },
+        {
+          "type": "added",
+          "title": "Fader scroll setting",
+          "detail": "Setup > Appearance > Fader scroll flips the wheel direction for every fader, saved in this browser."
+        }
+      ]
+    },
+    {
       "version": "0.6.0",
       "stage": "InDev",
       "date": "2026-11-28",

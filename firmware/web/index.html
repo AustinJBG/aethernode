@@ -231,7 +231,8 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
 <label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
-<p class="tips">Saved in this browser.</p></div>
+<label class="f">Fader scroll</label><span class="seg" id="wheels"><button data-w="up">Wheel up raises</button><button data-w="flip">Wheel up lowers</button></span>
+<p class="tips">Saved in this browser. Fader scroll applies to every fader and encoder; Shift+wheel takes bigger steps.</p></div>
 <div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
 <label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
 <p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
@@ -305,11 +306,17 @@ $('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span
 function showProg(){Q('.enc[data-c]').forEach(e=>{const v=prog[IX[e.dataset.c]];e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=toU(v)});
  $('picker').value=hex([prog[1],prog[2],prog[3]])}
 function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel({[c]:v},0.1)}
+// One wheel rule for every fader: wheel up raises it, wheel down lowers it (or the other way
+// round with Setup > Appearance > Fader scroll). Shift+wheel (coarse) arrives as a sideways
+// scroll in most browsers, so read deltaX then; plain sideways swipes are ignored.
+function wheelDir(ev){const d=ev.shiftKey&&!ev.deltaY?ev.deltaX:ev.deltaY;const v=d<0?1:d>0?-1:0;return localStorage.wheel=='flip'?-v:v}
+function wheelRange(r,ev,coarse){const d=wheelDir(ev);if(!d)return;const st=+r.step||1;
+ r.value=Math.max(+r.min,Math.min(+r.max,+r.value+d*(ev.shiftKey?coarse:st)));r.dispatchEvent(new Event('input'))}
 Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
  e.querySelector('[type=range]').oninput=ev=>setCh(c,+ev.target.value);
  e.querySelector('[type=number]').onchange=ev=>setCh(c,fromU(+ev.target.value));
  e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
- e.addEventListener('wheel',ev=>{ev.preventDefault();setCh(c,prog[IX[c]]+(ev.deltaY<0?1:-1)*(ev.shiftKey?13:1))},{passive:false})});
+ e.addEventListener('wheel',ev=>{ev.preventDefault();const d=wheelDir(ev);if(d)setCh(c,prog[IX[c]]+d*(ev.shiftKey?13:1))},{passive:false})});
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
@@ -387,7 +394,7 @@ function renderSubs(){const g=groups();$('subsPn').style.display=g.length?'':'no
  if(key!=subsKey){subsKey=key;$('subs').innerHTML=g.map(x=>'<div class="enc" data-g="'+x.id+'"><span class="l" title="'+esc(x.name)+'">'+esc(x.name)+'</span><input type="range" min="0" max="100" value="100"><b class="num">100</b></div>').join('');
   Q('#subs .enc').forEach(e=>{const id=e.dataset.g,r=e.querySelector('input'),b=e.querySelector('b');
    r.oninput=()=>{b.textContent=r.value;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
-   e.addEventListener('wheel',ev=>{ev.preventDefault();r.value=Math.max(0,Math.min(100,+r.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));r.oninput()},{passive:false})})}
+   e.addEventListener('wheel',ev=>{ev.preventDefault();wheelRange(r,ev,10)},{passive:false})})}
  const lv=st&&st.groupMasters||[];Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r)return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
 function subsFull(){groups().forEach(x=>api('/api/group/'+x.id+'/master',{value:1}));setTimeout(tick,300)}
 function fxTargets(){const cur=$('fxOn').value,o=[['sel','Selected lights'],['all','All lights'],...groups().map(x=>['g'+x.id,x.name])];
@@ -401,7 +408,7 @@ function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.disp
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
 function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
-$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();const m=$('master');m.value=Math.max(0,Math.min(100,+m.value+(ev.deltaY<0?1:-1)*(ev.shiftKey?10:1)));m.dispatchEvent(new Event('input'))},{passive:false});
+$('master').closest('.enc').addEventListener('wheel',ev=>{ev.preventDefault();wheelRange($('master'),ev,10)},{passive:false});
 function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
@@ -543,6 +550,9 @@ async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGro
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
 function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms';const s=cfg?cfg.sendMs:v;Q('.sendMs').forEach(e=>e.textContent=s);Q('.maxRate').forEach(e=>e.textContent=Math.floor(1000/(s+10)/2))}
 $('sendMs').oninput=sendMsShow;
+$('sendMs').addEventListener('wheel',ev=>{ev.preventDefault();wheelRange($('sendMs'),ev,20)},{passive:false});
+function setWheel(w){localStorage.wheel=w;Q('#wheels button').forEach(b=>b.classList.toggle('on',b.dataset.w==w))}
+Q('#wheels button').forEach(b=>b.onclick=()=>setWheel(b.dataset.w));setWheel(localStorage.wheel||'up');
 async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json(),s=$('ssid'),cur=s.value;
  s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
 const TZ=[['UTC0','UTC'],['GMT0BST,M3.5.0/1,M10.5.0','London, Dublin, Lisbon'],['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Paris, Berlin)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Athens, Kyiv)'],
