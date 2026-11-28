@@ -3,7 +3,7 @@
 // passwords, API token) go in encrypted with a password the user chooses: AES-256-GCM, key from
 // PBKDF2-HMAC-SHA256 (10 000 rounds, random salt).
 //
-// {"aethernode":"backup","format":1,"firmware":"0.2.0","name":"...","config":{...no secrets...},
+// {"aethernode":"backup","format":1,"firmware":"0.3.0 InDev","name":"...","config":{...no secrets...},
 //  "show":{...},"secrets":{"salt":"hex","iv":"hex","tag":"hex","data":"hex"}}
 #pragma once
 
