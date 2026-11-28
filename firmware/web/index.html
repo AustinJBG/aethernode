@@ -144,7 +144,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </style>
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
 <header><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div>
-<nav><button data-t="live" class="on">Live</button><button data-t="scenes">Scenes</button><button data-t="cues">Cues</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
+<nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button></nav>
 <div id="flags"></div><button id="ver" title="What's new">v-</button></header>
 <main>
 
@@ -180,19 +180,19 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div></div>
 
 <div class="tab" id="t-scenes">
-<div class="pn"><div class="ph"><h2>Record a scene</h2></div>
-<div class="rec"><div><label class="f">Name</label><input type="text" id="recName" placeholder="Scene name" maxlength="32"></div><div><label class="f">Fade (s)</label><input type="number" id="recFade" value="2" min="0" max="600" step="0.1"></div><button class="btn pri" onclick="record()">Record</button></div>
-<p class="tips">Records every light's current look, whoever controls it (Live or the console). Grand master and blackout aren't recorded.</p></div>
-<div class="pn"><div class="ph"><h2>Scenes</h2></div><div class="scg" id="scenes"></div></div>
+<div class="pn"><div class="ph"><h2>Record a look</h2></div>
+<div class="rec"><div><label class="f">Name</label><input type="text" id="recName" placeholder="Look name" maxlength="32"></div><div><label class="f">Fade (s)</label><input type="number" id="recFade" value="2" min="0" max="600" step="0.1"></div><button class="btn pri" onclick="record()">Record</button></div>
+<p class="tips">A look stores every light's level and colour as they are now, whoever controls them (Live or the console); masters, blackout and effects aren't recorded. Cues recall looks: several cues can share one, and updating a look updates them all.</p></div>
+<div class="pn"><div class="ph"><h2>Looks</h2></div><div class="scg" id="scenes"></div></div>
 </div>
 
 <div class="tab" id="t-cues">
 <div class="pn"><div class="go"><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
 <div class="cuenow"><div><small>Current</small><b id="cueCur">-</b></div><div><small>Next</small><b id="cueNext">-</b></div><div><small>State</small><b id="cueState">-</b></div></div>
 <p class="tips">Space bar = GO while this tab is open.</p></div>
-<div class="pn"><div class="ph"><h2>Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm" onclick="addCue()">Add cue</button><button class="btn sm pri" id="saveCues" onclick="saveShow()">Save</button></div>
-<div class="tw"><table><thead><tr><th>Cue</th><th>Label</th><th>Scene</th><th>Fade s</th><th>Delay s</th><th>Follow &middot; wait s</th><th></th></tr></thead><tbody id="cues"></tbody></table></div>
-<p class="tips">Blank fade = the scene's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
+<div class="pn"><div class="ph"><h2>Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new look and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing look">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
+<div class="tw"><table><thead><tr><th>Cue</th><th>Label</th><th>Look</th><th>Fade s</th><th>Delay s</th><th>Follow &middot; wait s</th><th></th></tr></thead><tbody id="cues"></tbody></table></div>
+<p class="tips"><b>Record cue</b> stores what is lit now as a new look and adds a cue for it at the end (it saves the cue list). Blank fade = the look's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
 </div>
 
 <div class="tab" id="t-lights">
@@ -258,10 +258,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
 <div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
 <label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
-<p class="tips">A backup holds settings, lights, scenes and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
+<p class="tips">A backup holds settings, lights, looks and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
 <div class="pn"><div class="ph"><h2>System</h2></div>
 <div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
-<p class="tips">Factory reset erases everything on the node: network, lights, scenes, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
+<p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
 </div></div>
 </main><div id="msg"></div>
 <dialog id="ask" class="ask"><form method="dialog" class="in"><h2 id="askT"></h2><p id="askX"></p><input id="askI" type="text" autocomplete="off">
@@ -409,13 +409,13 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
 async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
- '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this scene is recalled"><span class="faint small">s</span></div>'+
+ '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
  '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
- :'<div class="empty" style="grid-column:1/-1">No scenes yet. Set a look in Live (or from the console) and record it.</div>'}
-function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded scene '+j.id);loadShow()})}
+ :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
+function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded look '+j.id);loadShow()})}
 async function rerecord(id){if(await ask('Update "'+sceneName(id)+'"?','Replaces it with what is lit now.',{ok:'Update'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
-async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename scene',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
+async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
 async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
@@ -428,11 +428,14 @@ function renderCues(){const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'
  '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
  '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
  '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="show.cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
- :'<tr><td colspan="7" class="empty">No cues. Record scenes first, then add cues that recall them.</td></tr>';markCue()}
+ :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue()}
 function moveCue(i,d){const j=i+d;if(j<0||j>=show.cues.length)return;[show.cues[i],show.cues[j]]=[show.cues[j],show.cues[i]];dirty(true);renderCues()}
 $('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=show.cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
-function addCue(){if(!show.scenes.length)return note('Record a scene first');show.cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
+async function recordCue(){const n=show.cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
+ const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;show.cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
+ api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
+function addCue(){if(!show.scenes.length)return note('Record a look first');show.cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
 function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
 function cueGo(){if(cuesDirty)note('Unsaved changes: GO runs the saved cue list');api('/api/cue/go').then(tick)}
 function cueBack(){api('/api/cue/back').then(tick)}
@@ -509,7 +512,7 @@ function renderSetup(){const net=st.mode=='access-point'?'Own access point':st.m
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';
- const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, scenes, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
+ const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, looks, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
  $('sources').innerHTML='<table><thead><tr><th>Source</th><th>Type</th><th>Priority</th><th>Lights</th></tr></thead><tbody>'+(st.sources.length?st.sources.map(s=>'<tr><td>'+esc(con(s)?s.name:K[s.kind])+'</td><td class="faint">'+(con(s)?K[s.kind]:'node')+'</td><td class="num">'+s.priority+'</td><td class="num">'+s.lights+'</td></tr>').join(''):'<tr><td colspan="4" class="empty">Nothing is sending.</td></tr>')+'</tbody></table>'}
 // ---- changelog, Ocelot style ----
 const CLT={added:'Added',changed:'Changed',fixed:'Fixed',removed:'Removed'},CLO=['added','changed','fixed','removed'];

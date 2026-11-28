@@ -831,6 +831,9 @@ void Web::begin(const WebContext &ctx) {
   g_server.on(UriBraces("/api/scene/{}/go"), HTTP_POST, handleSceneGo);
   g_server.on(UriBraces("/api/scene/{}/delete"), HTTP_POST, handleSceneDelete);
   g_server.on("/api/scene/record", HTTP_POST, handleRecord);
+  // "Looks" on the page; the scene paths stay so existing Companion buttons keep working
+  g_server.on(UriBraces("/api/look/{}/go"), HTTP_POST, handleSceneGo);
+  g_server.on("/api/look/record", HTTP_POST, handleRecord);
   g_server.on("/api/cue/go", HTTP_POST, handleCueGo);
   g_server.on("/api/cue/back", HTTP_POST, handleCueBack);
   g_server.on(UriBraces("/api/cue/{}/go"), HTTP_POST, handleCueGoTo);
