@@ -9,6 +9,11 @@
           "type": "added",
           "title": "Show mode",
           "detail": "A run-only screen for running the show: GO and BACK with now and next for every cue list, a button per look, master, blackout, Clear local and the submasters. Nothing can be edited or recorded. Show mode in the header to enter, Exit show to leave; Space is GO for the first list. The page remembers it, so a phone left on the show stays in show mode."
+        },
+        {
+          "type": "changed",
+          "title": "Leaner Bluetooth: about 580 KB more flash and 65 KB more memory",
+          "detail": "The node talks to the Bluetooth radio directly (HCI) instead of through the full Bluedroid stack, which it never needed: it only sends mesh advertisements and listens for pairing. Flash use drops from 94% to 64% (WT32-ETH01: 96% to 66%) and free memory goes from about 40 KB to about 105 KB, which leaves room for fixture profiles, DMX/CRMX output and clusters."
         }
       ]
     },

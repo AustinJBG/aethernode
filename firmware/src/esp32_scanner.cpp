@@ -6,6 +6,8 @@
 
 #include <cstring>
 
+#include "esp32_hci.h"
+
 namespace aether {
 
 volatile bool Esp32Scanner::want_ = false;
@@ -18,51 +20,54 @@ static QueueHandle_t g_queue = nullptr;
 bool Esp32Scanner::start() {
   if (!g_queue) g_queue = xQueueCreate(64, sizeof(ScanResult));
   if (!g_queue) return false;
-  esp_ble_scan_params_t p = {};
-  p.scan_type = BLE_SCAN_TYPE_PASSIVE;
-  p.own_addr_type = BLE_ADDR_TYPE_PUBLIC;
-  p.scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
-  p.scan_interval = 0x50;  // 50 ms
-  p.scan_window = 0x30;    // 30 ms: leaves the radio time to advertise
-  p.scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE;  // we want every repeat, to time the pairing window
+  hci::onReport(onReport);
+  const uint8_t off[2] = {0, 0};
+  hci::command(hci::kLeSetScanEnable, off, 2);  // parameters can't change while scanning
+  const uint8_t p[7] = {
+      0x00,        // passive
+      0x50, 0x00,  // interval 50 ms
+      0x30, 0x00,  // window 30 ms: leaves the radio time to advertise
+      0x00,        // own address: public
+      0x00,        // accept all
+  };
   want_ = true;
   startStatus_ = -1;
-  // Scanning starts when the stack confirms the parameters (ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT)
-  return esp_ble_gap_set_scan_params(&p) == ESP_OK;
+  if (hci::command(hci::kLeSetScanParams, p, sizeof(p)) != 0) return false;
+  const uint8_t on[2] = {1, 0};  // no duplicate filter: we want every repeat, to time the pairing window
+  startStatus_ = hci::command(hci::kLeSetScanEnable, on, 2);
+  return startStatus_ == 0;
 }
 
 void Esp32Scanner::stop() {
   want_ = false;
-  esp_ble_gap_stop_scanning();
+  const uint8_t off[2] = {0, 0};
+  hci::command(hci::kLeSetScanEnable, off, 2);
 }
 
 bool Esp32Scanner::poll(ScanResult &out) { return g_queue && xQueueReceive(g_queue, &out, 0) == pdTRUE; }
 
-void Esp32Scanner::onGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
-  switch (event) {
-    case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
-      if (want_) esp_ble_gap_start_scanning(0);  // 0 = until stopped
-      break;
-    case ESP_GAP_BLE_SCAN_START_COMPLETE_EVT:
-      startStatus_ = param->scan_start_cmpl.status;
-      break;
-    case ESP_GAP_BLE_SCAN_RESULT_EVT: {
-      if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT || !g_queue) break;
-      reports_ = reports_ + 1;
-      uint8_t len = 0;
-      uint8_t *mfr = esp_ble_resolve_adv_data(param->scan_rst.ble_adv, ESP_BLE_AD_MANUFACTURER_SPECIFIC_TYPE, &len);
-      if (!mfr || len < 2 || mfr[0] != 0xf0 || mfr[1] != 0xff) break;  // FastCon only
+// Runs on the controller's task
+void Esp32Scanner::onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t len) {
+  if (!want_ || !g_queue) return;
+  reports_ = reports_ + 1;
+  // Find the manufacturer data (AD type 0xFF)
+  for (uint8_t i = 0; i + 1 < len;) {
+    const uint8_t l = data[i];
+    if (!l || i + 1 + l > len) return;
+    if (data[i + 1] == 0xFF) {
+      const uint8_t *mfr = data + i + 2;
+      const uint8_t n = l - 1;
+      if (n < 2 || mfr[0] != 0xf0 || mfr[1] != 0xff) return;  // FastCon only
       fastcon_ = fastcon_ + 1;
       ScanResult r;
-      memcpy(r.addr, param->scan_rst.bda, 6);
-      r.rssi = static_cast<int8_t>(param->scan_rst.rssi);
-      r.mfrLen = len > sizeof(r.mfr) ? sizeof(r.mfr) : len;
+      for (int b = 0; b < 6; b++) r.addr[b] = addr[5 - b];  // most significant byte first, as before
+      r.rssi = rssi;
+      r.mfrLen = n > sizeof(r.mfr) ? sizeof(r.mfr) : n;
       memcpy(r.mfr, mfr, r.mfrLen);
       if (xQueueSend(g_queue, &r, 0) != pdTRUE) dropped_ = dropped_ + 1;
-      break;
+      return;
     }
-    default:
-      break;
+    i += 1 + l;
   }
 }
 
