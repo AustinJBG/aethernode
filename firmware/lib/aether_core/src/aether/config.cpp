@@ -102,6 +102,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["sacn"] = c.sacn;
   d["artnet"] = c.artnet;
   d["multicast"] = c.multicast;
+  d["osc"] = c.osc;
+  d["oscPort"] = c.oscPort;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
   d["pairGroup"] = c.pairGroup;
@@ -200,6 +202,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<bool>(o, "sacn", n.sacn, err)) return false;
   if (!readField<bool>(o, "artnet", n.artnet, err)) return false;
   if (!readField<bool>(o, "multicast", n.multicast, err)) return false;
+  if (!readField<bool>(o, "osc", n.osc, err)) return false;
+  if (!readUint(o, "oscPort", n.oscPort, 1024, 65535, err)) return false;
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
@@ -311,7 +315,7 @@ const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id) {
 
 bool networkChanged(const NodeConfig &a, const NodeConfig &b) {
   return a.name != b.name || a.wifiSsid != b.wifiSsid || a.wifiPass != b.wifiPass || a.apPass != b.apPass ||
-         a.forceAp != b.forceAp || a.apFallbackS != b.apFallbackS || a.multicast != b.multicast ||
+         a.forceAp != b.forceAp || a.apFallbackS != b.apFallbackS || a.multicast != b.multicast || a.osc != b.osc || a.oscPort != b.oscPort ||
          a.universe != b.universe || a.sacn != b.sacn || a.artnet != b.artnet;
 }
 

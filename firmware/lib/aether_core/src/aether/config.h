@@ -47,6 +47,8 @@ struct NodeConfig {
   bool sacn = true;
   bool artnet = true;
   bool multicast = false;  // also join the sACN multicast group (wired links only)
+  bool osc = true;          // OSC input (see osc.h)
+  uint16_t oscPort = 8000;  // 1024-65535
   // Local control (Live, scenes, cues) as an sACN-style priority: below the console's (100 by
   // default) it's a backup that the console overrides; above, it overrides the console
   uint8_t localPriority = 50;  // 1-200

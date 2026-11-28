@@ -235,7 +235,9 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Input</h2></div>
 <div class="fields" style="grid-template-columns:1fr 1fr"><div><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999"></div><div><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
-<div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div></div>
+<div class="row" style="margin-top:4px"><label class="ck grow" style="margin:0"><input type="checkbox" id="osc"> OSC on UDP port</label><input type="number" id="oscPort" min="1024" max="65535" style="width:100px"></div>
+<div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div>
+<p class="tips">OSC: <span class="num">/cue/go</span>, <span class="num">/cue/3/go</span>, <span class="num">/look/2/go</span>, <span class="num">/master 0.5</span>, <span class="num">/group/1/master 0.8</span>, <span class="num">/light/g1/dim 0.75</span>, <span class="num">/light/1/rgb 1 0 0</span>, <span class="num">/blackout 1</span>, <span class="num">/release</span>. Levels are 0-1 (floats) or 0-255 (ints). Saving input settings restarts the node.</p></div>
 <div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
 <label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
@@ -485,7 +487,7 @@ function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.o
 // ---- setup ----
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
- $('multicast').checked=cfg.multicast;$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
+ $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
  $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
@@ -493,7 +495,7 @@ function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms
 $('sendMs').oninput=sendMsShow;
 async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json(),s=$('ssid'),cur=s.value;
  s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
-function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked})}
+function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked,osc:$('osc').checked,oscPort:+$('oscPort').value})}
 function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <string>
 
+#include "aether/osc.h"
 #include "aether/version.h"
 #include "backup.h"
 #include "ota_guard.h"
@@ -895,6 +896,53 @@ void Web::loop() {
     g_ctx.drv->send(g_rawLight, g_rawCmd, true);
   }
   if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
+}
+
+void Web::onOsc(const uint8_t *buf, size_t len) {
+  using K = OscAction::Kind;
+  std::vector<OscMsg> msgs;
+  if (!parseOscPacket(buf, len, msgs)) return;
+  for (const OscMsg &m : msgs) {
+    OscAction a;
+    std::string err;
+    if (!oscToAction(m, a, err)) continue;
+    switch (a.kind) {
+      case K::CueGo: g_ctx.playback->cueGo(); break;
+      case K::CueBack: g_ctx.playback->cueBack(); break;
+      case K::CueGoTo:
+        if (a.n >= 1) g_ctx.playback->cueGoTo(static_cast<size_t>(a.n - 1));
+        break;
+      case K::LookGo: g_ctx.playback->goScene(static_cast<uint16_t>(a.n), a.fadeMs); break;
+      case K::Master:
+        g_master = a.level / 255.f;
+        g_ctx.node->merger().setGrandMaster(a.level);
+        break;
+      case K::GroupMaster: g_ctx.node->setGroupMaster(static_cast<uint8_t>(a.n), a.level); break;
+      case K::Blackout:
+        g_blackout = a.level != 0;
+        g_ctx.node->merger().setBlackout(g_blackout);
+        break;
+      case K::Release:
+        g_ctx.node->effects().stopAll();
+        g_ctx.playback->release();
+        g_ctx.node->releaseParks();
+        break;
+      case K::EffectStop: g_ctx.node->effects().stopAll(); break;
+      case K::Light: {
+        std::vector<uint8_t> ids;
+        const char *terr = "";
+        if (!parsePathTargets(String(a.target.c_str()), ids, terr)) break;
+        for (uint8_t id : ids) {
+          FixtureValues v = baseLook(id);
+          uint8_t *ch[5] = {&v.dim, &v.r, &v.g, &v.b, &v.w};
+          for (int k = 0; k < 5; k++)
+            if (a.has[k]) *ch[k] = a.v[k];
+          g_ctx.playback->setLight(id, v, a.fadeMs < 0 ? 0 : static_cast<uint32_t>(a.fadeMs));
+        }
+        break;
+      }
+    }
+  }
 }
 
 }  // namespace aether

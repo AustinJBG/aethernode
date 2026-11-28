@@ -59,8 +59,8 @@ static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
-static WiFiUDP g_sacnUdp, g_artUdp;
-static bool g_sacnOpen = false, g_artOpen = false;  // reading a closed socket floods the log
+static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
+static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
 static uint32_t g_configVersion = 1;
 
@@ -195,7 +195,8 @@ static uint32_t pairingSecondsLeft() {
 static void restartUdp() {
   g_sacnUdp.stop();
   g_artUdp.stop();
-  g_sacnOpen = g_artOpen = false;
+  g_oscUdp.stop();
+  g_sacnOpen = g_artOpen = g_oscOpen = false;
   if (!g_net.up()) return;
   if (g_cfg.sacn) {
     if (g_cfg.multicast && g_net.mode() == Net::Mode::Ethernet) {
@@ -207,6 +208,10 @@ static void restartUdp() {
     }
   }
   if (g_cfg.artnet) g_artOpen = g_artUdp.begin(artnet::kPort);
+  if (g_cfg.osc) {
+    g_oscOpen = g_oscUdp.begin(g_cfg.oscPort);
+    if (!g_oscOpen) g_log.printf("WARN couldn't open OSC port %u\n", g_cfg.oscPort);
+  }
   if (g_cfg.sacn && !g_sacnOpen) g_log.write("WARN couldn't open the sACN port\n");
   if (g_cfg.artnet && !g_artOpen) g_log.write("WARN couldn't open the Art-Net port\n");
 
@@ -420,6 +425,15 @@ void loop() {
   }
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
+  if (g_oscOpen) {
+    static uint8_t obuf[512];
+    for (int i = 0; i < 8; i++) {
+      const int n = g_oscUdp.parsePacket();
+      if (n <= 0) break;
+      const int len = g_oscUdp.read(obuf, sizeof(obuf));
+      if (len > 0) g_web.onOsc(obuf, static_cast<size_t>(len));
+    }
+  }
 
   g_pairing.tick();
   g_console.syncPairedLights();

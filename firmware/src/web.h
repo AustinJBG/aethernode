@@ -9,7 +9,10 @@
 //   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
 //   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
 //   POST /api/release                   playback and parks hand back to the network
-//   POST /api/identify/{id}             flash white for 5 s
+//   POST /api/identify/{id}             flash for 5 s (ms=..., stop=1)
+//   POST /api/group/{id}/master?value=  group submaster 0-1
+//   POST /api/effect {type,target,period,size,spread}, POST /api/effect/{id|all}/stop
+// OSC on UDP (default 8000): see aether/osc.h
 // Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token
@@ -50,6 +53,8 @@ class Web {
  public:
   void begin(const WebContext &ctx);
   void loop();
+  // An OSC packet from the network (see aether/osc.h)
+  void onOsc(const uint8_t *buf, size_t len);
 };
 
 }  // namespace aether
