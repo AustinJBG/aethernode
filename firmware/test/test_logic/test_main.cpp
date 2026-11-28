@@ -1,0 +1,167 @@
+// Channel map, console parsing and throughput test runner.
+#include <unity.h>
+
+#include "../fakes.h"
+#include "aether/brmesh_driver.h"
+#include "aether/channel_map.h"
+#include "aether/console.h"
+#include "aether/throughput_test.h"
+
+using namespace aether;
+
+void setUp() {}
+void tearDown() {}
+
+static FixtureValues fv(uint8_t d, uint8_t r, uint8_t g, uint8_t b, uint8_t w = 0) {
+  FixtureValues v;
+  v.dim = d, v.r = r, v.g = g, v.b = b, v.w = w;
+  return v;
+}
+
+void test_map_off_cases() {
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(0, 255, 255, 255, 255)) == LightCommand::off());
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 0)) == LightCommand::off());  // DMX-style: no colour = off
+}
+
+void test_map_color_and_brightness() {
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 10, 20, 30)) == LightCommand::color(127, 10, 20, 30));
+  TEST_ASSERT_EQUAL(1, dmxToFastconBrightness(1));
+  TEST_ASSERT_EQUAL(64, dmxToFastconBrightness(128));
+  TEST_ASSERT_EQUAL(127, dmxToFastconBrightness(255));
+}
+
+void test_map_white_only() {
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255)) == LightCommand::white(127));
+  // dimmer x white
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(128, 0, 0, 0, 128)) == LightCommand::white(dmxToFastconBrightness(64)));
+}
+
+void test_parse_mesh_key() {
+  uint8_t k[4];
+  TEST_ASSERT_TRUE(parseMeshKey("0A1b2C3d", k));
+  const uint8_t exp[4] = {0x0a, 0x1b, 0x2c, 0x3d};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(exp, k, 4);
+  TEST_ASSERT_FALSE(parseMeshKey("0A1b2C3", k));
+  TEST_ASSERT_FALSE(parseMeshKey("0A1b2C3g", k));
+}
+
+void test_parse_targets() {
+  std::vector<uint8_t> all = {4, 5, 6}, out;
+  TEST_ASSERT_TRUE(parseTargets("7", all, out));
+  TEST_ASSERT_EQUAL(1, out.size());
+  TEST_ASSERT_TRUE(parseTargets("1,2,255", all, out));
+  TEST_ASSERT_EQUAL(3, out.size());
+  TEST_ASSERT_EQUAL(255, out[2]);
+  TEST_ASSERT_TRUE(parseTargets("all", all, out));
+  TEST_ASSERT_TRUE(out == all);
+  TEST_ASSERT_FALSE(parseTargets("0", all, out));
+  TEST_ASSERT_FALSE(parseTargets("256", all, out));
+  TEST_ASSERT_FALSE(parseTargets("1,", all, out));
+  TEST_ASSERT_FALSE(parseTargets("x", all, out));
+  TEST_ASSERT_FALSE(parseTargets("all", {}, out));
+}
+
+struct ConsoleRig {
+  FakeClock clock;
+  FakeAdvertiser adv;
+  CaptureSink log;
+  BrMeshDriver drv{adv, clock};
+  ThroughputTest test{drv, clock, log};
+  Console con{drv, test, log, adv};
+  ConsoleRig() {
+    adv.clock = &clock;
+    drv.begin();
+  }
+  void run(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+      test.tick();
+      drv.tick();
+      clock.ms++;
+    }
+  }
+};
+
+void test_console_needs_key_and_never_prints_it() {
+  ConsoleRig r;
+  r.con.handleLine("on 1");
+  TEST_ASSERT_TRUE(r.log.text.find("no mesh key") != std::string::npos);
+  r.con.handleLine("key 1234abcd");
+  r.con.handleLine("status");
+  TEST_ASSERT_TRUE(r.log.text.find("1234abcd") == std::string::npos);
+  TEST_ASSERT_TRUE(r.log.text.find("1234ABCD") == std::string::npos);
+  r.con.handleLine("rgb 1,2 255 0 0");
+  r.run(200);
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+}
+
+void test_console_tune() {
+  ConsoleRig r;
+  r.con.handleLine("tune dur 35");
+  r.con.handleLine("tune gap 2");
+  r.con.handleLine("tune repeat 9");  // out of range
+  TEST_ASSERT_EQUAL(35, r.drv.tunables().advDurationMs);
+  TEST_ASSERT_EQUAL(2, r.drv.tunables().gapMs);
+  TEST_ASSERT_EQUAL(1, r.drv.tunables().repeat);
+  TEST_ASSERT_TRUE(r.log.text.find("ERR bad value") != std::string::npos);
+}
+
+void test_burst_runs_and_reports() {
+  ConsoleRig r;
+  r.con.handleLine("key 11223344");
+  r.con.handleLine("lights 1,2,3");
+  r.con.handleLine("burst all 4");
+  TEST_ASSERT_TRUE(r.test.running());
+  r.run(2000);
+  TEST_ASSERT_FALSE(r.test.running());
+  TEST_ASSERT_EQUAL(12, r.adv.started.size());  // 3 lights x 4 rounds
+  TEST_ASSERT_TRUE(r.log.text.find("RESULT,burst,lights=3,offered=12,values=12,sends=12") != std::string::npos);
+  // every light ends on the check colour
+  LightCommand last;
+  for (uint8_t id : {1, 2, 3}) {
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, last));
+    TEST_ASSERT_TRUE(last == LightCommand::color(127, 0, 255, 0));
+  }
+}
+
+void test_ramp_drops_stale_values() {
+  ConsoleRig r;
+  r.con.handleLine("key 11223344");
+  r.con.handleLine("ramp 1,2,3,4,5 1000 30");  // 5 lights x 30 Hz = 150 values/s offered
+  r.run(3000);
+  TEST_ASSERT_FALSE(r.test.running());
+  const DriverStatus st = r.drv.status();
+  TEST_ASSERT_TRUE(st.superseded > 0);  // 60 ms per send can't keep up
+  LightCommand last;
+  for (uint8_t id : {1, 2, 3, 4, 5}) {
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, last));
+    TEST_ASSERT_TRUE(last == LightCommand::on(127));  // final value always lands
+  }
+}
+
+void test_sweep_restores_tunables() {
+  ConsoleRig r;
+  r.con.handleLine("key 11223344");
+  r.drv.tunables().advDurationMs = 77;
+  r.con.handleLine("sweep 1 2 100");
+  r.run(20000);
+  TEST_ASSERT_FALSE(r.test.running());
+  TEST_ASSERT_EQUAL(77, r.drv.tunables().advDurationMs);
+  size_t results = 0, pos = 0;
+  while ((pos = r.log.text.find("RESULT,burst", pos)) != std::string::npos) results++, pos++;
+  TEST_ASSERT_EQUAL(ThroughputTest::defaultGrid().size(), results);
+}
+
+int main(int, char **) {
+  UNITY_BEGIN();
+  RUN_TEST(test_map_off_cases);
+  RUN_TEST(test_map_color_and_brightness);
+  RUN_TEST(test_map_white_only);
+  RUN_TEST(test_parse_mesh_key);
+  RUN_TEST(test_parse_targets);
+  RUN_TEST(test_console_needs_key_and_never_prints_it);
+  RUN_TEST(test_console_tune);
+  RUN_TEST(test_burst_runs_and_reports);
+  RUN_TEST(test_ramp_drops_stale_values);
+  RUN_TEST(test_sweep_restores_tunables);
+  return UNITY_END();
+}

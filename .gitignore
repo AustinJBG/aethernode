@@ -44,3 +44,6 @@ $RECYCLE.BIN/
 *.swp
 *~
 .idea/
+
+# --- Generated from config/lights.local.json (holds the mesh key) ---
+*.gen.h
