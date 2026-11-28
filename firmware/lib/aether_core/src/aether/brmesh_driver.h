@@ -71,6 +71,9 @@ class BrMeshDriver : public OutputDriver {
   fastcon::Encoder &encoder() { return encoder_; }
 
   bool isPending(uint8_t lightId) const { return slots_[lightId].pending; }
+  // Paused: finishes what's on air but starts nothing (another driver has the radio's turn)
+  void setPaused(bool p) { paused_ = p; }
+  bool onAir() const { return state_ == State::Advertising; }
   bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
   uint32_t refreshes() const { return refreshes_; }
@@ -134,6 +137,7 @@ class BrMeshDriver : public OutputDriver {
   State state_ = State::Idle;
   uint32_t stateStartMs_ = 0;
   bool begun_ = false;
+  bool paused_ = false;
 
   // stats
   uint32_t refreshes_ = 0;

@@ -152,7 +152,7 @@ void BrMeshDriver::tick() {
     stateStartMs_ = now;
   }
   if (state_ == State::Gap && now - stateStartMs_ >= tun_.gapMs) state_ = State::Idle;
-  if (state_ != State::Idle) return;
+  if (state_ != State::Idle || paused_) return;
   if (order_.empty() && raw_.empty() && (tun_.refresh1Ms || tun_.refresh2Ms)) queueRefresh(now);
   const bool rawFirst = !raw_.empty() && (rawTurn_ || order_.empty());
   if (rawFirst) {

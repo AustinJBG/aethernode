@@ -32,6 +32,30 @@ std::string hexKey(const uint8_t k[4]) {
   return b;
 }
 
+bool parseHex(const std::string &s, uint8_t *out, size_t n) {
+  if (s.size() != n * 2) return false;
+  for (size_t i = 0; i < n * 2; i++) {
+    const char c = s[i];
+    unsigned v;
+    if (c >= '0' && c <= '9') v = static_cast<unsigned>(c - '0');
+    else if (c >= 'a' && c <= 'f') v = static_cast<unsigned>(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') v = static_cast<unsigned>(c - 'A' + 10);
+    else return false;
+    out[i / 2] = static_cast<uint8_t>(i % 2 ? (out[i / 2] | v) : (v << 4));
+  }
+  return true;
+}
+
+std::string toHex(const uint8_t *p, size_t n) {
+  std::string s;
+  char b[3];
+  for (size_t i = 0; i < n; i++) {
+    snprintf(b, sizeof(b), "%02x", p[i]);
+    s += b;
+  }
+  return s;
+}
+
 bool parsePersonality(const std::string &s, Personality &p) {
   if (s == "5ch") p = Personality::Ch5;
   else if (s == "4ch") p = Personality::Ch4;
@@ -108,11 +132,13 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
-  d["dmxOut"] = c.dmxOut;
-  d["dmxUniverse"] = c.dmxUniverse;
-  d["dmxDest"] = c.dmxDest;
-  d["dmxPriority"] = c.dmxPriority;
   d["pairGroup"] = c.pairGroup;
+  d["sidusAddr"] = c.sidusAddr;
+  if (includeSecrets && c.hasSidusKeys) {
+    d["sidusNetKey"] = toHex(c.sidusNetKey, 16);
+    d["sidusAppKey"] = toHex(c.sidusAppKey, 16);
+    d["sidusIv"] = c.sidusIv;
+  }
   if (includeSecrets) {
     d["wifiPass"] = c.wifiPass;
     d["apPass"] = c.apPass;
@@ -123,6 +149,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     d["wifiPassSet"] = !c.wifiPass.empty();
     d["adminPassSet"] = !c.adminPass.empty();
     d["meshKeySet"] = c.hasMeshKey;
+    d["sidusKeysSet"] = c.hasSidusKeys;
   }
   JsonArray fx = d["fixtures"].to<JsonArray>();
   for (const FixtureConfig &f : c.fixtures) {
@@ -135,10 +162,12 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray t = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) t.add(c);
-    if (f.dmx) {
-      o["type"] = "dmx";
-      o["outAddress"] = f.outAddress;
-      o["layout"] = dmxLayoutText(f.layout);
+    if (f.aputure) {
+      o["type"] = "aputure";
+      o["meshAddr"] = f.meshAddr;
+      o["elements"] = f.elements;
+      o["kelvin"] = f.kelvin;
+      if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
     }
   }
   JsonArray gs = d["groups"].to<JsonArray>();
@@ -169,28 +198,6 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
-  if (c.dmxOut != "off" && c.dmxOut != "sacn" && c.dmxOut != "artnet") return err = "DMX output must be off, sacn or artnet", false;
-  if (c.dmxUniverse < 1 || c.dmxUniverse > 63999) return err = "DMX output universe must be 1-63999", false;
-  if (c.dmxOut != "off" && c.dmxUniverse == c.universe)
-    return err = "DMX output universe must differ from the input universe (it would loop back)", false;
-  {
-    uint8_t ip[4];
-    if (!c.dmxDest.empty() && !parseIpv4(c.dmxDest, ip)) return err = "DMX output destination must be blank or an IPv4 address", false;
-  }
-  if (c.dmxPriority < 1 || c.dmxPriority > 200) return err = "DMX output priority must be 1-200", false;
-  {
-    std::vector<std::pair<uint16_t, uint16_t>> used;
-    for (const FixtureConfig &f : c.fixtures) {
-      if (!f.dmx) continue;
-      const std::string who = "light " + std::to_string(f.lightId);
-      if (f.layout.empty() || f.layout.size() > kMaxDmxChannels) return err = who + ": channel layout needs 1-32 channels", false;
-      const uint16_t last = static_cast<uint16_t>(f.outAddress + f.layout.size() - 1);
-      if (f.outAddress < 1 || last > 512) return err = who + ": output address doesn't fit the universe", false;
-      for (const auto &u : used)
-        if (f.outAddress <= u.second && last >= u.first) return err = who + ": output channels overlap another DMX light", false;
-      used.push_back({f.outAddress, last});
-    }
-  }
   if (c.groups.size() > kMaxGroups) return err = "at most " + std::to_string(kMaxGroups) + " groups", false;
   for (size_t i = 0; i < c.groups.size(); i++) {
     const GroupConfig &g = c.groups[i];
@@ -199,7 +206,24 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
     for (size_t j = 0; j < i; j++)
       if (c.groups[j].id == g.id) return err = "group " + std::to_string(g.id) + " is listed twice", false;
   }
+  if (c.sidusAddr < 1 || c.sidusAddr > 0x00FF) return err = "Sidus node address must be 1-255", false;
   Patch p;
+  for (size_t i = 0; i < c.fixtures.size(); i++) {
+    const FixtureConfig &f = c.fixtures[i];
+    if (!f.aputure) continue;
+    const std::string who = "light " + std::to_string(f.lightId);
+    if (!c.hasSidusKeys) return err = who + ": an Aputure light needs the node's Sidus keys", false;
+    if (f.kelvin < 2000 || f.kelvin > 10000) return err = who + ": colour temperature must be 2000-10000 K", false;
+    if (f.elements < 1 || f.meshAddr < 1 || f.meshAddr + f.elements - 1 > 0x7FFF)
+      return err = who + ": Sidus address out of range", false;
+    if (f.meshAddr <= c.sidusAddr && c.sidusAddr < f.meshAddr + f.elements)
+      return err = who + ": Sidus address clashes with the node's own", false;
+    for (size_t j = 0; j < i; j++) {
+      const FixtureConfig &g = c.fixtures[j];
+      if (g.aputure && f.meshAddr < g.meshAddr + g.elements && g.meshAddr < f.meshAddr + f.elements)
+        return err = who + ": Sidus address clashes with light " + std::to_string(g.lightId), false;
+    }
+  }
   for (const FixtureConfig &f : c.fixtures) {
     if (f.lightId == 0) return err = "light ID must be 1-255", false;
     if (f.name.size() > 32) return err = "light name is longer than 32 characters", false;
@@ -244,10 +268,20 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
-  if (!readField<const char *>(o, "dmxOut", n.dmxOut, err)) return false;
-  if (!readUint(o, "dmxUniverse", n.dmxUniverse, 1, 63999, err)) return false;
-  if (!readField<const char *>(o, "dmxDest", n.dmxDest, err)) return false;
-  if (!readUint(o, "dmxPriority", n.dmxPriority, 1, 200, err)) return false;
+  if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
+  // Sidus keys: only from a backup (the node makes them); given as a pair
+  {
+    std::string nk, ak;
+    if (!readField<const char *>(o, "sidusNetKey", nk, err)) return false;
+    if (!readField<const char *>(o, "sidusAppKey", ak, err)) return false;
+    if (!nk.empty() || !ak.empty()) {
+      if (!parseHex(nk, n.sidusNetKey, 16) || !parseHex(ak, n.sidusAppKey, 16))
+        return err = "Sidus keys must be 32 hex characters each", false;
+      n.hasSidusKeys = true;
+      n.sidusIv = 0;
+      if (!readUint(o, "sidusIv", n.sidusIv, 0, 0x7FFFFFFFL, err)) return false;
+    }
+  }
 
   // Write-only secrets: blank means "keep". A new Wi-Fi network takes the password given with it,
   // blank included (an open network).
@@ -278,20 +312,41 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
     for (JsonVariantConst e : fx.as<JsonArrayConst>()) {
       if (!e.is<JsonObjectConst>()) return err = "each fixture must be an object", false;
       JsonObjectConst fo = e.as<JsonObjectConst>();
+      // 0.9.0-0.9.1 had DMX lights ("type": "dmx"); the node drives BR Mesh only now, so a
+      // backup or stored settings with them load without them
+      if (fo["type"].is<const char *>() && std::string(fo["type"].as<const char *>()) == "dmx") continue;
       FixtureConfig f;
       if (!fo["id"].is<long>()) return err = "fixture needs an id", false;
+      std::string type = "mesh";
+      if (!readField<const char *>(fo, "type", type, err)) return false;
+      if (type != "mesh" && type != "aputure") return err = "light type must be mesh or aputure", false;
       if (!readUint(fo, "id", f.lightId, 1, 255, err)) return false;
       if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
       std::string pers = "5ch";
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
       if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch or 1ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
-      // The bulb code comes from pairing: a list sent back without it keeps it
+      // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
+      // without them keeps them
       for (const FixtureConfig &old : cfg.fixtures)
         if (old.lightId == f.lightId) {
           f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
+          if (old.aputure && type == "aputure") {
+            f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
+            for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
+          }
         }
+      f.aputure = type == "aputure";
+      if (f.aputure) {
+        if (!readUint(fo, "meshAddr", f.meshAddr, 1, 0x7FFF, err)) return false;
+        if (!readUint(fo, "elements", f.elements, 1, 32, err)) return false;
+        if (!readUint(fo, "kelvin", f.kelvin, 2000, 10000, err)) return false;
+        std::string dk;
+        if (!readField<const char *>(fo, "devKey", dk, err)) return false;
+        if (!dk.empty() && !parseHex(dk, f.devKey, 16)) return err = "device key must be 32 hex characters", false;
+        if (!f.meshAddr) return err = "light " + std::to_string(f.lightId) + ": an Aputure light needs its Sidus address", false;
+      }
       // "rgb" and "leds" are 0.2.0's first values: both become auto
       std::string white = f.whiteRgb ? "rgbonly" : "auto";
       if (!readField<const char *>(fo, "white", white, err)) return false;
@@ -309,16 +364,6 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       }
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
-      std::string type = "mesh";
-      if (!readField<const char *>(fo, "type", type, err)) return false;
-      if (type != "mesh" && type != "dmx") return err = "light type must be mesh or dmx", false;
-      f.dmx = type == "dmx";
-      if (f.dmx) {
-        if (!readUint(fo, "outAddress", f.outAddress, 1, 512, err)) return false;
-        std::string lay = "dim,r,g,b";
-        if (!readField<const char *>(fo, "layout", lay, err)) return false;
-        if (!parseDmxLayout(lay, f.layout, err)) return err = "light " + std::to_string(f.lightId) + ": " + err, false;
-      }
       n.fixtures.push_back(f);
     }
   }
@@ -415,28 +460,6 @@ std::vector<uint8_t> lightIds(const NodeConfig &cfg) {
   return ids;
 }
 
-std::vector<DmxOutFixture> dmxFixtures(const NodeConfig &cfg) {
-  std::vector<DmxOutFixture> out;
-  for (const FixtureConfig &f : cfg.fixtures)
-    if (f.dmx) out.push_back(DmxOutFixture{f.lightId, f.outAddress, f.layout});
-  return out;
-}
-
-uint16_t nextFreeOutAddress(const NodeConfig &cfg, size_t channels) {
-  if (channels < 1 || channels > 512) return 0;
-  std::vector<std::pair<uint16_t, uint16_t>> used;
-  for (const FixtureConfig &f : cfg.fixtures)
-    if (f.dmx) used.push_back({f.outAddress, static_cast<uint16_t>(f.outAddress + f.layout.size() - 1)});
-  std::sort(used.begin(), used.end());
-  uint16_t a = 1;
-  for (const auto &u : used) {
-    if (u.second < a) continue;
-    if (u.first >= a + channels) break;
-    a = static_cast<uint16_t>(u.second + 1);
-  }
-  return a + channels - 1 <= 512 ? a : 0;
-}
-
 uint8_t freeLightId(const NodeConfig &cfg) {
   for (int id = 1; id <= 255; id++)
     if (std::none_of(cfg.fixtures.begin(), cfg.fixtures.end(), [&](const FixtureConfig &f) { return f.lightId == id; }))
@@ -444,22 +467,29 @@ uint8_t freeLightId(const NodeConfig &cfg) {
   return 0;
 }
 
-bool parseIpv4(const std::string &s, uint8_t out[4]) {
-  int part = 0, val = -1;
-  for (size_t i = 0; i <= s.size(); i++) {
-    const char c = i < s.size() ? s[i] : '.';
-    if (c >= '0' && c <= '9') {
-      val = (val < 0 ? 0 : val) * 10 + (c - '0');
-      if (val > 255) return false;
-    } else if (c == '.') {
-      if (val < 0 || part > 3) return false;
-      out[part++] = static_cast<uint8_t>(val);
-      val = -1;
-    } else {
-      return false;
-    }
-  }
-  return part == 4;
+uint16_t nextSidusAddress(const NodeConfig &cfg) {
+  uint32_t a = 0x0100;
+  for (const FixtureConfig &f : cfg.fixtures)
+    if (f.aputure && f.meshAddr + f.elements > a) a = f.meshAddr + f.elements;
+  return a <= 0x7FFF ? static_cast<uint16_t>(a) : 0;
+}
+
+uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, const uint8_t devKey[16],
+                        const std::string &uuidHex) {
+  const uint8_t id = freeLightId(cfg);
+  const uint16_t a = nextFreeAddress(cfg);
+  if (!id || !a) return 0;
+  FixtureConfig f;
+  f.lightId = id;
+  f.address = a;
+  f.name = "Aputure " + std::to_string(id);
+  f.aputure = true;
+  f.meshAddr = meshAddr;
+  f.elements = elements ? elements : 1;
+  for (int k = 0; k < 16; k++) f.devKey[k] = devKey[k];
+  f.bulb = uuidHex.substr(0, 32);
+  cfg.fixtures.push_back(f);
+  return id;
 }
 
 void buildPatch(const NodeConfig &cfg, Patch &patch) {

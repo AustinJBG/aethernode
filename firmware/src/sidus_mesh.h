@@ -1,0 +1,50 @@
+// Aputure lights over Sidus Mesh, ESP32 side: the Bluetooth Mesh encryption behind the Sidus
+// driver (aether/sidus.h), and the jobs that need the radio to themselves: pairing a light
+// (provisioning over PB-ADV, then its app key and model binds) and resetting one.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace aether {
+
+class Advertiser;
+class SidusEncoder;
+struct NodeConfig;
+
+namespace sidus_mesh {
+
+// Call once in setup(), after Bluetooth is up.
+void begin(Advertiser &adv);
+// The node's Sidus keys and address, from the settings. Call on every config change.
+void setKeys(const NodeConfig &cfg);
+// Encrypts light commands for the Sidus driver
+SidusEncoder &encoder();
+// Call every loop(). Returns false while a job has the radio (don't tick the light drivers).
+bool loop();
+
+// Pairs the next Aputure light waiting to pair as `addr`. False if a job is already running.
+bool startPairing(uint16_t addr);
+// "idle", "scanning", "pairing", "configuring", "done" or "failed", and what happened
+void pairStatus(std::string &state, std::string &msg);
+struct Paired {
+  uint16_t addr = 0;
+  uint8_t elements = 1;
+  uint8_t devKey[16] = {0};
+  std::string uuid;  // hex
+};
+// A light that finished pairing, once (for the settings)
+bool takePaired(Paired &out);
+// Sends a light Config Node Reset so it can be paired again (by the node or the Sidus app)
+void resetLight(uint16_t addr, const uint8_t devKey[16]);
+
+// A light paired by the 0.10.0 test build, with its network keys, to bring into the settings
+bool legacyLight(Paired &out, uint8_t netKey[16], uint8_t appKey[16]);
+void clearLegacy();
+
+// Diagnostics: "sidus selftest" and "sidus scan [s]" (serial and /api/sidus)
+bool command(const std::string &line);
+std::string output();
+
+}  // namespace sidus_mesh
+}  // namespace aether

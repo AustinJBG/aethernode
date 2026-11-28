@@ -217,9 +217,9 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 
 <div class="tab" id="t-lights">
-<div class="pn"><div class="ph"><h2>Lights</h2><span class="sp"></span><button class="btn sm" onclick="findLights()" title="Flash each light in turn and name it">Find lights</button><button class="btn sm" onclick="addDmx()" title="A light driven over the DMX output (CRMX or wired DMX through a gateway)">+ DMX light</button></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX in</th><th>White from / DMX out</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
-<datalist id="layouts"><option value="dim">Dimmer</option><option value="dim,fine">Dimmer, 16-bit</option><option value="r,g,b">RGB</option><option value="dim,r,g,b">Dimmer + RGB</option><option value="r,g,b,w">RGBW</option><option value="dim,r,g,b,w">Dimmer + RGBW</option></datalist>
-<p class="tips"><b>DMX lights</b> (+ DMX light) go out over the DMX output (Setup &gt; DMX output) to a CRMX transmitter or a DMX gateway, and work like the bulbs in looks, cues, groups and effects. Their <b>layout</b> lists their channels in order: dim, fine (16-bit dim), r, g, b, w, or a number for a channel held at that value (say a colour temperature or a mode). Without a dim channel the colours carry the level. Each light also takes 5 channels of the node's input universe for the console: Intensity, Red, Green, Blue, White. <b>White from</b>: Auto uses the bulb's white LEDs for white alone and adds white through the RGB LEDs when there's a colour (the bulbs can't run both at once); RGB only always mixes white from red, green and blue.</p></div>
+<div class="pn"><div class="ph"><h2>Lights</h2><span class="sp"></span><span id="apInfo" class="faint small"></span><button class="btn sm" id="apBtn" onclick="pairAputure()" title="Pair an Aputure light over Bluetooth (Sidus Mesh)">+ Aputure light</button><button class="btn sm" onclick="findLights()" title="Flash each light in turn and name it">Find lights</button></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Light</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
+<p class="tips">Each light takes 5 channels: Intensity, Red, Green, Blue, White. <b>White from</b>: Auto uses the bulb's white LEDs for white alone and adds white through the RGB LEDs when there's a colour (the bulbs can't run both at once); RGB only always mixes white from red, green and blue.</p>
+<p class="tips"><b>Aputure lights</b> (Sidus Mesh, such as the MC Pro): reset the light's Bluetooth in its menu (or remove it in the Sidus app), keep it near the node, then <b>+ Aputure light</b>. It pairs to this node, not the Sidus app, and works like the bulbs in looks, cues, groups and effects. White, or equal red, green and blue, goes out in CCT mode at the light's colour temperature (the number next to White from); a colour goes out in HSI mode. Removing it resets its Bluetooth so it can pair again.</p></div>
 <div class="bar-h"><h2>Bulb tools</h2><span class="sp"></span><span class="faint small">Test light</span><select id="testLight" style="min-width:200px"></select></div>
 <div class="cols">
 <div class="pn"><div class="ph"><h2>Pairing</h2><span class="sp"></span><span id="pairInfo" class="faint small"></span></div>
@@ -268,11 +268,6 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
 <label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
-<div class="pn"><div class="ph"><h2>DMX output</h2><span class="sp"></span><span class="faint small" id="dmxInfo"></span></div>
-<div class="fields"><div><label class="f">Send as</label><select id="dmxOut"><option value="off">Off</option><option value="sacn">sACN (E1.31)</option><option value="artnet">Art-Net</option></select></div><div><label class="f">Universe</label><input id="dmxUniverse" type="number" min="1" max="63999"></div>
-<div><label class="f">Send to</label><input id="dmxDest" maxlength="15" placeholder="blank = multicast / broadcast"></div><div><label class="f">sACN priority</label><input id="dmxPriority" type="number" min="1" max="200"></div></div>
-<div class="acts"><button class="btn pri" onclick="saveDmx()">Save</button></div>
-<p class="tips">Sends the DMX lights' universe to a CRMX transmitter, a DMX gateway or any receiver: on every change (up to 40 times a second) and once a second besides. Leave <b>Send to</b> blank for sACN multicast or an Art-Net broadcast, or give the receiver's IP address. The universe has to differ from the input universe.</p></div>
 <div class="pn"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
 <p class="tips">Built-in name: <b id="builtIn"></b>. It comes from the board and never changes, even after a factory reset, so it's the one to put on the label.</p>
@@ -543,39 +538,35 @@ function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.list
 document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!document.body.classList.contains('run')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
 // ---- lights tab ----
 let lightsKey='';
-function renderLights(){$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
+let apLast=null;
+function renderAputure(){const ap=st.aputure||{state:'idle'},busy=['scanning','pairing','configuring'].includes(ap.state);
+ $('apInfo').textContent=busy?({scanning:'Looking for an Aputure light...',pairing:'Pairing...',configuring:'Setting it up...'})[ap.state]:'';$('apBtn').disabled=busy;
+ if(apLast!=null&&ap.state!=apLast){if(ap.state=='done'){note('Aputure light paired');lightsKey='';loadCfg()}else if(ap.state=='failed')ask('Aputure light not paired',ap.msg||'',{ok:'OK'})}
+ apLast=ap.state}
+async function pairAputure(){if(!await ask('Pair an Aputure light?',"Reset the light's Bluetooth first (in its menu, or remove it in the Sidus app) and keep it near the node. Pairing takes up to about 30 seconds, and the bulbs pause meanwhile.",{ok:'Pair'}))return;
+ api('/api/aputure/pair').then(tick).catch(()=>{})}
+function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
  $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
  $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
- const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.outAddress,l.layout]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
- const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='dmx').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
+ const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='aputure').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
-  (l.type=='dmx'?'<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="512" style="width:70px" title="First channel on the DMX output universe" value="'+l.outAddress+'" onchange="editLight('+l.id+',{outAddress:+this.value})"><span class="faint small num">-'+l.outLast+'</span>'+
-   '<input type="text" list="layouts" style="width:150px" title="Channel layout: dim, fine, r, g, b, w or a fixed number, in order" value="'+esc(l.layout)+'" onchange="editLight('+l.id+',{layout:this.value})"></div></td><td class="small faint">DMX light</td>'
-  :'<td><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select></td>'+
-  '<td class="num small faint">'+(l.bulb?esc(l.bulb):'not recorded')+'</td>')+
+  '<td><div class="row" style="flex-wrap:nowrap"><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select>'+
+   (l.type=='aputure'?'<input type="number" min="2000" max="10000" step="100" style="width:84px" title="Colour temperature for white (K)" value="'+l.kelvin+'" onchange="editLight('+l.id+',{kelvin:+this.value})"><span class="faint small">K</span>':'')+'</div></td>'+
+  '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
-  :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs.</td></tr>'}
+  :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs, or add an Aputure light.</td></tr>'}
 // Find lights: flash each light in turn and ask for its name
 async function findLights(){const ls=st.lights.slice();if(!ls.length)return note('No lights yet');
  for(let i=0;i<ls.length;i++){const l=ls[i];await api('/api/identify/'+l.id,{ms:120000});
   const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
   await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
  lightsKey='';note('Find lights done');tick()}
-// ---- DMX lights ----
-const FP={'5ch':5,'4ch':4,'1ch':1};
-function freeIn(n){const u=cfg.fixtures.map(f=>[f.address,f.address+(FP[f.personality]||5)-1]).sort((a,b)=>a[0]-b[0]);let a=cfg.startAddress||1;
- for(const[x,y]of u){if(y<a)continue;if(x>=a+n)break;a=y+1}return a+n-1<=512?a:0}
-function freeOut(n){const u=cfg.fixtures.filter(f=>f.type=='dmx').map(f=>[f.outAddress,f.outAddress+f.layout.split(',').length-1]).sort((a,b)=>a[0]-b[0]);let a=1;
- for(const[x,y]of u){if(y<a)continue;if(x>=a+n)break;a=y+1}return a+n-1<=512?a:0}
-async function addDmx(){const id=[...Array(255).keys()].map(i=>i+1).find(i=>!cfg.fixtures.some(f=>f.id==i));
- const n=await askText('Add a DMX light','DMX light '+id,{ok:'Add',text:'It starts as dimmer + RGB (4 channels); change its layout and output address in the list to match the fixture\'s DMX mode.'});if(n==null)return;
- const ia=freeIn(5),oa=freeOut(4);if(!id||!ia||!oa)return note('No room: the input or output universe is full');
- api('/api/config',{fixtures:cfg.fixtures.concat([{id,name:n.trim().slice(0,32),address:ia,personality:'5ch',type:'dmx',outAddress:oa,layout:'dim,r,g,b'}])}).then(()=>{note('Added DMX light '+id);if(cfg.dmxOut=='off')note('Turn on Setup > DMX output to send it');loadCfg()})}
-function saveDmx(){saveCfg({dmxOut:$('dmxOut').value,dmxUniverse:+$('dmxUniverse').value,dmxDest:$('dmxDest').value.trim(),dmxPriority:+$('dmxPriority').value})}
 function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
-async function forget(id){const dm=(cfg.fixtures.find(x=>x.id==id)||{}).type=='dmx';if(!await ask('Remove light '+id+'?',dm?'Its looks and cues keep their levels for it, unused.':'The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
- sel.delete(id);api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)}).then(loadCfg)}
+async function forget(id){const ap=(st.lights.find(l=>l.id==id)||{}).type=='aputure';
+ if(!await ask('Remove light '+id+'?',ap?"The node resets the light's Bluetooth, so it can pair again here or in the Sidus app.":'The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
+ sel.delete(id);(ap?api('/api/aputure/remove',{id}):api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)})).then(loadCfg)}
 $('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
 function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
@@ -596,7 +587,7 @@ function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.o
 // ---- setup ----
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
- $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('dmxOut').value=cfg.dmxOut||'off';$('dmxUniverse').value=cfg.dmxUniverse||2;$('dmxDest').value=cfg.dmxDest||'';$('dmxPriority').value=cfg.dmxPriority||100;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
+ $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
  $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
@@ -637,7 +628,7 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){const dn=st.lights.filter(l=>l.type=='dmx').length;$('dmxInfo').textContent=cfg&&cfg.dmxOut!='off'?dn+' light'+(dn==1?'':'s')+', '+st.dmxFrames+' frames sent':dn?'off ('+dn+' DMX light'+(dn==1?'':'s')+' waiting)':'off';$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';

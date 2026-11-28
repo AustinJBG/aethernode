@@ -20,6 +20,8 @@ int command(uint16_t opcode, const uint8_t *params, uint8_t len, uint32_t timeou
 // (address as HCI sends it, least significant byte first).
 using ReportFn = void (*)(const uint8_t addrLsbFirst[6], int8_t rssi, const uint8_t *data, uint8_t len);
 void onReport(ReportFn fn);
+// A second handler, for the Sidus Mesh test
+void onReport2(ReportFn fn);
 
 // Opcodes used (OGF << 10 | OCF)
 constexpr uint16_t kReset = 0x0C03;

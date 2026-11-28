@@ -25,6 +25,7 @@ SemaphoreHandle_t g_done = nullptr;  // given when the awaited command completes
 volatile uint16_t g_waitFor = 0;
 volatile int g_status = 0;
 volatile ReportFn g_report = nullptr;
+volatile ReportFn g_report2 = nullptr;
 bool g_begun = false;
 
 void parseReports(const uint8_t *p, size_t n) {
@@ -40,6 +41,8 @@ void parseReports(const uint8_t *p, size_t n) {
     const int8_t rssi = static_cast<int8_t>(p[i + 9 + len]);
     const ReportFn fn = g_report;
     if (fn) fn(addr, rssi, data, len);
+    const ReportFn fn2 = g_report2;
+    if (fn2) fn2(addr, rssi, data, len);
     i += 9 + len + 1;
   }
 }
@@ -131,6 +134,7 @@ int command(uint16_t opcode, const uint8_t *params, uint8_t len, uint32_t timeou
 }
 
 void onReport(ReportFn fn) { g_report = fn; }
+void onReport2(ReportFn fn) { g_report2 = fn; }
 
 }  // namespace hci
 }  // namespace aether

@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "dmx_out.h"
 #include "patch.h"
 
 namespace aether {
@@ -23,11 +22,14 @@ struct FixtureConfig {
   // Undecoded bytes from the bulb's pairing advert (hex), kept to work out bulb models and which
   // LEDs they have. Empty for lights paired before we recorded it.
   std::string bulb;
-  // DMX fixture (driven over the DMX output, not BR Mesh): where it sits on the output universe
-  // and its channel layout. `address` and `personality` are still its input channels.
-  bool dmx = false;
-  uint16_t outAddress = 1;
-  std::vector<DmxChannel> layout;
+  // Aputure light (Sidus Mesh, a Bluetooth SIG Mesh node) instead of a BR Mesh bulb. Set when it's
+  // paired: its unicast address in the node's Sidus mesh, its element count and its device key
+  // (a secret, for configuring or resetting it). `bulb` holds its device UUID (hex).
+  bool aputure = false;
+  uint16_t meshAddr = 0;
+  uint8_t elements = 1;
+  uint8_t devKey[16] = {0};
+  uint16_t kelvin = 5600;  // the colour temperature its white is made at, 2000-10000
 };
 
 // A named set of lights: selected together on the Live tab, and a target for the API
@@ -63,12 +65,6 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
-  // DMX output for DMX fixtures: "off", "sacn" or "artnet", to a CRMX/DMX gateway or any receiver.
-  // Destination blank = sACN multicast for the universe / Art-Net broadcast; else an IPv4 address.
-  std::string dmxOut = "off";
-  uint16_t dmxUniverse = 2;  // sACN numbering (Art-Net port-address = universe - 1)
-  std::string dmxDest;
-  uint8_t dmxPriority = 100;  // sACN priority, 1-200
   // Security
   std::string adminPass;  // empty = no login needed for changes
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
@@ -76,6 +72,14 @@ struct NodeConfig {
   bool hasMeshKey = false;
   uint8_t meshKey[4] = {0, 0, 0, 0};
   uint8_t pairGroup = 1;
+  // Aputure (Sidus Mesh) network: made by the node when it pairs its first Aputure light, and
+  // kept in backups (and, later, shared across a cluster) so the lights never need re-pairing.
+  // sidusAddr is this node's own address in it; each node of a cluster gets its own.
+  bool hasSidusKeys = false;
+  uint8_t sidusNetKey[16] = {0};
+  uint8_t sidusAppKey[16] = {0};
+  uint32_t sidusIv = 0;
+  uint16_t sidusAddr = 0x0001;
   std::vector<FixtureConfig> fixtures;
   std::vector<GroupConfig> groups;
 };
@@ -107,14 +111,15 @@ bool addLight(NodeConfig &cfg, uint8_t lightId);
 bool removeLight(NodeConfig &cfg, uint8_t lightId);
 std::vector<uint8_t> lightIds(const NodeConfig &cfg);
 
-// The DMX output fixtures (DMX lights only)
-std::vector<DmxOutFixture> dmxFixtures(const NodeConfig &cfg);
-// Next free output address for a layout of `channels`, or 0 if the output universe is full
-uint16_t nextFreeOutAddress(const NodeConfig &cfg, size_t channels);
-// Lowest light ID not used yet, or 0
+// Lowest light ID not in use, or 0 if all 255 are
 uint8_t freeLightId(const NodeConfig &cfg);
-// "a.b.c.d" -> 4 bytes
-bool parseIpv4(const std::string &s, uint8_t out[4]);
+// Unicast address for the next Aputure light: above every light's elements, from 0x0100 up (the
+// addresses below are for the nodes themselves). 0 if the mesh is full.
+uint16_t nextSidusAddress(const NodeConfig &cfg);
+// Adds a paired Aputure light with a free light ID at the next free DMX address. Returns its ID,
+// or 0 if there's no room.
+uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, const uint8_t devKey[16],
+                        const std::string &uuidHex);
 
 // Builds the patch for the node's universe.
 void buildPatch(const NodeConfig &cfg, Patch &patch);
