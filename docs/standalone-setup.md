@@ -42,6 +42,21 @@ http://aethernode-xxxx.local.
 A bulb that was paired somewhere else needs a factory reset first (usually a power-cycle
 sequence: see the bulb's manual).
 
+**Aputure lights** (Sidus Mesh Bluetooth, such as the MC Pro) pair one at a time:
+
+1. Reset the light's Bluetooth in its own menu, or remove it from the Sidus app. It must be
+   waiting to pair.
+2. Keep it within a few metres of the node and tap **Lights > + Aputure light**. The node finds
+   it, pairs it to its own network (not the Sidus app's) and sets it up, in up to about 30 seconds.
+   The bulbs pause meanwhile.
+3. It's added as the next light, with 5 channels like a bulb. White (or equal red, green and blue)
+   goes out in CCT mode at the light's colour temperature, set in the K box next to **White from**;
+   a colour goes out in HSI mode.
+
+**Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
+Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
+it runs the same lights.
+
 ## 4. Run a show from the node (no console)
 
 The control page has five tabs: **Live**, **Cues**, **Looks**, **Lights** and **Setup**. It fills

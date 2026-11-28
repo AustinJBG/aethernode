@@ -1,4 +1,4 @@
-#include "sidus_test.h"
+#include "sidus_mesh.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -15,11 +15,13 @@
 #include <cstdarg>
 #include <cstring>
 
+#include "aether/config.h"
 #include "aether/hal.h"
+#include "aether/sidus.h"
 #include "esp32_hci.h"
 
 namespace aether {
-namespace sidus {
+namespace sidus_mesh {
 
 namespace {
 
@@ -222,19 +224,21 @@ uint8_t fcs(const uint8_t *p, size_t n) {
 
 // ---- network state -----------------------------------------------------------------------------
 
-constexpr uint16_t kOwnAddr = 0x0001;
-constexpr uint8_t kTtl = 7;
-
+// The node's Sidus network, from the settings (setKeys). The sequence number is the node's own
+// and lives in NVS: a light drops anything that doesn't count up from what it last saw from us.
 struct Net {
   bool have = false;
-  uint8_t netKey[16], appKey[16], devKey[16];
-  uint16_t node = 0;
-  uint8_t elems = 0;
-  uint32_t seq = 0;
+  uint8_t netKey[16], appKey[16];
   uint32_t iv = 0;
+  uint16_t own = 0x0001;
+  uint32_t seq = 1;
   // derived
   uint8_t nid = 0, enc[16], priv[16], aid = 0;
 } g_net;
+
+uint16_t g_ownAddr = 0x0001;
+#define kOwnAddr g_ownAddr
+constexpr uint8_t kTtl = 7;
 
 void derive() {
   const uint8_t p0 = 0;
@@ -242,41 +246,39 @@ void derive() {
   g_net.aid = k4(g_net.appKey);
 }
 
-void saveNet() {
+portMUX_TYPE g_seqMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool g_seqSave = false;
+constexpr uint32_t kSeqBlock = 64;  // saved this far ahead, so a restart never repeats one
+uint32_t g_seqSaved = 0;
+
+void saveSeq(uint32_t upTo) {
   Preferences p;
   if (!p.begin("sidus", false)) return;
-  p.putBool("have", g_net.have);
-  p.putBytes("net", g_net.netKey, 16);
-  p.putBytes("app", g_net.appKey, 16);
-  p.putBytes("dev", g_net.devKey, 16);
-  p.putUShort("node", g_net.node);
-  p.putUChar("elems", g_net.elems);
-  p.putULong("seq", g_net.seq);
+  p.putULong("seq", upTo);
   p.end();
+  g_seqSaved = upTo;
 }
 
-void loadNet() {
+void loadSeq() {
   Preferences p;
-  if (!p.begin("sidus", true)) return;
-  g_net.have = p.getBool("have", false);
-  if (g_net.have) {
-    p.getBytes("net", g_net.netKey, 16);
-    p.getBytes("app", g_net.appKey, 16);
-    p.getBytes("dev", g_net.devKey, 16);
-    g_net.node = p.getUShort("node", 0);
-    g_net.elems = p.getUChar("elems", 1);
-    g_net.seq = p.getULong("seq", 0) + 64;  // sends since the last save
+  uint32_t s = 0;
+  if (p.begin("sidus", true)) {
+    s = p.getULong("seq", 0);
+    p.end();
   }
-  p.end();
-  if (g_net.have) {
-    derive();
-    saveNet();
-  }
+  g_net.seq = s ? s : 1;
+  saveSeq(g_net.seq + kSeqBlock);
 }
 
 uint32_t nextSeq() {
+  portENTER_CRITICAL(&g_seqMux);
   const uint32_t s = g_net.seq++;
-  if (g_net.seq % 16 == 0) saveNet();
+  if (g_net.seq >= g_seqSaved) g_seqSave = true;
+  portEXIT_CRITICAL(&g_seqMux);
+  if (g_seqSave) {
+    g_seqSave = false;
+    saveSeq(s + kSeqBlock);
+  }
   return s;
 }
 
@@ -488,6 +490,9 @@ void appNonce(uint8_t n[13], bool dev, bool szmic, uint32_t seq, uint16_t src, u
   n[12] = g_net.iv;
 }
 
+// Device key of the light being configured (for its replies)
+const uint8_t *g_rxDevKey = nullptr;
+
 // Incoming access messages
 struct Access {
   uint16_t src;
@@ -532,7 +537,8 @@ bool upperDecrypt(uint8_t hdr, bool szmic, uint32_t seq, uint16_t src, uint16_t 
   uint8_t nonce[13];
   appNonce(nonce, !akf, szmic, seq, src, dst);
   outLen = n - mic;
-  return ccmDec(akf ? g_net.appKey : g_net.devKey, nonce, in, outLen, out, in + outLen, mic);
+  if (!akf && !g_rxDevKey) return false;
+  return ccmDec(akf ? g_net.appKey : g_rxDevKey, nonce, in, outLen, out, in + outLen, mic);
 }
 
 void sendSegAck(uint16_t dst, uint16_t seqZero, uint32_t block) {
@@ -813,7 +819,7 @@ void linkClose() {
   g_link.open = false;
 }
 
-bool provision(const uint8_t uuid[16], uint16_t addr) {
+bool provision(const uint8_t uuid[16], uint16_t addr, uint8_t devKeyOut[16], uint8_t &elements) {
   Link &L = g_link;
   L = Link();
   esp_fill_random(&L.id, 4);
@@ -915,23 +921,21 @@ bool provision(const uint8_t uuid[16], uint16_t addr) {
   uint8_t none[1];
   if (!pbReceive(0x08, none, 0)) return linkClose(), false;
   linkClose();
-  memcpy(g_net.devKey, devKey, 16);
-  g_net.node = addr;
-  g_net.elems = caps[0];
-  g_net.have = true;
-  saveNet();
-  say("Provisioned: the light is node %04x (%u element(s))\n", addr, g_net.elems);
+  memcpy(devKeyOut, devKey, 16);
+  elements = caps[0] ? caps[0] : 1;
+  say("Provisioned: the light is node %04x (%u element(s))\n", addr, elements);
   return true;
 }
 
 // ---- access messages --------------------------------------------------------------------------------
 
-// Sends an access message to the light, with the device key (configuration) or the app key
-void sendAccess(uint16_t dst, bool dev, const uint8_t *acc, size_t n) {
+// Sends an access message to a light, with its device key (configuration) or, devKey null, the app key
+void sendAccess(uint16_t dst, const uint8_t *devKey, const uint8_t *acc, size_t n) {
+  const bool dev = devKey != nullptr;
   const uint32_t seq = nextSeq();
   uint8_t nonce[13], upper[384 + 4];
   appNonce(nonce, dev, false, seq, kOwnAddr, dst);
-  if (!ccmEnc(dev ? g_net.devKey : g_net.appKey, nonce, acc, n, upper, upper + n, 4)) return;
+  if (!ccmEnc(dev ? devKey : g_net.appKey, nonce, acc, n, upper, upper + n, 4)) return;
   const size_t un = n + 4;
   const uint8_t hdr = dev ? 0x00 : static_cast<uint8_t>(0x40 | g_net.aid);
   uint8_t tp[16];
@@ -987,9 +991,10 @@ bool await(const uint8_t *op, size_t opLen, Access &out, uint32_t ms) {
 
 Access g_msg;  // big, kept off the task's stack
 
-bool request(bool dev, const uint8_t *acc, size_t n, const uint8_t *op, size_t opLen, const char *what) {
+bool request(uint16_t addr, const uint8_t *devKey, const uint8_t *acc, size_t n, const uint8_t *op, size_t opLen,
+             const char *what) {
   for (int i = 0; i < 4; i++) {
-    sendAccess(g_net.node, dev, acc, n);
+    sendAccess(addr, devKey, acc, n);
     if (await(op, opLen, g_msg, 2500)) return true;
     say("%s: no answer yet\n", what);
   }
@@ -997,11 +1002,12 @@ bool request(bool dev, const uint8_t *acc, size_t n, const uint8_t *op, size_t o
   return false;
 }
 
-bool configure() {
-  if (!g_net.have) return say("Provision a light first\n"), false;
+// Gives a newly provisioned light the app key and binds it to every model
+bool configure(uint16_t addr, const uint8_t devKey[16]) {
+  g_rxDevKey = devKey;
   const uint8_t getComp[3] = {0x80, 0x08, 0x00};
   const uint8_t compStatus[1] = {0x02};
-  if (!request(true, getComp, 3, compStatus, 1, "Composition Data Get")) return false;
+  if (!request(addr, devKey, getComp, 3, compStatus, 1, "Composition Data Get")) return false;
   // keep the composition (page 0: CID, PID, VID, CRPL, features, then the elements)
   static uint8_t comp[384];
   const size_t compLen = g_msg.len - 2;
@@ -1014,7 +1020,7 @@ bool configure() {
   add[1] = add[2] = add[3] = 0;  // NetKey index 0, AppKey index 0
   memcpy(add + 4, g_net.appKey, 16);
   const uint8_t appStatus[2] = {0x80, 0x03};
-  if (!request(true, add, sizeof(add), appStatus, 2, "AppKey Add")) return false;
+  if (!request(addr, devKey, add, sizeof(add), appStatus, 2, "AppKey Add")) return false;
   say("AppKey Add: status %u\n", g_msg.d[2]);
   if (g_msg.d[2] != 0 && g_msg.d[2] != 6) return false;
   // bind the app key to every model but the configuration ones
@@ -1023,7 +1029,7 @@ bool configure() {
   while (i + 4 <= compLen) {
     const uint8_t ns = comp[i + 2], nv = comp[i + 3];
     i += 4;
-    const uint16_t ea = static_cast<uint16_t>(g_net.node + elem);
+    const uint16_t ea = static_cast<uint16_t>(addr + elem);
     for (uint8_t m = 0; m < ns + nv && i <= compLen; m++) {
       const bool vendor = m >= ns;
       const size_t ml = vendor ? 4 : 2;
@@ -1034,7 +1040,7 @@ bool configure() {
       i += ml;
       if (!vendor && (id0 == 0x0000 || id0 == 0x0001)) continue;
       const uint8_t bindStatus[2] = {0x80, 0x3E};
-      if (request(true, bind, 6 + ml, bindStatus, 2, "Model App Bind")) {
+      if (request(addr, devKey, bind, 6 + ml, bindStatus, 2, "Model App Bind")) {
         if (vendor)
           say("Bind element %04x vendor model %02x%02x:%02x%02x: status %u\n", ea, bind[7], bind[6], bind[9], bind[8],
               g_msg.d[2]);
@@ -1045,65 +1051,6 @@ bool configure() {
   }
   say("Configured\n");
   return true;
-}
-
-// ---- Sidus light commands (vendor opcode 0x26, 10-byte payload) ---------------------------------------
-
-void setBits(uint8_t *o, int pos, int width, uint32_t v) {
-  for (int b = 0; b < width; b++)
-    if (v & (1u << b)) o[(pos + b) / 8] |= static_cast<uint8_t>(1u << ((pos + b) % 8));
-}
-
-void finish(uint8_t o[10], uint8_t type) {
-  o[9] = type;
-  uint8_t s = 0;
-  for (int i = 1; i < 10; i++) s += o[i];
-  o[0] = s;
-}
-
-void cmdIntensity(uint8_t o[10], int pct10) {  // 0-1000
-  memset(o, 0, 10);
-  setBits(o, 62, 10, static_cast<uint32_t>(pct10));
-  finish(o, 0x8F);
-}
-
-void cmdCct(uint8_t o[10], int kelvin, int pct10, int gm = 0) {
-  memset(o, 0, 10);
-  int t = (kelvin + 5) / 10;
-  t = t < 80 ? 80 : t > 2000 ? 2000 : t;
-  int g = gm + 10;
-  g = g < 0 ? 0 : g > 20 ? 20 : g;
-  setBits(o, 62, 10, static_cast<uint32_t>(pct10));
-  setBits(o, 52, 10, static_cast<uint32_t>(t));
-  setBits(o, 45, 7, static_cast<uint32_t>(g));
-  if (kelvin > 10000) setBits(o, 42, 1, 1);
-  finish(o, 0x82);
-}
-
-void cmdHsi(uint8_t o[10], int hue, int sat, int pct10) {
-  memset(o, 0, 10);
-  setBits(o, 62, 10, static_cast<uint32_t>(pct10));
-  setBits(o, 53, 9, static_cast<uint32_t>(hue % 361));
-  setBits(o, 46, 7, static_cast<uint32_t>(sat > 100 ? 100 : sat));
-  finish(o, 0x81);
-}
-
-void cmdPower(uint8_t o[10], bool on) {
-  memset(o, 0, 10);
-  o[8] = on ? 1 : 0;
-  finish(o, 0x8C);
-}
-
-void sendLight(const uint8_t o[10]) {
-  if (!g_net.have) return say("Provision a light first\n"), void();
-  uint8_t acc[11];
-  acc[0] = 0x26;
-  memcpy(acc + 1, o, 10);
-  hex("TX 26 ", o, 10);
-  sendAccess(g_net.node, false, acc, 11);
-  sendAccess(g_net.node, false, acc, 11);  // a second copy (new sequence number) in case one is missed
-  const uint8_t op[1] = {0x26};
-  if (await(op, 1, g_msg, 1500)) hex("RX 26 ", g_msg.d + 1, g_msg.len - 1);
 }
 
 // ---- self-test ------------------------------------------------------------------------------------------
@@ -1180,11 +1127,11 @@ void selftest() {
   say("%s Message #1 decodes back\n", back ? "PASS" : "FAIL");
   g_net = saved;
   // Sidus payloads (ESP-LIGHTING-DESK docs/PROTOCOL.md)
-  cmdIntensity(o, 100);
+  sidus::intensity(o, 100);
   check("Sidus 10%", o, "a80000000000000019" "8f");
-  cmdCct(o, 3200, 220);
+  sidus::cct(o, 3200, 220);
   check("Sidus CCT 3200 K 22%", o, "0e00000000400114378" "2");
-  cmdPower(o, true);
+  sidus::power(o, true);
   check("Sidus on", o, "8d0000000000000001" "8c");
   // ECDH: two key pairs agree
   {
@@ -1205,35 +1152,23 @@ void selftest() {
   say("Self-test: %d passed, %d failed\n", g_pass, g_fail);
 }
 
-// ---- commands ---------------------------------------------------------------------------------------
+// ---- jobs: pairing, reset, diagnostics --------------------------------------------------------------
 
-void newNetworkIfNeeded() {
-  if (g_net.have) return;
-  esp_fill_random(g_net.netKey, 16);
-  esp_fill_random(g_net.appKey, 16);
-  g_net.seq = 1;
-  g_net.iv = 0;
-  derive();
-}
-
-void scanBeacons(uint32_t ms) {
+void scanBeacons(uint32_t ms, bool stopOnFirst = false) {
   g_nBeacons = 0;
   g_nSeen = 0;
   g_reports = 0;
   g_heard[0] = g_heard[1] = g_heard[2] = 0;
-  pump(ms);
-  say("Heard %lu adverts in all\n", (unsigned long)g_reports);
-  for (int i = 0; i < g_nSeen; i++) {
-    const Seen &e = g_seen[i];
-    char d[48];
-    size_t o = 0;
-    for (int j = 0; j < e.n; j++) o += snprintf(d + o, sizeof(d) - o, "%02x", e.d[j]);
-    d[o] = 0;
-    say("  %s %02x:%02x:%02x:%02x:%02x:%02x rssi %d data %s\n", e.uuid == 0x1827 ? "mesh provisioning service" : "mesh proxy service",
-        e.addr[0], e.addr[1], e.addr[2], e.addr[3], e.addr[4], e.addr[5], e.rssi, d);
+  const uint32_t until = millis() + ms;
+  while (static_cast<int32_t>(until - millis()) > 0) {
+    pump(250);
+    if (stopOnFirst && g_nBeacons) {
+      pump(600);  // another light may be close behind
+      break;
+    }
   }
-  say("Heard %lu PB-ADV, %lu mesh and %lu beacon packets (%lu dropped)\n", (unsigned long)g_heard[0],
-      (unsigned long)g_heard[1], (unsigned long)g_heard[2], (unsigned long)g_rxDropped);
+  say("Heard %lu adverts in all: %lu PB-ADV, %lu mesh, %lu beacons (%lu dropped)\n", (unsigned long)g_reports,
+      (unsigned long)g_heard[0], (unsigned long)g_heard[1], (unsigned long)g_heard[2], (unsigned long)g_rxDropped);
   for (int i = 0; i < g_nBeacons; i++) {
     const Beacon &b = g_beacons[i];
     char u[33];
@@ -1241,113 +1176,233 @@ void scanBeacons(uint32_t ms) {
     say("  unprovisioned %02x:%02x:%02x:%02x:%02x:%02x rssi %d uuid %s oob %04x\n", b.addr[0], b.addr[1], b.addr[2],
         b.addr[3], b.addr[4], b.addr[5], b.rssi, u, b.oob);
   }
-  if (!g_nBeacons) say("  no unprovisioned lights heard\n");
+  for (int i = 0; i < g_nSeen; i++) {
+    const Seen &e = g_seen[i];
+    say("  %s %02x:%02x:%02x:%02x:%02x:%02x rssi %d\n", e.uuid == 0x1827 ? "provisioning service" : "proxy service",
+        e.addr[0], e.addr[1], e.addr[2], e.addr[3], e.addr[4], e.addr[5], e.rssi);
+  }
 }
 
-QueueHandle_t g_cmds = nullptr;
-struct Cmd {
-  char line[64];
+enum class JobKind : uint8_t { Line, Pair, Reset };
+struct Job {
+  JobKind kind;
+  uint16_t addr;
+  uint8_t devKey[16];
+  char line[48];
 };
+QueueHandle_t g_jobs = nullptr;
 volatile bool g_busy = false;
 
-void run(const char *line) {
+SemaphoreHandle_t g_pairLock = nullptr;
+std::string g_pairState = "idle", g_pairMsg;
+volatile bool g_pairedReady = false;
+Paired g_paired;
+
+void setPair(const char *state, const std::string &msg) {
+  if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+    g_pairState = state;
+    g_pairMsg = msg;
+    xSemaphoreGive(g_pairLock);
+  }
+  say("Aputure pairing: %s%s%s\n", state, msg.empty() ? "" : ", ", msg.c_str());
+}
+
+bool resetNode(uint16_t addr, const uint8_t devKey[16]) {
+  const uint8_t reset[2] = {0x80, 0x49}, status[2] = {0x80, 0x4A};
+  g_rxDevKey = devKey;
+  const bool ok = request(addr, devKey, reset, 2, status, 2, "Node Reset");
+  g_rxDevKey = nullptr;
+  return ok;
+}
+
+void pair(uint16_t addr) {
+  if (!g_net.have) return setPair("failed", "no Sidus keys"), void();
+  setPair("scanning", "looking for a light waiting to pair");
+  scanBeacons(15000, true);
+  if (!g_nBeacons)
+    return setPair("failed", "no light waiting to pair heard. Reset the light's Bluetooth (in its menu) and keep it close"),
+           void();
+  int best = 0;
+  for (int i = 1; i < g_nBeacons; i++)
+    if (g_beacons[i].rssi > g_beacons[best].rssi) best = i;
+  setPair("pairing", "found one at " + std::to_string(g_beacons[best].rssi) + " dBm");
+  uint8_t devKey[16], elements = 1;
+  if (!provision(g_beacons[best].uuid, addr, devKey, elements))
+    return setPair("failed", "the light didn't finish pairing. Try again, closer to the node"), void();
+  setPair("configuring", "");
+  pump(1500);  // it switches over to the network
+  if (!configure(addr, devKey)) {
+    g_rxDevKey = nullptr;
+    resetNode(addr, devKey);  // leave it ready to pair again
+    return setPair("failed", "the light paired but didn't take its settings. Reset it and try again"), void();
+  }
+  g_rxDevKey = nullptr;
+  g_paired.addr = addr;
+  g_paired.elements = elements;
+  memcpy(g_paired.devKey, devKey, 16);
+  char u[33];
+  for (int j = 0; j < 16; j++) snprintf(u + 2 * j, 3, "%02x", g_beacons[best].uuid[j]);
+  g_paired.uuid = u;
+  g_pairedReady = true;
+  setPair("done", "");
+}
+
+void runLine(const char *line) {
   char w[16] = {0};
-  int a = 0, b = 0, c = 0;
-  const int n = sscanf(line, "%15s %d %d %d", w, &a, &b, &c);
+  int a = 0;
+  const int n = sscanf(line, "%15s %d", w, &a);
   const std::string cmd = w;
   if (cmd == "selftest") return selftest();
-  if (cmd == "info") {
-    if (!g_net.have) return say("No light provisioned\n"), void();
-    return say("Light node %04x, %u element(s), our address %04x, next sequence %lu\n", g_net.node, g_net.elems,
-               kOwnAddr, (unsigned long)g_net.seq),
-           void();
+  if (cmd == "scan") {
+    if (!takeAir()) return say("Couldn't get the radio\n"), void();
+    scanBeacons(n >= 2 ? static_cast<uint32_t>(a) * 1000 : 10000);
+    giveAir();
+    return;
   }
-  if (cmd == "forget") {
-    g_net = Net();
-    saveNet();
-    return say("Forgot the light and the network keys\n"), void();
-  }
-  if (!takeAir()) return say("Couldn't get the radio\n"), void();
-  if (cmd == "scan") scanBeacons(n >= 2 ? a * 1000 : 6000);
-  else if (cmd == "provision") {
-    scanBeacons(6000);
-    if (!g_nBeacons) say("Reset the light's Bluetooth first (it must be unprovisioned)\n");
-    else {
-      int best = 0;
-      for (int i = 1; i < g_nBeacons; i++)
-        if (g_beacons[i].rssi > g_beacons[best].rssi) best = i;
-      const bool fresh = !g_net.have;
-      if (fresh) newNetworkIfNeeded();
-      const uint16_t addr = static_cast<uint16_t>(n >= 2 && a > 1 ? a : 2);
-      if (provision(g_beacons[best].uuid, addr)) {
-        pump(1500);  // let it switch over to the network
-        configure();
-      } else if (fresh) g_net = Net();
-    }
-  } else if (cmd == "config") configure();
-  else if (cmd == "level") {
-    uint8_t o[10];
-    cmdIntensity(o, (n >= 2 ? a : 10) * 10);
-    sendLight(o);
-  } else if (cmd == "cct") {
-    uint8_t o[10];
-    cmdCct(o, n >= 2 ? a : 5600, (n >= 3 ? b : 50) * 10, n >= 4 ? c : 0);
-    sendLight(o);
-  } else if (cmd == "hsi") {
-    uint8_t o[10];
-    cmdHsi(o, n >= 2 ? a : 0, n >= 3 ? b : 100, (n >= 4 ? c : 50) * 10);
-    sendLight(o);
-  } else if (cmd == "on" || cmd == "off") {
-    uint8_t o[10];
-    cmdPower(o, cmd == "on");
-    sendLight(o);
-  } else if (cmd == "listen") {
-    const uint8_t never[3] = {0xFF, 0xFF, 0xFF};  // matches nothing, so it prints everything it hears
-    await(never, 3, g_msg, static_cast<uint32_t>(n >= 2 ? a : 5) * 1000);
-  } else
-    say("sidus commands: selftest, scan [s], provision [addr], config, level <%%>, cct <K> <%%> [gm], hsi <hue> <sat> "
-        "<%%>, on, off, listen [s], info, forget\n");
-  giveAir();
+  say("sidus commands: selftest, scan [seconds]\n");
 }
 
 void task(void *) {
-  Cmd c;
+  Job j;
   for (;;) {
-    if (xQueueReceive(g_cmds, &c, portMAX_DELAY) != pdTRUE) continue;
+    if (xQueueReceive(g_jobs, &j, portMAX_DELAY) != pdTRUE) continue;
     g_busy = true;
-    run(c.line);
+    if (j.kind == JobKind::Line) {
+      runLine(j.line);
+    } else if (!takeAir()) {
+      say("Couldn't get the radio\n");
+      if (j.kind == JobKind::Pair) setPair("failed", "the radio was busy");
+    } else {
+      if (j.kind == JobKind::Pair) pair(j.addr);
+      else say("Reset light %04x: %s\n", j.addr, resetNode(j.addr, j.devKey) ? "done" : "no answer");
+      giveAir();
+    }
     g_busy = false;
-    say("sidus: done\n");
   }
 }
+
+class Encoder : public SidusEncoder {
+ public:
+  size_t encode(uint16_t dst, const uint8_t payload[sidus::kPayload], uint8_t adv[31]) override {
+    if (!g_net.have) return 0;
+    uint8_t acc[11], tp[16], nonce[13], pdu[29];
+    acc[0] = sidus::kOpcode;
+    memcpy(acc + 1, payload, sidus::kPayload);
+    const uint32_t seq = nextSeq();
+    appNonce(nonce, false, false, seq, kOwnAddr, dst);
+    tp[0] = static_cast<uint8_t>(0x40 | g_net.aid);
+    if (!ccmEnc(g_net.appKey, nonce, acc, 11, tp + 1, tp + 12, 4)) return 0;
+    const size_t n = netEncode(false, kTtl, seq, kOwnAddr, dst, tp, 16, pdu);
+    if (!n) return 0;
+    adv[0] = static_cast<uint8_t>(n + 1);
+    adv[1] = 0x2A;
+    memcpy(adv + 2, pdu, n);
+    return n + 2;
+  }
+} g_encoder;
 
 }  // namespace
 
 void begin(Advertiser &adv) {
   g_adv = &adv;
   g_outLock = xSemaphoreCreateMutex();
+  g_pairLock = xSemaphoreCreateMutex();
   g_rx = xQueueCreate(32, sizeof(Rx));
-  g_cmds = xQueueCreate(4, sizeof(Cmd));
+  g_jobs = xQueueCreate(4, sizeof(Job));
   hci::onReport2(onReport);
-  loadNet();
+  loadSeq();
   xTaskCreatePinnedToCore(task, "sidus", 12288, nullptr, 1, nullptr, 1);
 }
 
+void setKeys(const NodeConfig &cfg) {
+  if (g_busy) return;  // a job is using them; the next config change applies
+  g_net.have = cfg.hasSidusKeys;
+  memcpy(g_net.netKey, cfg.sidusNetKey, 16);
+  memcpy(g_net.appKey, cfg.sidusAppKey, 16);
+  g_net.iv = cfg.sidusIv;
+  g_ownAddr = cfg.sidusAddr;
+  if (g_net.have) derive();
+}
+
+SidusEncoder &encoder() { return g_encoder; }
+
 bool loop() {
   if (g_wantAir && !g_haveAir) {
-    g_adv->stop();  // whatever the BR Mesh driver had on air
+    g_adv->stop();  // whatever the light drivers had on air
     g_haveAir = true;
   }
   return !g_wantAir;
 }
 
+static bool queueJob(const Job &j) { return g_jobs && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
+
+bool startPairing(uint16_t addr) {
+  if (g_busy || (g_jobs && uxQueueMessagesWaiting(g_jobs))) return false;
+  Job j{};
+  j.kind = JobKind::Pair;
+  j.addr = addr;
+  setPair("scanning", "starting");
+  return queueJob(j);
+}
+
+void pairStatus(std::string &state, std::string &msg) {
+  if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(50)) == pdTRUE) {
+    state = g_pairState;
+    msg = g_pairMsg;
+    xSemaphoreGive(g_pairLock);
+  }
+}
+
+bool takePaired(Paired &out) {
+  if (!g_pairedReady) return false;
+  out = g_paired;
+  g_pairedReady = false;
+  return true;
+}
+
+void resetLight(uint16_t addr, const uint8_t devKey[16]) {
+  Job j{};
+  j.kind = JobKind::Reset;
+  j.addr = addr;
+  memcpy(j.devKey, devKey, 16);
+  queueJob(j);
+}
+
+bool legacyLight(Paired &out, uint8_t netKey[16], uint8_t appKey[16]) {
+  Preferences p;
+  if (!p.begin("sidus", true)) return false;
+  const bool have = p.getBool("have", false);
+  if (have) {
+    p.getBytes("net", netKey, 16);
+    p.getBytes("app", appKey, 16);
+    p.getBytes("dev", out.devKey, 16);
+    out.addr = p.getUShort("node", 0);
+    out.elements = p.getUChar("elems", 1);
+    out.uuid.clear();
+  }
+  p.end();
+  return have && out.addr;
+}
+
+void clearLegacy() {
+  Preferences p;
+  if (!p.begin("sidus", false)) return;
+  p.remove("have");
+  p.remove("net");
+  p.remove("app");
+  p.remove("dev");
+  p.remove("node");
+  p.remove("elems");
+  p.end();
+}
+
 bool command(const std::string &line) {
   if (line.rfind("sidus", 0) != 0) return false;
-  Cmd c;
+  Job j{};
+  j.kind = JobKind::Line;
   const std::string rest = line.size() > 6 ? line.substr(6) : "help";
-  snprintf(c.line, sizeof(c.line), "%s", rest.c_str());
-  if (!g_cmds || xQueueSend(g_cmds, &c, 0) != pdTRUE) say("sidus: busy\n");
-  else if (g_busy) say("sidus: queued\n");
+  snprintf(j.line, sizeof(j.line), "%s", rest.c_str());
+  if (!queueJob(j)) say("sidus: busy\n");
   return true;
 }
 
@@ -1360,5 +1415,5 @@ std::string output() {
   return s;
 }
 
-}  // namespace sidus
+}  // namespace sidus_mesh
 }  // namespace aether

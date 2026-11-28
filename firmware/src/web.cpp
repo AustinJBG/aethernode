@@ -19,7 +19,7 @@
 #include "aether/version.h"
 #include "backup.h"
 #include "ota_guard.h"
-#include "sidus_test.h"
+#include "sidus_mesh.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
@@ -300,6 +300,14 @@ void buildStatus(JsonDocument &d) {
     o["pairing"] = b.pairing;
   }
 
+  {
+    std::string state = "idle", msg;
+    sidus_mesh::pairStatus(state, msg);
+    JsonObject ap = d["aputure"].to<JsonObject>();
+    ap["state"] = state;
+    if (!msg.empty()) ap["msg"] = msg;
+  }
+
   JsonArray lights = d["lights"].to<JsonArray>();
   const Patch &patch = g_ctx.node->patch();
   const Merger &m = g_ctx.node->merger();
@@ -308,6 +316,11 @@ void buildStatus(JsonDocument &d) {
     o["id"] = f.lightId;
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
+    if (f.aputure) {
+      o["type"] = "aputure";
+      o["meshAddr"] = f.meshAddr;
+      o["kelvin"] = f.kelvin;
+    }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) tw.add(c);
@@ -555,12 +568,35 @@ void handleRelease() {
   sendOk();
 }
 
-// Sidus Mesh test: POST /api/sidus?cmd=... runs a "sidus" command, GET returns the recent output
-void handleSidusGet() { g_server.send(200, "text/plain", sidus::output().c_str()); }
+// Sidus diagnostics: POST /api/sidus?cmd=selftest|scan runs a "sidus" command, GET returns the output
+void handleSidusGet() { g_server.send(200, "text/plain", sidus_mesh::output().c_str()); }
 void handleSidusPost() {
   if (!authorised()) return;
-  sidus::command(std::string("sidus ") + g_server.arg("cmd").c_str());
+  sidus_mesh::command(std::string("sidus ") + g_server.arg("cmd").c_str());
   sendOk();
+}
+
+void handleAputurePair() {
+  if (!authorised()) return;
+  const std::string err = g_ctx.startAputurePairing();
+  if (!err.empty()) return sendError(409, err);
+  sendOk();
+}
+
+// Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app)
+void handleAputureRemove() {
+  if (!authorised()) return;
+  Params p;
+  const int id = static_cast<int>(p.num("id", 0));
+  NodeConfig &c = *g_ctx.cfg;
+  for (const FixtureConfig &f : c.fixtures)
+    if (f.lightId == id && f.aputure) {
+      sidus_mesh::resetLight(f.meshAddr, f.devKey);
+      removeLight(c, static_cast<uint8_t>(id));
+      g_ctx.configChanged();
+      return sendOk();
+    }
+  sendError(404, "no such Aputure light");
 }
 
 void handleIdentify() {
@@ -933,6 +969,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/identify", HTTP_POST, handleIdentify);
   g_server.on("/api/sidus", HTTP_GET, handleSidusGet);
   g_server.on("/api/sidus", HTTP_POST, handleSidusPost);
+  g_server.on("/api/aputure/pair", HTTP_POST, handleAputurePair);
+  g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);

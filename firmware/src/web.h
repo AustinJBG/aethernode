@@ -16,11 +16,14 @@
 // OSC on UDP (default 8000): see aether/osc.h
 // Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
+// Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
+//            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token
 // (?token=... or "Authorization: Bearer ...").
 #pragma once
 
 #include <functional>
+#include <string>
 
 #include "aether/brmesh_driver.h"
 #include "aether/config.h"
@@ -48,6 +51,7 @@ struct WebContext {
   std::function<bool()> pairingMode;
   std::function<uint32_t()> pairingSecondsLeft;
   std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving
+  std::function<std::string()> startAputurePairing;  // "" once started, else what's wrong
 };
 
 class Web {

@@ -20,12 +20,13 @@
 #include "aether/pairing.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
+#include "aether/sidus.h"
 #include "aether/throughput_test.h"
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
-#include "sidus_test.h"
+#include "sidus_mesh.h"
 #include "net.h"
 #include "ota_guard.h"
 #include "settings_store.h"
@@ -54,7 +55,10 @@ static Console g_console(g_driver, g_test, g_pairing, g_log, g_adv, hwRandom);
 
 static NodeConfig g_cfg;
 static SettingsStore g_store;
-static NodeCore g_node(g_driver, g_clock);
+// Aputure lights go to the Sidus driver, the rest to BR Mesh; the two take turns on the radio
+static SidusDriver g_sidus(g_adv, g_clock, sidus_mesh::encoder());
+static RoutingDriver g_router(g_driver, g_sidus);
+static NodeCore g_node(g_router, g_clock);
 static Show g_show;
 static ShowStore g_showStore;
 static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
@@ -77,6 +81,11 @@ static uint32_t g_lastAsyncErrors = 0;
 // ---- settings -------------------------------------------------------------------------------
 
 static void configChanged() {
+  std::vector<SidusLight> aputure;
+  for (const FixtureConfig &f : g_cfg.fixtures)
+    if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb});
+  g_sidus.configure(aputure);
+  sidus_mesh::setKeys(g_cfg);
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -348,6 +357,57 @@ static bool nodeCommand(const std::string &line) {
 
 // ---- setup and loop -------------------------------------------------------------------------
 
+// ---- Aputure lights ----------------------------------------------------------------------------
+
+// Starts pairing the next Aputure light; returns what's wrong, or "" once it's started
+static std::string startAputurePairing() {
+  if (!freeLightId(g_cfg) || !nextFreeAddress(g_cfg)) return "no room for another light";
+  if (!g_cfg.hasSidusKeys) {  // the node's own Sidus network, made once
+    esp_fill_random(g_cfg.sidusNetKey, 16);
+    esp_fill_random(g_cfg.sidusAppKey, 16);
+    g_cfg.sidusIv = 0;
+    g_cfg.hasSidusKeys = true;
+    configChanged();
+    g_store.saveNow(g_cfg);
+  }
+  const uint16_t addr = nextSidusAddress(g_cfg);
+  if (!addr) return "the Sidus mesh is full";
+  if (!sidus_mesh::startPairing(addr)) return "already pairing or resetting a light";
+  return "";
+}
+
+// A light that finished pairing joins the settings
+static void aputurePaired() {
+  sidus_mesh::Paired p;
+  if (!sidus_mesh::takePaired(p)) return;
+  const uint8_t id = addAputureLight(g_cfg, p.addr, p.elements, p.devKey, p.uuid);
+  if (!id) return g_log.write("WARN an Aputure light paired but there was no room to add it\n");
+  g_log.printf("Aputure light paired as light %u (mesh %04x)\n", id, p.addr);
+  configChanged();
+  g_store.saveNow(g_cfg);
+}
+
+// 0.10.0's test build kept its one light in its own storage: bring it into the settings
+static bool importTestLight() {
+  sidus_mesh::Paired p;
+  uint8_t nk[16], ak[16];
+  if (!sidus_mesh::legacyLight(p, nk, ak)) return false;
+  if (!g_cfg.hasSidusKeys) {
+    memcpy(g_cfg.sidusNetKey, nk, 16);
+    memcpy(g_cfg.sidusAppKey, ak, 16);
+    g_cfg.sidusIv = 0;
+    g_cfg.hasSidusKeys = true;
+  }
+  bool added = false;
+  if (!memcmp(g_cfg.sidusNetKey, nk, 16) && !memcmp(g_cfg.sidusAppKey, ak, 16)) {
+    const uint8_t id = addAputureLight(g_cfg, p.addr, p.elements, p.devKey, p.uuid);
+    if (id) g_log.printf("Aputure light from the test build added as light %u\n", id);
+    added = id != 0;
+  }
+  sidus_mesh::clearLegacy();
+  return added;
+}
+
 void setup() {
   Serial.begin(115200);
   ota_guard::onBoot();  // after a failed update: back to the previous firmware
@@ -357,14 +417,16 @@ void setup() {
   g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
 
   const bool ok = g_driver.begin();
-  if (ok) sidus::begin(g_adv);
+  if (ok) sidus_mesh::begin(g_adv);
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
+  const bool imported = ok && importTestLight();
   configChanged();
   g_store.markClean();  // loading isn't a change
+  if (imported) g_store.saveNow(g_cfg);
   g_pairedSeen = g_pairing.pairedIds().size();
 
   // Show (scenes, cues); the power-up scene gives a known look until a console sends
@@ -390,6 +452,7 @@ void setup() {
   ctx.pairingMode = [] { return g_pairingMode; };
   ctx.pairingSecondsLeft = pairingSecondsLeft;
   ctx.configChanged = configChanged;
+  ctx.startAputurePairing = startAputurePairing;
   g_web.begin(ctx);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
@@ -406,7 +469,7 @@ void loop() {
     if (c == '\r' || c == '\n') {
       if (!g_line.empty()) {
         g_log.write("\n");
-        if (!nodeCommand(g_line) && !sidus::command(g_line)) g_console.handleLine(g_line);
+        if (!nodeCommand(g_line) && !sidus_mesh::command(g_line)) g_console.handleLine(g_line);
         g_line.clear();
         g_log.write("> ");
       }
@@ -468,7 +531,8 @@ void loop() {
   g_playback.tick();
   g_node.tick();
   g_test.tick();
-  if (sidus::loop()) g_driver.tick();  // the Sidus test has the radio otherwise
+  if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
+  aputurePaired();
   g_web.loop();
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);

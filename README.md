@@ -3,11 +3,11 @@
 # AetherNode
 
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
-speak. The first output driver works with BR Mesh / FastCon Bluetooth lights. Full spec: `SPEC.md`.
+speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights. Full spec: `SPEC.md`.
 
-**Status:** 0.9.2 InDev. A standalone wireless node with a control page (Live, looks, cue lists,
-schedule, Show mode), sACN/Art-Net/OSC input and BR Mesh Bluetooth output. Aputure (Sidus Mesh)
-lights are next. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
+**Status:** 0.11.0 Alpha. A standalone wireless node with a control page (Live, looks, cue lists,
+schedule, Show mode), sACN/Art-Net/OSC input, and Bluetooth output to BR Mesh bulbs and Aputure
+(Sidus Mesh) lights. Clusters are next. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
 `changelog.json`).
 
 ## Quick start (firmware)
