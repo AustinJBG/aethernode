@@ -39,6 +39,8 @@ SOFTWARE.
 | ESP32 Arduino core (via PlatformIO `espressif32` 6.9.0) | LGPL-2.1 | Satisfied by publishing full source |
 | ESP-IDF Bluetooth (Bluedroid) | Apache-2.0 | Part of the ESP32 core |
 | Unity test framework (native tests only) | MIT | Not linked into the firmware |
+| ArduinoJson 7.2.1 (Benoit Blanchon) | MIT | Settings storage and the setup page's JSON API; compiled into the firmware, so its MIT notice ships with binaries |
+| ESP32 Arduino WiFi, WebServer, DNSServer, ESPmDNS, ETH, Preferences | LGPL-2.1 | Part of the ESP32 core |
 
 ## Reference only (no code copied)
 

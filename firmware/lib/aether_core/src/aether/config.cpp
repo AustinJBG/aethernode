@@ -1,0 +1,294 @@
+#include "config.h"
+
+#include <ArduinoJson.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace aether {
+
+namespace {
+
+bool parseHexKey(const std::string &s, uint8_t out[4]) {
+  if (s.size() != 8) return false;
+  for (size_t i = 0; i < 4; i++) {
+    unsigned v = 0;
+    for (size_t j = 0; j < 2; j++) {
+      const char c = s[i * 2 + j];
+      v <<= 4;
+      if (c >= '0' && c <= '9') v |= static_cast<unsigned>(c - '0');
+      else if (c >= 'a' && c <= 'f') v |= static_cast<unsigned>(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') v |= static_cast<unsigned>(c - 'A' + 10);
+      else return false;
+    }
+    out[i] = static_cast<uint8_t>(v);
+  }
+  return true;
+}
+
+std::string hexKey(const uint8_t k[4]) {
+  char b[9];
+  snprintf(b, sizeof(b), "%02X%02X%02X%02X", k[0], k[1], k[2], k[3]);
+  return b;
+}
+
+bool parsePersonality(const std::string &s, Personality &p) {
+  if (s == "5ch") p = Personality::Ch5;
+  else if (s == "4ch") p = Personality::Ch4;
+  else if (s == "1ch") p = Personality::Ch1;
+  else return false;
+  return true;
+}
+
+bool validHostName(const std::string &n) {
+  if (n.empty() || n.size() > 32 || n.front() == '-' || n.back() == '-') return false;
+  for (char c : n)
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+  return true;
+}
+
+bool validWpa(const std::string &p) { return p.size() >= 8 && p.size() <= 63; }
+
+// Reads an optional field of type T into `dst`. Present with the wrong type -> error.
+template <typename T, typename D>
+bool readField(JsonObjectConst o, const char *key, D &dst, std::string &err) {
+  JsonVariantConst v = o[key];
+  if (v.isNull()) return true;
+  if (!v.is<T>()) {
+    err = std::string("wrong type for ") + key;
+    return false;
+  }
+  dst = static_cast<D>(v.as<T>());
+  return true;
+}
+
+// Unsigned number field with a range check (JSON numbers arrive as signed or floating).
+template <typename D>
+bool readUint(JsonObjectConst o, const char *key, D &dst, long lo, long hi, std::string &err) {
+  JsonVariantConst v = o[key];
+  if (v.isNull()) return true;
+  if (!v.is<long>()) {
+    err = std::string("wrong type for ") + key;
+    return false;
+  }
+  const long n = v.as<long>();
+  if (n < lo || n > hi) {
+    err = std::string(key) + " must be " + std::to_string(lo) + "-" + std::to_string(hi);
+    return false;
+  }
+  dst = static_cast<D>(n);
+  return true;
+}
+
+}  // namespace
+
+const char *personalityName(Personality p) {
+  switch (p) {
+    case Personality::Ch4: return "4ch";
+    case Personality::Ch1: return "1ch";
+    default: return "5ch";
+  }
+}
+
+std::string configToJson(const NodeConfig &c, bool includeSecrets) {
+  JsonDocument d;
+  d["schemaVersion"] = 1;
+  d["name"] = c.name;
+  d["wifiSsid"] = c.wifiSsid;
+  d["forceAp"] = c.forceAp;
+  d["apFallbackS"] = c.apFallbackS;
+  d["universe"] = c.universe;
+  d["startAddress"] = c.startAddress;
+  d["sacn"] = c.sacn;
+  d["artnet"] = c.artnet;
+  d["multicast"] = c.multicast;
+  d["pairGroup"] = c.pairGroup;
+  if (includeSecrets) {
+    d["wifiPass"] = c.wifiPass;
+    d["apPass"] = c.apPass;
+    d["adminPass"] = c.adminPass;
+    if (c.hasMeshKey) d["meshKey"] = hexKey(c.meshKey);
+  } else {
+    d["wifiPassSet"] = !c.wifiPass.empty();
+    d["adminPassSet"] = !c.adminPass.empty();
+    d["meshKeySet"] = c.hasMeshKey;
+  }
+  JsonArray fx = d["fixtures"].to<JsonArray>();
+  for (const FixtureConfig &f : c.fixtures) {
+    JsonObject o = fx.add<JsonObject>();
+    o["id"] = f.lightId;
+    o["address"] = f.address;
+    o["personality"] = personalityName(f.personality);
+    o["name"] = f.name;
+  }
+  std::string out;
+  serializeJson(d, out);
+  return out;
+}
+
+bool validateConfig(const NodeConfig &c, std::string &err) {
+  if (!validHostName(c.name)) return err = "name: 1-32 characters, a-z, 0-9 and -", false;
+  if (c.wifiSsid.size() > 32) return err = "Wi-Fi name is longer than 32 characters", false;
+  if (!c.wifiPass.empty() && !validWpa(c.wifiPass)) return err = "Wi-Fi password: 8-63 characters", false;
+  if (!validWpa(c.apPass)) return err = "access point password: 8-63 characters", false;
+  if (c.adminPass.size() > 64) return err = "admin password is longer than 64 characters", false;
+  if (c.universe < 1 || c.universe > 63999) return err = "universe must be 1-63999", false;
+  if (c.startAddress < 1 || c.startAddress > 512) return err = "start address must be 1-512", false;
+  if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
+  if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
+  Patch p;
+  for (const FixtureConfig &f : c.fixtures) {
+    if (f.lightId == 0) return err = "light ID must be 1-255", false;
+    if (f.name.size() > 32) return err = "light name is longer than 32 characters", false;
+    const uint16_t fp = footprint(f.personality);
+    if (f.address < 1 || f.address + fp - 1 > 512)
+      return err = "light " + std::to_string(f.lightId) + ": address doesn't fit the universe", false;
+    PatchedFixture pf;
+    pf.lightId = f.lightId;
+    pf.universe = c.universe;
+    pf.address = f.address;
+    pf.personality = f.personality;
+    if (!p.add(pf))
+      return err = "light " + std::to_string(f.lightId) + ": listed twice or overlaps another light's channels", false;
+  }
+  return true;
+}
+
+bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err) {
+  JsonDocument d;
+  if (deserializeJson(d, json) != DeserializationError::Ok || !d.is<JsonObjectConst>()) {
+    err = "not valid JSON";
+    return false;
+  }
+  JsonObjectConst o = d.as<JsonObjectConst>();
+  NodeConfig n = cfg;
+  std::string s;
+
+  if (!readField<const char *>(o, "name", n.name, err)) return false;
+  const std::string oldSsid = n.wifiSsid;
+  if (!readField<const char *>(o, "wifiSsid", n.wifiSsid, err)) return false;
+  if (!readField<bool>(o, "forceAp", n.forceAp, err)) return false;
+  if (!readUint(o, "apFallbackS", n.apFallbackS, 5, 600, err)) return false;
+  if (!readUint(o, "universe", n.universe, 1, 63999, err)) return false;
+  if (!readUint(o, "startAddress", n.startAddress, 1, 512, err)) return false;
+  if (!readField<bool>(o, "sacn", n.sacn, err)) return false;
+  if (!readField<bool>(o, "artnet", n.artnet, err)) return false;
+  if (!readField<bool>(o, "multicast", n.multicast, err)) return false;
+  if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
+
+  // Write-only secrets: blank means "keep". A new Wi-Fi network takes the password given with it,
+  // blank included (an open network).
+  s.clear();
+  if (!readField<const char *>(o, "wifiPass", s, err)) return false;
+  if (!s.empty() || n.wifiSsid != oldSsid) n.wifiPass = s;
+  s.clear();
+  if (!readField<const char *>(o, "apPass", s, err)) return false;
+  if (!s.empty()) n.apPass = s;
+  s.clear();
+  if (!readField<const char *>(o, "adminPass", s, err)) return false;
+  if (!s.empty()) n.adminPass = s;
+  if (o["clearAdminPass"].is<bool>() && o["clearAdminPass"].as<bool>()) n.adminPass.clear();
+  s.clear();
+  if (!readField<const char *>(o, "meshKey", s, err)) return false;
+  if (!s.empty()) {
+    if (!parseHexKey(s, n.meshKey)) return err = "mesh key must be 8 hex characters", false;
+    n.hasMeshKey = true;
+  }
+
+  JsonVariantConst fx = o["fixtures"];
+  if (!fx.isNull()) {
+    if (!fx.is<JsonArrayConst>()) return err = "fixtures must be a list", false;
+    n.fixtures.clear();
+    for (JsonVariantConst e : fx.as<JsonArrayConst>()) {
+      if (!e.is<JsonObjectConst>()) return err = "each fixture must be an object", false;
+      JsonObjectConst fo = e.as<JsonObjectConst>();
+      FixtureConfig f;
+      if (!fo["id"].is<long>()) return err = "fixture needs an id", false;
+      if (!readUint(fo, "id", f.lightId, 1, 255, err)) return false;
+      if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
+      std::string pers = "5ch";
+      if (!readField<const char *>(fo, "personality", pers, err)) return false;
+      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch or 1ch", false;
+      if (!readField<const char *>(fo, "name", f.name, err)) return false;
+      n.fixtures.push_back(f);
+    }
+  }
+
+  if (!validateConfig(n, err)) return false;
+  cfg = n;
+  return true;
+}
+
+bool networkChanged(const NodeConfig &a, const NodeConfig &b) {
+  return a.name != b.name || a.wifiSsid != b.wifiSsid || a.wifiPass != b.wifiPass || a.apPass != b.apPass ||
+         a.forceAp != b.forceAp || a.apFallbackS != b.apFallbackS || a.multicast != b.multicast ||
+         a.universe != b.universe || a.sacn != b.sacn || a.artnet != b.artnet;
+}
+
+uint16_t nextFreeAddress(const NodeConfig &cfg, Personality p) {
+  const uint16_t fp = footprint(p);
+  // Lowest gap at or after the start address that fits
+  std::vector<std::pair<uint16_t, uint16_t>> used;  // [first, last]
+  for (const FixtureConfig &f : cfg.fixtures)
+    used.push_back({f.address, static_cast<uint16_t>(f.address + footprint(f.personality) - 1)});
+  std::sort(used.begin(), used.end());
+  uint16_t a = cfg.startAddress;
+  for (const auto &u : used) {
+    if (u.second < a) continue;
+    if (u.first >= a + fp) break;  // fits before this one
+    a = static_cast<uint16_t>(u.second + 1);
+  }
+  return a + fp - 1 <= 512 ? a : 0;
+}
+
+bool addLight(NodeConfig &cfg, uint8_t lightId) {
+  if (lightId == 0) return false;
+  for (const FixtureConfig &f : cfg.fixtures)
+    if (f.lightId == lightId) return true;
+  const uint16_t a = nextFreeAddress(cfg);
+  if (a == 0) return false;
+  FixtureConfig f;
+  f.lightId = lightId;
+  f.address = a;
+  f.name = "Light " + std::to_string(lightId);
+  cfg.fixtures.push_back(f);
+  return true;
+}
+
+bool removeLight(NodeConfig &cfg, uint8_t lightId) {
+  auto it = std::find_if(cfg.fixtures.begin(), cfg.fixtures.end(),
+                         [&](const FixtureConfig &f) { return f.lightId == lightId; });
+  if (it == cfg.fixtures.end()) return false;
+  cfg.fixtures.erase(it);
+  return true;
+}
+
+std::vector<uint8_t> lightIds(const NodeConfig &cfg) {
+  std::vector<uint8_t> ids;
+  for (const FixtureConfig &f : cfg.fixtures) ids.push_back(f.lightId);
+  return ids;
+}
+
+void buildPatch(const NodeConfig &cfg, Patch &patch) {
+  patch.clear();
+  for (const FixtureConfig &f : cfg.fixtures) {
+    PatchedFixture pf;
+    pf.lightId = f.lightId;
+    pf.universe = cfg.universe;
+    pf.address = f.address;
+    pf.personality = f.personality;
+    patch.add(pf);  // validated on the way in
+  }
+}
+
+void resetNetwork(NodeConfig &cfg) {
+  const NodeConfig d;
+  cfg.wifiSsid = d.wifiSsid;
+  cfg.wifiPass = d.wifiPass;
+  cfg.apPass = d.apPass;
+  cfg.adminPass = d.adminPass;
+  cfg.forceAp = d.forceAp;
+  cfg.apFallbackS = d.apFallbackS;
+}
+
+}  // namespace aether

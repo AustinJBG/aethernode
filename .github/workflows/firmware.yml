@@ -50,6 +50,9 @@ jobs:
       - name: Build esp32dev
         run: pio run -e esp32dev
 
+      - name: Build wt32-eth01
+        run: pio run -e wt32-eth01
+
   changelog:
     runs-on: [self-hosted, unraid]
     timeout-minutes: 5

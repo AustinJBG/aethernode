@@ -44,6 +44,31 @@
           "type": "added",
           "title": "Status light",
           "detail": "The board's blue LED shows what the node is doing: a short blink every 2 seconds when idle, a steady blink while scanning for bulbs, a fast flicker while pairing, and a quick flash whenever it sends to a light."
+        },
+        {
+          "type": "added",
+          "title": "Runs on its own",
+          "detail": "The node keeps its settings, mesh key and light list on the board, so it works after a restart with no computer attached."
+        },
+        {
+          "type": "added",
+          "title": "Setup page",
+          "detail": "Open http://<node name>.local, or join the node's own Wi-Fi network from a phone, to pick a Wi-Fi network, set the universe and first address, pair and name lights, flash a light to find it, and set an admin password."
+        },
+        {
+          "type": "added",
+          "title": "Pairing button",
+          "detail": "Press BOOT to pair every new bulb nearby for 5 minutes; each one gets the next light number and DMX address. Hold 3 s to start the node's own access point, or 10 s to reset the network settings (lights and mesh key are kept)."
+        },
+        {
+          "type": "added",
+          "title": "sACN and Art-Net input",
+          "detail": "Onyx or any console drives the lights over sACN or Art-Net on the node's universe, merged by priority, holding the last look when the console stops. Consoles find the node with ArtPoll."
+        },
+        {
+          "type": "added",
+          "title": "Ethernet board",
+          "detail": "Builds for the WT32-ETH01, which joins a wired network on its own."
         }
       ]
     }

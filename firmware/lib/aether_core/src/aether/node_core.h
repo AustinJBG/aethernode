@@ -1,0 +1,91 @@
+// The node's translation core: network packets in (sACN, Art-Net), merge by priority, patch, out
+// to the BR Mesh driver. Pure C++: the ESP32 side hands it UDP payloads and ticks it.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "artnet.h"
+#include "config.h"
+#include "hal.h"
+#include "merge.h"
+#include "output_driver.h"
+#include "patch.h"
+
+namespace aether {
+
+struct InputStats {
+  uint32_t sacnPackets = 0;
+  uint32_t artnetPackets = 0;
+  uint32_t otherUniverse = 0;  // valid packets for a universe this node doesn't use
+  uint32_t outOfOrder = 0;     // sACN sequence rule (dropped)
+  uint32_t badPackets = 0;
+  uint32_t polls = 0;          // ArtPolls answered
+  uint32_t lastPacketMs = 0;   // last packet for our universe
+};
+
+class NodeCore {
+ public:
+  NodeCore(OutputDriver &drv, const Clock &clock) : drv_(drv), clock_(clock), merger_(clock, patch_) {}
+
+  // Rebuilds the patch and input settings. Lights keep their last look.
+  void applyConfig(const NodeConfig &cfg);
+
+  // What ArtPollReply says about us
+  void setNetInfo(const uint8_t ip[4], const uint8_t mac[6], bool dhcp, const char *name);
+
+  // One UDP payload that arrived on `port`. If it needs an answer (ArtPoll), the reply is written
+  // to `reply` and its length returned; otherwise 0.
+  size_t onUdp(uint16_t port, const uint8_t *buf, size_t len, const uint8_t srcIp[4], uint8_t *reply,
+               size_t replyCap);
+
+  // Merge and send changed lights to the driver. Call every loop.
+  void tick();
+
+  // Flash a light at full white for `ms` (overrides every input), or stop
+  bool identify(uint8_t lightId, uint32_t ms);
+  void stopIdentify();
+
+  // Receiving any network data for our universe within the last `withinMs`
+  bool receiving(uint32_t withinMs = 3000) const;
+
+  const InputStats &stats() const { return stats_; }
+  const Patch &patch() const { return patch_; }
+  Merger &merger() { return merger_; }
+  const Merger &merger() const { return merger_; }
+
+ private:
+  struct SeqTrack {
+    uint8_t cid[16];
+    uint16_t universe;
+    uint8_t last;
+  };
+  void onSacn(const uint8_t *buf, size_t len);
+  void onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]);
+  size_t onArtPoll(uint8_t *reply, size_t cap);
+
+  OutputDriver &drv_;
+  const Clock &clock_;
+  Patch patch_;
+  Merger merger_;
+  InputStats stats_;
+  uint16_t universe_ = 1;
+  bool sacnOn_ = true, artnetOn_ = true;
+  std::vector<SeqTrack> seq_;
+
+  // Last values pushed to the driver; a fixture is pushed only once something has controlled it,
+  // so a reboot with no source doesn't switch every light off
+  std::vector<FixtureValues> pushed_;
+  std::vector<bool> everPushed_;
+  // After a patch edit the merger's held values can belong to a different light (it keeps them by
+  // position), so a light isn't sent anything until a live source controls it again
+  std::vector<bool> waitForSource_;
+  std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
+
+  artnet::NodeInfo info_{};
+  char shortName_[18] = "aethernode";
+  char longName_[64] = "AetherNode";
+};
+
+}  // namespace aether

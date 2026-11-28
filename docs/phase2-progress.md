@@ -30,3 +30,24 @@ on how the bulbs behave. Nothing here is wired into the firmware yet; merge afte
 - Crossfade on handover is applied whenever control changes, including a higher-priority source
   taking over (default 1 s, 0 = snap). SPEC only requires it when a source drops out.
 - Art-Net port-address N maps to sACN universe N+1 (Onyx's convention).
+
+## Standalone node (branch `standalone-node`)
+
+Built on top of this branch: the Phase 2 wiring plus the parts of Phase 3 needed to run with no
+computer. See `docs/standalone-setup.md`.
+
+- Settings on the board (NVS, JSON), the setup page and JSON API, Wi-Fi with access-point
+  fallback and captive portal, mDNS, Ethernet on the WT32-ETH01 build.
+- sACN and Art-Net over UDP -> merger -> BR Mesh driver (`aether/node_core.*`), ArtPoll reply.
+- BOOT button: pairing mode, access point, network reset (`aether/button.*`).
+- Not yet: OTA, watchdog, backup/restore, Find lights, multicast on Wi-Fi (never, by design).
+
+Decisions to check with AG:
+
+- SPEC's "hold BOOT at power-up" can't work (the ESP32 enters its firmware loader), so a 3 s hold
+  while running starts the access point instead.
+- The 10 s hold resets only network settings and passwords, keeping the mesh key and lights, so a
+  reset never means re-pairing the rig.
+- Default access-point password `aethernode` until it's changed on the setup page.
+- The node sends nothing to a light until a source has controlled it, so a restart with no
+  console doesn't switch the rig off. SPEC's power-up scene replaces this later.

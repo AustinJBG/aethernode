@@ -1,0 +1,199 @@
+#include "node_core.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "sacn.h"
+#include "version.h"
+
+namespace aether {
+
+namespace {
+
+bool sameValues(const FixtureValues &a, const FixtureValues &b) {
+  return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
+}
+
+uint16_t firmwareNumber() {
+  // "0.1.0" -> 0x0100 (major.minor in the two bytes Art-Net has)
+  unsigned maj = 0, min = 0;
+  const char *v = AETHER_FW_VERSION;
+  while (*v >= '0' && *v <= '9') maj = maj * 10 + static_cast<unsigned>(*v++ - '0');
+  if (*v == '.') v++;
+  while (*v >= '0' && *v <= '9') min = min * 10 + static_cast<unsigned>(*v++ - '0');
+  return static_cast<uint16_t>((maj & 0xff) << 8 | (min & 0xff));
+}
+
+}  // namespace
+
+void NodeCore::applyConfig(const NodeConfig &cfg) {
+  // Keep what each light was last sent, matched by light ID, so a patch edit doesn't resend
+  std::vector<uint8_t> oldIds;
+  for (size_t i = 0; i < patch_.size(); i++) oldIds.push_back(patch_[i].lightId);
+  const std::vector<FixtureValues> oldPushed = pushed_;
+  const std::vector<bool> oldEver = everPushed_;
+
+  buildPatch(cfg, patch_);
+  merger_.resize();
+  universe_ = cfg.universe;
+  sacnOn_ = cfg.sacn;
+  artnetOn_ = cfg.artnet;
+
+  pushed_.assign(patch_.size(), FixtureValues());
+  everPushed_.assign(patch_.size(), false);
+  waitForSource_.assign(patch_.size(), true);
+  identifyUntil_.assign(patch_.size(), 0);
+  for (size_t i = 0; i < patch_.size(); i++)
+    for (size_t j = 0; j < oldIds.size(); j++)
+      if (oldIds[j] == patch_[i].lightId && j < oldPushed.size()) {
+        pushed_[i] = oldPushed[j];
+        everPushed_[i] = oldEver[j];
+      }
+  info_.portAddress = static_cast<uint16_t>(universe_ > 0 ? universe_ - 1 : 0);
+}
+
+void NodeCore::setNetInfo(const uint8_t ip[4], const uint8_t mac[6], bool dhcp, const char *name) {
+  memcpy(info_.ip, ip, 4);
+  memcpy(info_.mac, mac, 6);
+  info_.dhcp = dhcp;
+  strncpy(shortName_, name, sizeof(shortName_) - 1);
+  shortName_[sizeof(shortName_) - 1] = '\0';
+  snprintf(longName_, sizeof(longName_), "AetherNode %s (%s)", AETHER_FW_LABEL, name);
+}
+
+size_t NodeCore::onUdp(uint16_t port, const uint8_t *buf, size_t len, const uint8_t srcIp[4], uint8_t *reply,
+                       size_t replyCap) {
+  if (port == sacn::kPort) {
+    if (sacnOn_) onSacn(buf, len);
+    return 0;
+  }
+  if (port == artnet::kPort && artnetOn_) {
+    const uint16_t op = artnet::opcode(buf, len);
+    if (op == artnet::kOpDmx) onArtDmx(buf, len, srcIp);
+    else if (op == artnet::kOpPoll) return onArtPoll(reply, replyCap);
+    else if (op == 0) stats_.badPackets++;
+  }
+  return 0;
+}
+
+void NodeCore::onSacn(const uint8_t *buf, size_t len) {
+  sacn::DataPacket p;
+  if (sacn::parse(buf, len, p) != sacn::ParseResult::Ok) {
+    stats_.badPackets++;
+    return;
+  }
+  if (p.preview) return;  // for visualisers only
+  if (p.universe != universe_) {
+    stats_.otherUniverse++;
+    return;
+  }
+  SourceId id;
+  memcpy(id.bytes, p.cid, 16);
+  if (p.streamTerminated) {
+    merger_.onTerminated(id);
+    return;
+  }
+
+  // Sequence check per source and universe (E1.31 6.7.2)
+  SeqTrack *t = nullptr;
+  for (SeqTrack &s : seq_)
+    if (s.universe == p.universe && memcmp(s.cid, p.cid, 16) == 0) t = &s;
+  if (t && !sacn::sequenceAccepted(t->last, p.sequence)) {
+    stats_.outOfOrder++;
+    return;
+  }
+  if (!t) {
+    if (seq_.size() >= Merger::kMaxSources * 2) seq_.erase(seq_.begin());
+    SeqTrack n;
+    memcpy(n.cid, p.cid, 16);
+    n.universe = p.universe;
+    seq_.push_back(n);
+    t = &seq_.back();
+  }
+  t->last = p.sequence;
+
+  stats_.sacnPackets++;
+  stats_.lastPacketMs = clock_.millis();
+  if (p.startCode == sacn::kStartCodeDmx)
+    merger_.onUniverse(id, SourceKind::Sacn, p.sourceName, p.universe, p.priority, p.data, p.slotCount);
+  else if (p.startCode == sacn::kStartCodePerAddressPriority)
+    merger_.onPerAddressPriority(id, p.universe, p.data, p.slotCount);
+}
+
+void NodeCore::onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]) {
+  artnet::DmxPacket p;
+  if (!artnet::parseDmx(buf, len, p)) {
+    stats_.badPackets++;
+    return;
+  }
+  const uint16_t u = artnet::sacnUniverseFromPortAddress(p.portAddress);
+  if (u != universe_) {
+    stats_.otherUniverse++;
+    return;
+  }
+  stats_.artnetPackets++;
+  stats_.lastPacketMs = clock_.millis();
+  char name[24];
+  snprintf(name, sizeof(name), "Art-Net %u.%u.%u.%u", srcIp[0], srcIp[1], srcIp[2], srcIp[3]);
+  merger_.onUniverse(SourceId::fromIp(srcIp), SourceKind::ArtNet, name, u, 0, p.data, p.length);
+}
+
+size_t NodeCore::onArtPoll(uint8_t *reply, size_t cap) {
+  if (!reply || cap < artnet::kPollReplySize) return 0;
+  stats_.polls++;
+  info_.shortName = shortName_;
+  info_.longName = longName_;
+  info_.report = "#0001 [0000] AetherNode OK";
+  info_.firmwareVersion = firmwareNumber();
+  return artnet::buildPollReply(info_, reply);
+}
+
+bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
+  const int i = patch_.indexOfLight(lightId);
+  if (i < 0) return false;
+  FixtureValues white;
+  white.dim = 255;
+  white.w = 255;
+  merger_.setDirect(SourceKind::Park, static_cast<size_t>(i), white);
+  uint32_t until = clock_.millis() + ms;
+  if (until == 0) until = 1;
+  identifyUntil_[static_cast<size_t>(i)] = until;
+  return true;
+}
+
+void NodeCore::stopIdentify() {
+  for (size_t i = 0; i < identifyUntil_.size(); i++)
+    if (identifyUntil_[i]) {
+      merger_.releaseDirect(SourceKind::Park, i);
+      identifyUntil_[i] = 0;
+    }
+}
+
+bool NodeCore::receiving(uint32_t withinMs) const {
+  return stats_.lastPacketMs != 0 && clock_.millis() - stats_.lastPacketMs < withinMs;
+}
+
+void NodeCore::tick() {
+  const uint32_t now = clock_.millis();
+  for (size_t i = 0; i < identifyUntil_.size(); i++)
+    if (identifyUntil_[i] && static_cast<int32_t>(now - identifyUntil_[i]) >= 0) {
+      merger_.releaseDirect(SourceKind::Park, i);
+      identifyUntil_[i] = 0;
+    }
+
+  merger_.tick();
+  for (size_t i = 0; i < patch_.size() && i < merger_.fixtureCount(); i++) {
+    const FixtureValues &v = merger_.output(i);
+    const bool controlled = merger_.controller(i)[0] != '\0';
+    if (waitForSource_[i]) {
+      if (!controlled) continue;  // nothing live since the last patch edit: leave the bulb as it is
+      waitForSource_[i] = false;
+    }
+    if (everPushed_[i] && sameValues(v, pushed_[i])) continue;
+    drv_.setFixture(patch_[i].lightId, v);
+    pushed_[i] = v;
+    everPushed_[i] = true;
+  }
+}
+
+}  // namespace aether
