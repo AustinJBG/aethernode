@@ -101,6 +101,18 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
+- **DMX lights** (Lights tab, **+ DMX light**): fixtures the node drives over DMX instead of
+  Bluetooth, for example an Aputure light over CRMX, a dimmer pack or an LED par. They work like
+  the bulbs in looks, cues, groups, effects and masters. Each has an output address and a
+  **layout**: its channels in order, from `dim`, `fine` (the low byte of a 16-bit dim), `r`, `g`,
+  `b`, `w`, or a number for a channel held at that value (a colour temperature, a mode, strobe
+  off). Match it to the DMX mode chart in the fixture's manual: a dimmer + RGB light is
+  `dim,r,g,b`; a 2-channel CCT mode held at one colour temperature could be `dim,128`. Without a
+  `dim` channel the colours carry the level. Turn on **Setup > DMX output** to send them: sACN or
+  Art-Net on a universe of its own (not the input universe), to multicast/broadcast or the IP
+  address of a CRMX transmitter or DMX gateway. It sends on every change, up to 40 times a
+  second, and once a second besides. Each DMX light also takes 5 input channels, so the console
+  controls it like a bulb.
 
 **Who wins.** Every source has a priority, sACN-style, and the highest wins each light: Identify
 (1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and

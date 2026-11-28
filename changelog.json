@@ -1,6 +1,60 @@
 {
   "releases": [
     {
+      "version": "0.9.1",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "App icon",
+          "detail": "AetherNode has an icon: a node linked to its lights. It shows in the browser tab (in your accent colour), in the header and on GitHub."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode header stays put",
+          "detail": "The tab bar keeps its size in Show mode, so nothing in the header moves when you go in or out."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode fits narrow screens",
+          "detail": "The Output panel no longer pushed Show mode wider than a small phone's screen."
+        }
+      ]
+    },
+    {
+      "version": "0.9.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "DMX lights",
+          "detail": "+ DMX light on the Lights tab adds a fixture driven over DMX instead of Bluetooth: an Aputure light over CRMX, a dimmer, an LED par. It works like the bulbs in looks, cues, groups, effects and masters. Its layout lists its channels in order (dim, fine, r, g, b, w, or a fixed number such as a colour temperature or mode), with presets for the usual ones."
+        },
+        {
+          "type": "added",
+          "title": "DMX output",
+          "detail": "Setup > DMX output sends the DMX lights' universe over sACN or Art-Net to a CRMX transmitter, a DMX gateway or any receiver: on every change, up to 40 times a second, and once a second besides. Multicast/broadcast or a set IP address, with an sACN priority."
+        },
+        {
+          "type": "changed",
+          "title": "Every fader scrolls in the same steps",
+          "detail": "One wheel step is 1% and Shift+wheel 10% on the programmer, Master and the submasters alike. The programmer used to move 1/255 a step, so in % a step often showed no change."
+        },
+        {
+          "type": "fixed",
+          "title": "Scrolling a fader never scrolls the page",
+          "detail": "A scroll that starts on a fader stays with it, even at 0 or 100 or if the pointer drifts off; one that starts elsewhere scrolls the page even as it passes over faders."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode header lines up with the normal one",
+          "detail": "The tab bar stays in place in Show mode (showing just Show), and the Show mode button matches the version button beside it."
+        }
+      ]
+    },
+    {
       "version": "0.8.0",
       "stage": "InDev",
       "date": "2026-11-28",

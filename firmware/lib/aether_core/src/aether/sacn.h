@@ -36,5 +36,10 @@ bool sequenceAccepted(uint8_t last, uint8_t seq);
 // Multicast group for a universe: 239.255.<hi>.<lo>
 void multicastAddress(uint16_t universe, uint8_t out[4]);
 
+// Builds an E1.31 data packet (start code 0) with `slotCount` slots (1-512). `out` needs
+// 126 + slotCount bytes; returns the length written, or 0 if it doesn't fit.
+size_t buildData(uint8_t *out, size_t cap, const uint8_t cid[16], const char *sourceName, uint8_t priority,
+                 uint16_t universe, uint8_t sequence, const uint8_t *slots, uint16_t slotCount);
+
 }  // namespace sacn
 }  // namespace aether

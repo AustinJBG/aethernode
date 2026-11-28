@@ -1,10 +1,14 @@
+<p align="center"><img src="docs/logo.svg" width="96" height="96" alt="AetherNode logo"></p>
+
 # AetherNode
 
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak. The first output driver works with BR Mesh / FastCon Bluetooth lights. Full spec: `SPEC.md`.
 
-**Status:** 0.1.0 InDev. Phase 1 (protocol proof): serial commands, own-key pairing and throughput
-tests on an ESP32 DevKit. Release notes: `CHANGELOG.md` (written in `changelog.json`).
+**Status:** 0.9.1 InDev. A standalone node with a control page (Live, looks, cue lists, schedule,
+Show mode), sACN/Art-Net/OSC input, BR Mesh output and DMX output (sACN/Art-Net, for CRMX or a
+DMX gateway). Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
+`changelog.json`).
 
 ## Quick start (firmware)
 

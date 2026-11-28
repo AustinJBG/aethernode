@@ -211,6 +211,7 @@ void buildStatus(JsonDocument &d) {
   d["otherUniverse"] = in.otherUniverse;
   const DriverStatus ds = g_ctx.drv->status();
   d["btSends"] = ds.sends;
+  d["dmxFrames"] = g_ctx.dmx->frames();
   d["btQueue"] = ds.queueDepth;
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
@@ -312,6 +313,12 @@ void buildStatus(JsonDocument &d) {
     for (uint8_t c : f.rgbWhite) tw.add(c);
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
+    if (f.dmx) {
+      o["type"] = "dmx";
+      o["outAddress"] = f.outAddress;
+      o["outLast"] = f.outAddress + f.layout.size() - 1;
+      o["layout"] = dmxLayoutText(f.layout);
+    }
     const int i = patch.indexOfLight(f.lightId);
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
       const size_t k = static_cast<size_t>(i);

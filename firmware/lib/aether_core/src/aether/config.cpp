@@ -108,6 +108,10 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
+  d["dmxOut"] = c.dmxOut;
+  d["dmxUniverse"] = c.dmxUniverse;
+  d["dmxDest"] = c.dmxDest;
+  d["dmxPriority"] = c.dmxPriority;
   d["pairGroup"] = c.pairGroup;
   if (includeSecrets) {
     d["wifiPass"] = c.wifiPass;
@@ -131,6 +135,11 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray t = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) t.add(c);
+    if (f.dmx) {
+      o["type"] = "dmx";
+      o["outAddress"] = f.outAddress;
+      o["layout"] = dmxLayoutText(f.layout);
+    }
   }
   JsonArray gs = d["groups"].to<JsonArray>();
   for (const GroupConfig &g : c.groups) {
@@ -160,6 +169,28 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
+  if (c.dmxOut != "off" && c.dmxOut != "sacn" && c.dmxOut != "artnet") return err = "DMX output must be off, sacn or artnet", false;
+  if (c.dmxUniverse < 1 || c.dmxUniverse > 63999) return err = "DMX output universe must be 1-63999", false;
+  if (c.dmxOut != "off" && c.dmxUniverse == c.universe)
+    return err = "DMX output universe must differ from the input universe (it would loop back)", false;
+  {
+    uint8_t ip[4];
+    if (!c.dmxDest.empty() && !parseIpv4(c.dmxDest, ip)) return err = "DMX output destination must be blank or an IPv4 address", false;
+  }
+  if (c.dmxPriority < 1 || c.dmxPriority > 200) return err = "DMX output priority must be 1-200", false;
+  {
+    std::vector<std::pair<uint16_t, uint16_t>> used;
+    for (const FixtureConfig &f : c.fixtures) {
+      if (!f.dmx) continue;
+      const std::string who = "light " + std::to_string(f.lightId);
+      if (f.layout.empty() || f.layout.size() > kMaxDmxChannels) return err = who + ": channel layout needs 1-32 channels", false;
+      const uint16_t last = static_cast<uint16_t>(f.outAddress + f.layout.size() - 1);
+      if (f.outAddress < 1 || last > 512) return err = who + ": output address doesn't fit the universe", false;
+      for (const auto &u : used)
+        if (f.outAddress <= u.second && last >= u.first) return err = who + ": output channels overlap another DMX light", false;
+      used.push_back({f.outAddress, last});
+    }
+  }
   if (c.groups.size() > kMaxGroups) return err = "at most " + std::to_string(kMaxGroups) + " groups", false;
   for (size_t i = 0; i < c.groups.size(); i++) {
     const GroupConfig &g = c.groups[i];
@@ -213,6 +244,10 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
+  if (!readField<const char *>(o, "dmxOut", n.dmxOut, err)) return false;
+  if (!readUint(o, "dmxUniverse", n.dmxUniverse, 1, 63999, err)) return false;
+  if (!readField<const char *>(o, "dmxDest", n.dmxDest, err)) return false;
+  if (!readUint(o, "dmxPriority", n.dmxPriority, 1, 200, err)) return false;
 
   // Write-only secrets: blank means "keep". A new Wi-Fi network takes the password given with it,
   // blank included (an open network).
@@ -274,6 +309,16 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       }
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
+      std::string type = "mesh";
+      if (!readField<const char *>(fo, "type", type, err)) return false;
+      if (type != "mesh" && type != "dmx") return err = "light type must be mesh or dmx", false;
+      f.dmx = type == "dmx";
+      if (f.dmx) {
+        if (!readUint(fo, "outAddress", f.outAddress, 1, 512, err)) return false;
+        std::string lay = "dim,r,g,b";
+        if (!readField<const char *>(fo, "layout", lay, err)) return false;
+        if (!parseDmxLayout(lay, f.layout, err)) return err = "light " + std::to_string(f.lightId) + ": " + err, false;
+      }
       n.fixtures.push_back(f);
     }
   }
@@ -368,6 +413,53 @@ std::vector<uint8_t> lightIds(const NodeConfig &cfg) {
   std::vector<uint8_t> ids;
   for (const FixtureConfig &f : cfg.fixtures) ids.push_back(f.lightId);
   return ids;
+}
+
+std::vector<DmxOutFixture> dmxFixtures(const NodeConfig &cfg) {
+  std::vector<DmxOutFixture> out;
+  for (const FixtureConfig &f : cfg.fixtures)
+    if (f.dmx) out.push_back(DmxOutFixture{f.lightId, f.outAddress, f.layout});
+  return out;
+}
+
+uint16_t nextFreeOutAddress(const NodeConfig &cfg, size_t channels) {
+  if (channels < 1 || channels > 512) return 0;
+  std::vector<std::pair<uint16_t, uint16_t>> used;
+  for (const FixtureConfig &f : cfg.fixtures)
+    if (f.dmx) used.push_back({f.outAddress, static_cast<uint16_t>(f.outAddress + f.layout.size() - 1)});
+  std::sort(used.begin(), used.end());
+  uint16_t a = 1;
+  for (const auto &u : used) {
+    if (u.second < a) continue;
+    if (u.first >= a + channels) break;
+    a = static_cast<uint16_t>(u.second + 1);
+  }
+  return a + channels - 1 <= 512 ? a : 0;
+}
+
+uint8_t freeLightId(const NodeConfig &cfg) {
+  for (int id = 1; id <= 255; id++)
+    if (std::none_of(cfg.fixtures.begin(), cfg.fixtures.end(), [&](const FixtureConfig &f) { return f.lightId == id; }))
+      return static_cast<uint8_t>(id);
+  return 0;
+}
+
+bool parseIpv4(const std::string &s, uint8_t out[4]) {
+  int part = 0, val = -1;
+  for (size_t i = 0; i <= s.size(); i++) {
+    const char c = i < s.size() ? s[i] : '.';
+    if (c >= '0' && c <= '9') {
+      val = (val < 0 ? 0 : val) * 10 + (c - '0');
+      if (val > 255) return false;
+    } else if (c == '.') {
+      if (val < 0 || part > 3) return false;
+      out[part++] = static_cast<uint8_t>(val);
+      val = -1;
+    } else {
+      return false;
+    }
+  }
+  return part == 4;
 }
 
 void buildPatch(const NodeConfig &cfg, Patch &patch) {

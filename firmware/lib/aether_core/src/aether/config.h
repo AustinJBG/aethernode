@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "dmx_out.h"
 #include "patch.h"
 
 namespace aether {
@@ -22,6 +23,11 @@ struct FixtureConfig {
   // Undecoded bytes from the bulb's pairing advert (hex), kept to work out bulb models and which
   // LEDs they have. Empty for lights paired before we recorded it.
   std::string bulb;
+  // DMX fixture (driven over the DMX output, not BR Mesh): where it sits on the output universe
+  // and its channel layout. `address` and `personality` are still its input channels.
+  bool dmx = false;
+  uint16_t outAddress = 1;
+  std::vector<DmxChannel> layout;
 };
 
 // A named set of lights: selected together on the Live tab, and a target for the API
@@ -57,6 +63,12 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
+  // DMX output for DMX fixtures: "off", "sacn" or "artnet", to a CRMX/DMX gateway or any receiver.
+  // Destination blank = sACN multicast for the universe / Art-Net broadcast; else an IPv4 address.
+  std::string dmxOut = "off";
+  uint16_t dmxUniverse = 2;  // sACN numbering (Art-Net port-address = universe - 1)
+  std::string dmxDest;
+  uint8_t dmxPriority = 100;  // sACN priority, 1-200
   // Security
   std::string adminPass;  // empty = no login needed for changes
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
@@ -94,6 +106,15 @@ uint16_t nextFreeAddress(const NodeConfig &cfg, Personality p = Personality::Ch5
 bool addLight(NodeConfig &cfg, uint8_t lightId);
 bool removeLight(NodeConfig &cfg, uint8_t lightId);
 std::vector<uint8_t> lightIds(const NodeConfig &cfg);
+
+// The DMX output fixtures (DMX lights only)
+std::vector<DmxOutFixture> dmxFixtures(const NodeConfig &cfg);
+// Next free output address for a layout of `channels`, or 0 if the output universe is full
+uint16_t nextFreeOutAddress(const NodeConfig &cfg, size_t channels);
+// Lowest light ID not used yet, or 0
+uint8_t freeLightId(const NodeConfig &cfg);
+// "a.b.c.d" -> 4 bytes
+bool parseIpv4(const std::string &s, uint8_t out[4]);
 
 // Builds the patch for the node's universe.
 void buildPatch(const NodeConfig &cfg, Patch &patch);
