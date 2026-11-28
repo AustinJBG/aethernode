@@ -9,7 +9,7 @@
 #include <string>
 
 #include "aether/version.h"
-#include "web_page.h"
+#include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
 
@@ -120,6 +120,7 @@ void handleStatus() {
   d["rssi"] = g_ctx.net->rssi();
   d["uptimeS"] = millis() / 1000;
   d["heap"] = ESP.getFreeHeap();
+  d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
   d["meshKeySet"] = c.hasMeshKey;
   const InputStats &in = g_ctx.node->stats();
@@ -407,7 +408,10 @@ void Web::begin(const WebContext &ctx) {
   static const char *headers[] = {"Authorization"};
   g_server.collectHeaders(headers, 1);
 
-  g_server.on("/", HTTP_GET, [] { g_server.send_P(200, "text/html", kSetupPage); });
+  g_server.on("/", HTTP_GET, [] {
+    g_server.sendHeader("Content-Encoding", "gzip");
+    g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
+  });
   g_server.on("/api/status", HTTP_GET, handleStatus);
   g_server.on("/api/config", HTTP_GET, handleGetConfig);
   g_server.on("/api/config", HTTP_POST, handlePostConfig);

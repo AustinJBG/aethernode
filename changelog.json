@@ -84,6 +84,11 @@
           "type": "added",
           "title": "Companion control",
           "detail": "Companion's Generic HTTP module can fire cues and scenes, set lights, the master and blackout, park and release, with an API token once a password is set."
+        },
+        {
+          "type": "fixed",
+          "title": "Page stopping and jumpy faders",
+          "detail": "The node frees memory it never used (Classic Bluetooth), sends its page compressed, and glides between fader values, so the page keeps working and dimming is smooth."
         }
       ]
     }

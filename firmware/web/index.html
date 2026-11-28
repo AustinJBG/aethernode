@@ -1,9 +1,4 @@
-// The control page: plain HTML and JavaScript, no external files, laid out for a phone first.
-#pragma once
-
-#include <pgmspace.h>
-
-static const char kSetupPage[] PROGMEM = R"HTML(<!doctype html>
+<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AetherNode</title>
@@ -103,12 +98,12 @@ async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-T
  const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');$('t-'+b.dataset.t).classList.add('on')});
 // Sends a control at most every 80 ms while it's dragged; the last value always goes
-const pend={};function throttled(key,fn){busy=Date.now();if(pend[key]){pend[key].fn=fn;return}pend[key]={fn};fn();setTimeout(function f(){const p=pend[key];delete pend[key];if(p&&p.fn!==fn)p.fn()},80)}
+const pend={};function throttled(key,fn){busy=Date.now();if(pend[key]){pend[key].fn=fn;return}pend[key]={fn};fn();setTimeout(function f(){const p=pend[key];delete pend[key];if(p&&p.fn!==fn)p.fn()},100)}
 const hex=v=>'#'+v.map(x=>x.toString(16).padStart(2,'0')).join(''),unhex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
 function ctlRow(key,v){return '<div class="row"><span class="lbl">Dim</span><input type="range" min="0" max="255" value="'+v[0]+'" data-k="'+key+'" data-c="dim">'+
  '<input type="color" value="'+hex([v[1],v[2],v[3]])+'" data-k="'+key+'" data-c="rgb"></div><div class="row"><span class="lbl">White</span><input type="range" min="0" max="255" value="'+v[4]+'" data-k="'+key+'" data-c="w"></div>'}
-function sendCtl(el){const k=el.dataset.k,c=el.dataset.c;const b={};if(c=='rgb'){[b.r,b.g,b.b]=unhex(el.value);}else b[c]=+el.value;
- if(k.startsWith('park')){throttled(k+c,()=>api('/api/park/'+k.slice(4),b));return}throttled(k+c,()=>api('/api/fixture/'+k,b))}
+function sendCtl(el){const k=el.dataset.k,c=el.dataset.c;const b={fade:0.15};if(c=='rgb'){[b.r,b.g,b.b]=unhex(el.value);}else b[c]=+el.value;
+ if(k.startsWith('park')){delete b.fade;throttled(k+c,()=>api('/api/park/'+k.slice(4),b));return}throttled(k+c,()=>api('/api/fixture/'+k,b))}
 document.addEventListener('input',e=>{if(e.target.dataset&&e.target.dataset.c)sendCtl(e.target)});
 $('master').oninput=e=>{$('masterV').textContent=e.target.value+'%';throttled('m',()=>api('/api/master',{value:e.target.value/100}))};
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
@@ -172,7 +167,7 @@ async function tick(){try{st=await (await fetch('/api/status')).json();
  const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  const inp=st.receiving?'<span class="ok">receiving</span> ('+st.sacnPackets+' sACN, '+st.artnetPackets+' Art-Net)':'<span class="mute">no data</span>';
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+inp+'</span>'+
-  '<b>Bluetooth</b><span>'+st.btSends+' sends, queue '+st.btQueue+'</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/60)+' min</span><b>Free memory</b><span>'+Math.round(st.heap/1024)+' KB</span>';
+  '<b>Bluetooth</b><span>'+st.btSends+' sends, queue '+st.btQueue+'</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/60)+' min</span><b>Free memory</b><span>'+Math.round(st.heap/1024)+' KB (lowest '+Math.round(st.heapMin/1024)+' KB)</span>';
  renderLive();
  const pb=st.playback;$('cueNow').textContent=pb.cue?'Cue '+pb.cue+' of '+pb.cues+(pb.cueName?' ('+pb.cueName+')':'')+(pb.waiting?', waiting for its delay':pb.fading?', fading':''):(pb.cues?'Ready: GO runs cue 1':'');
  document.querySelectorAll('#cues tr').forEach(r=>r.classList.toggle('cur',r.id=='cue'+(pb.cue-1)));
@@ -185,4 +180,4 @@ async function tick(){try{st=await (await fetch('/api/status')).json();
   :'<tr><td colspan="4" class="mute">No lights yet. Start pairing, then power on the bulbs.</td></tr>';
 }catch(e){$('sub').textContent='Lost connection to the node...'}}
 loadCfg().then(loadShow).then(tick);setInterval(tick,1000);
-</script></body></html>)HTML";
+</script></body></html>

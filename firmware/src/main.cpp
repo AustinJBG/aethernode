@@ -314,7 +314,7 @@ void setup() {
   g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
 
   const bool ok = g_driver.begin();
-  g_log.printf("BLE advertiser: %s\n", ok ? "up" : "FAILED");
+  g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);

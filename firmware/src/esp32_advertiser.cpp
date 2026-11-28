@@ -1,8 +1,9 @@
 #include "esp32_advertiser.h"
 
 #include <Arduino.h>
-#include <BLEDevice.h>
+#include <esp32-hal-bt.h>
 #include <esp_bt.h>
+#include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 
 #include "esp32_scanner.h"
@@ -29,9 +30,22 @@ static void gapHandler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *par
 }
 
 bool Esp32Advertiser::begin() {
-  BLEDevice::init("aethernode");  // brings up the controller and Bluedroid
-  BLEDevice::setCustomGapHandler(gapHandler);
-  return true;
+  // BLE only. Arduino's BLE library starts the controller in dual mode (Classic + BLE); we never use
+  // Classic, so its memory goes back to the heap, where Wi-Fi and the web server need it.
+  // (btStarted() also keeps the core's Bluetooth support linked in, so the Arduino start-up code
+  // doesn't free all Bluetooth memory before we get here.)
+  if (!btStarted()) esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+    esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    cfg.mode = ESP_BT_MODE_BLE;
+    if (esp_bt_controller_init(&cfg) != ESP_OK) return false;
+  }
+  if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED &&
+      esp_bt_controller_enable(ESP_BT_MODE_BLE) != ESP_OK)
+    return false;
+  if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED && esp_bluedroid_init() != ESP_OK) return false;
+  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED && esp_bluedroid_enable() != ESP_OK) return false;
+  return esp_ble_gap_register_callback(gapHandler) == ESP_OK;
 }
 
 bool Esp32Advertiser::start(const uint8_t *advData, size_t len, const AdvParams &params) {
