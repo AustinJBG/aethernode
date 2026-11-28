@@ -532,10 +532,17 @@ $('ver').onclick=async()=>{$('log').showModal();try{const c=await (await fetch('
   r.entries.map((e,i)=>({e,i})).sort((a,b)=>CLO.indexOf(a.e.type)-CLO.indexOf(b.e.type)||a.i-b.i).map(({e})=>'<li><button class="cl-e"'+(e.detail?' aria-expanded="false" onclick="clToggle(this)"':' disabled')+'><span class="cl-b cl-'+esc(e.type)+'">'+(CLT[e.type]||esc(e.type))+'</span><span class="cl-t">'+esc(e.title)+'</span>'+(e.detail?'<span class="cl-c">+</span>':'')+'</button>'+(e.detail?'<p class="cl-d" hidden>'+esc(e.detail)+'</p>':'')+'</li>').join('')+'</ul></section>').join('');$('clAll').textContent='Expand all'}
  catch(e){$('logBody').textContent='Could not load the changelog.'}};
 // ---- poll ----
-async function tick(){try{st=await (await fetch('/api/status')).json();
+async function tick(){try{await paint(await (await fetch('/api/status')).json())}catch(e){if(!wsOk)$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
+// Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
+let ws=null,wsOk=false;
+function wsOpen(){try{ws=new WebSocket('ws://'+location.hostname+':81/')}catch(e){return}
+ ws.onopen=()=>{wsOk=true};ws.onmessage=e=>{try{paint(JSON.parse(e.data))}catch(x){}};
+ ws.onclose=()=>{wsOk=false;setTimeout(wsOpen,3000)}}
+let painting=false;
+async function paint(s){if(painting)return;painting=true;try{st=s;
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
  flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();
-}catch(e){$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
-setMode(mode);setUnits(units);dirty(false);loadCfg().then(loadShow).then(tick);setInterval(tick,1000);
+}finally{painting=false}}
+setMode(mode);setUnits(units);dirty(false);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
 </script></body></html>

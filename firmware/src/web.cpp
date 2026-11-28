@@ -5,6 +5,8 @@
 #include <WiFi.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/md.h>
 #include <uri/UriBraces.h>
 
 #include <algorithm>
@@ -175,8 +177,7 @@ void showChanged() { g_ctx.showStore->markDirty(millis()); }
 
 // ---- setup -----------------------------------------------------------------------------------
 
-void handleStatus() {
-  JsonDocument d;
+void buildStatus(JsonDocument &d) {
   const NodeConfig &c = *g_ctx.cfg;
   d["name"] = c.name;
   d["firmware"] = AETHER_FW_LABEL;
@@ -291,6 +292,11 @@ void handleStatus() {
       if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
     }
   }
+}
+
+void handleStatus() {
+  JsonDocument d;
+  buildStatus(d);
   sendJson(200, d);
 }
 
@@ -813,6 +819,11 @@ void handleNotFound() {
 
 }  // namespace
 
+namespace {
+void liveBegin();  // the live-update server, below
+void liveLoop();
+}  // namespace
+
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
   static const char *headers[] = {"Authorization"};
@@ -869,10 +880,12 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
   g_server.onNotFound(handleNotFound);
   g_server.begin();
+  liveBegin();
 }
 
 void Web::loop() {
   g_server.handleClient();
+  liveLoop();
   if (g_ledStep >= 0) {
     // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
     // once when the test starts) and again at 1 s, in case the bulb missed it
@@ -897,6 +910,108 @@ void Web::loop() {
   }
   if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
 }
+
+// ---- live updates: a minimal WebSocket server on port 81 ---------------------------------------
+// Open pages connect to ws://<node>:81/ and get the status JSON (as GET /api/status) whenever it
+// changes, up to 4 times a second, and at least every 2 s. Server to page only: anything a page
+// sends is ignored, except a close. Pages fall back to polling if it can't connect.
+namespace {
+
+constexpr uint16_t kLivePort = 81;
+constexpr int kLiveClients = 3;
+WiFiServer g_live(kLivePort);
+WiFiClient g_liveC[kLiveClients];
+String g_liveLast;
+uint32_t g_liveAt = 0, g_liveFullAt = 0;
+
+bool wsHandshake(WiFiClient &c) {
+  c.setTimeout(400);
+  String key;
+  for (int n = 0; n < 40; n++) {
+    String line = c.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty()) break;
+    if (line.length() > 19 && line.substring(0, 18).equalsIgnoreCase("Sec-WebSocket-Key:")) key = line.substring(18), key.trim();
+  }
+  if (key.isEmpty() || key.length() > 64) return false;
+  const String in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  uint8_t sha[20];
+  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.length(), sha) != 0) return false;
+  unsigned char acc[32];
+  size_t n = 0;
+  if (mbedtls_base64_encode(acc, sizeof(acc) - 1, &n, sha, sizeof(sha)) != 0) return false;
+  acc[n] = 0;
+  c.print("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+  c.print(reinterpret_cast<const char *>(acc));
+  c.print("\r\n\r\n");
+  return true;
+}
+
+void wsSend(WiFiClient &c, const String &msg) {
+  uint8_t h[4] = {0x81, 0, 0, 0};  // FIN + text
+  size_t hl = 2;
+  const size_t n = msg.length();
+  if (n < 126) {
+    h[1] = static_cast<uint8_t>(n);
+  } else {
+    h[1] = 126, h[2] = static_cast<uint8_t>(n >> 8), h[3] = static_cast<uint8_t>(n);
+    hl = 4;
+  }
+  c.write(h, hl);
+  c.write(reinterpret_cast<const uint8_t *>(msg.c_str()), n);
+}
+
+void liveBegin() { g_live.begin(); }
+
+void liveLoop() {
+  // New connections
+  WiFiClient nc = g_live.available();
+  if (nc) {
+    int slot = -1;
+    for (int i = 0; i < kLiveClients; i++)
+      if (!g_liveC[i] || !g_liveC[i].connected()) slot = i;
+    if (slot < 0 || !wsHandshake(nc)) {
+      nc.print("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+      nc.stop();
+    } else {
+      g_liveC[slot] = nc;
+      g_liveC[slot].setNoDelay(true);
+      g_liveFullAt = 0;  // send the new page everything at once
+    }
+  }
+  // Drop closed ones; a close frame (opcode 8) from a page closes it
+  bool any = false;
+  for (WiFiClient &c : g_liveC) {
+    if (!c) continue;
+    if (!c.connected()) {
+      c.stop();
+      continue;
+    }
+    if (c.available()) {
+      uint8_t b[64];
+      const int r = c.read(b, sizeof(b));
+      if (r > 0 && (b[0] & 0x0F) == 0x8) {
+        c.stop();
+        continue;
+      }
+    }
+    any = true;
+  }
+  const uint32_t now = millis();
+  if (!any || now - g_liveAt < 250) return;
+  g_liveAt = now;
+  JsonDocument d;
+  buildStatus(d);
+  String out;
+  serializeJson(d, out);
+  if (out == g_liveLast && now - g_liveFullAt < 2000) return;
+  g_liveLast = out;
+  g_liveFullAt = now;
+  for (WiFiClient &c : g_liveC)
+    if (c && c.connected()) wsSend(c, out);
+}
+
+}  // namespace
 
 void Web::onOsc(const uint8_t *buf, size_t len) {
   using K = OscAction::Kind;
