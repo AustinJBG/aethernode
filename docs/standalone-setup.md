@@ -92,6 +92,13 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   above GO; tap one to work on it, with its own GO and BACK. Each list keeps its own place, so a
   house-lights list and a show list can run side by side. When two lists set the same light, the
   last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
+- **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
+  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear local. For
+  example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
+  its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
+  access; set the time zone under **Setup > Clock** (a list of common ones, or any POSIX TZ
+  string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
+  with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
 

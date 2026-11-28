@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace aether {
 
@@ -14,6 +15,8 @@ namespace aether {
 //            "cues":[{"scene":1,"name":"Walk-in","fade":-1,"delay":0,"follow":false,"followWait":0}]}]}
 // Times are seconds in JSON (fade -1 = the scene's own); lights are [id, dim, r, g, b, w].
 // A top-level "cues" (before 0.5.0) reads as list 1, "Main".
+// "schedule":[{"on":true,"name":"Doors","time":"18:30","days":127,"do":"look","look":2,"fade":-1}]
+// do: look (look, fade), go (list), cue (list, cue) or release; days: bit 0 = Sunday.
 
 namespace {
 
@@ -48,6 +51,24 @@ std::string showToJson(const Show &show) {
       JsonArray a = ls.add<JsonArray>();
       a.add(l.lightId), a.add(l.v.dim), a.add(l.v.r), a.add(l.v.g), a.add(l.v.b), a.add(l.v.w);
     }
+  }
+  static const char *const kDo[] = {"look", "go", "cue", "release"};
+  JsonArray sch = d["schedule"].to<JsonArray>();
+  for (const ScheduleEvent &e : show.schedule) {
+    JsonObject o = sch.add<JsonObject>();
+    o["on"] = e.on;
+    o["name"] = e.name;
+    char t[6];
+    snprintf(t, sizeof(t), "%02u:%02u", e.minute / 60, e.minute % 60);
+    o["time"] = t;
+    o["days"] = e.days;
+    o["do"] = kDo[static_cast<int>(e.act)];
+    if (e.act == ScheduleEvent::Do::Look) {
+      o["look"] = e.look;
+      o["fade"] = e.fadeMs < 0 ? -1.0 : msToSec(static_cast<uint32_t>(e.fadeMs));
+    }
+    if (e.act == ScheduleEvent::Do::Go || e.act == ScheduleEvent::Do::Cue) o["list"] = e.list;
+    if (e.act == ScheduleEvent::Do::Cue) o["cue"] = e.cue;
   }
   JsonArray lists = d["lists"].to<JsonArray>();
   for (const CueList &l : show.lists) {
@@ -172,6 +193,54 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
     return false;
   }
 
+  JsonVariantConst sch = o["schedule"];
+  if (!sch.isNull()) {
+    if (!sch.is<JsonArrayConst>()) return err = "schedule must be a list", false;
+    for (JsonVariantConst ev : sch.as<JsonArrayConst>()) {
+      if (!ev.is<JsonObjectConst>()) return err = "each schedule event must be an object", false;
+      JsonObjectConst eo = ev.as<JsonObjectConst>();
+      ScheduleEvent e;
+      e.on = eo["on"] | true;
+      e.name = eo["name"] | "";
+      if (e.name.size() > 32) return err = "schedule name is longer than 32 characters", false;
+      const std::string t = eo["time"] | "";
+      unsigned hh = 0, mm = 0;
+      char extra = 0;
+      if (t.size() < 4 || t.size() > 5 || std::sscanf(t.c_str(), "%u:%u%c", &hh, &mm, &extra) != 2 || hh > 23 || mm > 59)
+        return err = "schedule time must be HH:MM (24 hour)", false;
+      e.minute = static_cast<uint16_t>(hh * 60 + mm);
+      const long days = eo["days"] | 127L;
+      if (days < 0 || days > 127) return err = "schedule days must be 0-127", false;
+      e.days = static_cast<uint8_t>(days);
+      const std::string act = eo["do"] | "look";
+      if (act == "look") e.act = ScheduleEvent::Do::Look;
+      else if (act == "go") e.act = ScheduleEvent::Do::Go;
+      else if (act == "cue") e.act = ScheduleEvent::Do::Cue;
+      else if (act == "release") e.act = ScheduleEvent::Do::Release;
+      else return err = "schedule do must be look, go, cue or release", false;
+      if (e.act == ScheduleEvent::Do::Look) {
+        const long look = eo["look"] | 0L;
+        if (!findScene(n, static_cast<uint16_t>(look))) return err = "a schedule event's look doesn't exist", false;
+        e.look = static_cast<uint16_t>(look);
+        double fade;
+        if (!readSeconds(eo["fade"], -1, 600, -1, fade) || (fade < 0 && fade != -1)) return err = "schedule fade must be 0-600 s", false;
+        e.fadeMs = fade < 0 ? -1 : static_cast<int32_t>(secToMs(fade));
+      }
+      if (e.act == ScheduleEvent::Do::Go || e.act == ScheduleEvent::Do::Cue) {
+        const long l = eo["list"] | 1L;
+        if (l < 1 || l > 8 || !findList(n, static_cast<uint8_t>(l))) return err = "a schedule event's cue list doesn't exist", false;
+        e.list = static_cast<uint8_t>(l);
+      }
+      if (e.act == ScheduleEvent::Do::Cue) {
+        const long c = eo["cue"] | 1L;
+        if (c < 1 || c > static_cast<long>(Playback::kMaxCues)) return err = "schedule cue must be 1-100", false;
+        e.cue = static_cast<uint16_t>(c);
+      }
+      n.schedule.push_back(e);
+      if (n.schedule.size() > Playback::kMaxEvents) return err = "32 schedule events at most", false;
+    }
+  }
+
   const long pu = o["powerUpScene"] | 0L;
   if (pu != 0 && !findScene(n, static_cast<uint16_t>(pu))) return err = "power-up scene doesn't exist", false;
   n.powerUpScene = static_cast<uint16_t>(pu);
@@ -195,6 +264,10 @@ size_t cueCount(const Show &show) {
   size_t n = 0;
   for (const CueList &l : show.lists) n += l.cues.size();
   return n;
+}
+
+bool scheduleDue(const ScheduleEvent &e, int weekday, int minuteOfDay) {
+  return e.on && weekday >= 0 && weekday < 7 && (e.days >> weekday & 1) && e.minute == minuteOfDay;
 }
 
 uint16_t nextSceneId(const Show &show) {
@@ -275,6 +348,9 @@ bool Playback::deleteScene(uint16_t id) {
     if (l.cues.size() != before)
       if (ListState *st = state(l.id)) *st = ListState();
   }
+  show_.schedule.erase(std::remove_if(show_.schedule.begin(), show_.schedule.end(),
+                                      [&](const ScheduleEvent &e) { return e.act == ScheduleEvent::Do::Look && e.look == id; }),
+                       show_.schedule.end());
   if (show_.powerUpScene == id) show_.powerUpScene = 0;
   return true;
 }
@@ -359,6 +435,26 @@ void Playback::release() {
   for (LightState &s : st_) s.active = false;
   merger_.releaseAll(SourceKind::Playback);
   for (ListState &l : lists_) l = ListState();
+}
+
+bool Playback::runEvent(const ScheduleEvent &e) {
+  switch (e.act) {
+    case ScheduleEvent::Do::Look: return goScene(e.look, e.fadeMs);
+    case ScheduleEvent::Do::Go: return cueGo(e.list);
+    case ScheduleEvent::Do::Cue: return e.cue >= 1 && cueGoTo(e.cue - 1u, e.list);
+    case ScheduleEvent::Do::Release: release(); return true;
+  }
+  return false;
+}
+
+int Playback::runSchedule(int dayKey, int weekday, int minuteOfDay) {
+  const int32_t key = dayKey * 1440 + minuteOfDay;
+  if (key == lastScheduleKey_) return 0;
+  lastScheduleKey_ = key;
+  int n = 0;
+  for (const ScheduleEvent &e : show_.schedule)
+    if (scheduleDue(e, weekday, minuteOfDay) && runEvent(e)) n++;
+  return n;
 }
 
 bool Playback::fading() const {

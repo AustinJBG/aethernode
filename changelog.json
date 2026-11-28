@@ -9,6 +9,11 @@
           "type": "added",
           "title": "Several cue lists",
           "detail": "Up to 8 cue lists, each with its own GO, BACK and place, running side by side. + List on the Cues tab; /api/list/{id}/go and OSC /list/{id}/go. Shows from before keep their cues as list 1, Main."
+        },
+        {
+          "type": "added",
+          "title": "Schedule",
+          "detail": "Timed events on the Cues tab: at a time, on chosen days, recall a look, GO a cue list, jump to a cue or clear local control. The node keeps time over NTP; set the time zone in Setup > Clock."
         }
       ]
     },

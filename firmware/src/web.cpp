@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
+#include <time.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
 #include <uri/UriBraces.h>
@@ -262,6 +263,18 @@ void buildStatus(JsonDocument &d) {
     o["cues"] = l.cues.size();
     o["waiting"] = g_ctx.playback->cueWaiting(l.id);
     if (c >= 0) o["cueName"] = l.cues[c].name;
+  }
+
+  JsonObject ck = d["clock"].to<JsonObject>();
+  const time_t t = time(nullptr);
+  ck["set"] = t >= 1700000000;
+  if (t >= 1700000000) {
+    struct tm lt;
+    localtime_r(&t, &lt);
+    char b[24];
+    strftime(b, sizeof(b), "%Y-%m-%d %H:%M:%S", &lt);
+    ck["local"] = b;
+    ck["weekday"] = lt.tm_wday;
   }
 
   JsonObject pr = d["pairing"].to<JsonObject>();

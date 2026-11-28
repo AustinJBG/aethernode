@@ -7,6 +7,7 @@
 #include <WiFiUdp.h>
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
+#include <time.h>
 
 #include <cstring>
 #include <string>
@@ -62,6 +63,7 @@ static ButtonGesture g_button;
 static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
+static std::string g_ntpApplied;  // tz + server the clock was last started with
 static uint32_t g_configVersion = 1;
 
 static bool g_pairingMode = false;
@@ -89,8 +91,28 @@ static void configChanged() {
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
                             RgbWhite{f.rgbWhite[0], f.rgbWhite[1], f.rgbWhite[2]});
+  // Clock: the time zone applies at once; NTP (re)starts once the network is up (see loop)
+  setenv("TZ", g_cfg.tz.c_str(), 1);
+  tzset();
   g_store.markDirty(millis());
   g_configVersion++;
+}
+
+// Starts or restarts NTP when the network is up and the server or time zone changed
+static void clockLoop(uint32_t now) {
+  if (g_netGen && g_ntpApplied != g_cfg.tz + "|" + g_cfg.ntp) {
+    g_ntpApplied = g_cfg.tz + "|" + g_cfg.ntp;
+    configTzTime(g_cfg.tz.c_str(), g_cfg.ntp.c_str());
+  }
+  static uint32_t at = 0;
+  if (now - at < 1000) return;
+  at = now;
+  const time_t t = time(nullptr);
+  if (t < 1700000000) return;  // not set yet
+  struct tm lt;
+  localtime_r(&t, &lt);
+  const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
+  if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
 
 static void loadSettings() {
@@ -422,7 +444,9 @@ void loop() {
     g_netGen = g_net.generation();
     restartUdp();
     printNet();
+    g_ntpApplied.clear();  // new network: start NTP again
   }
+  clockLoop(now);
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {

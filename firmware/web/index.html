@@ -193,6 +193,9 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2 id="listName">Cue list</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new look and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing look">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
 <div class="tw"><table><thead><tr><th>Cue</th><th>Label</th><th>Look</th><th>Fade s</th><th>Delay s</th><th>Follow &middot; wait s</th><th></th></tr></thead><tbody id="cues"></tbody></table></div>
 <p class="tips"><b>Record cue</b> stores what is lit now as a new look and adds a cue for it at the end (it saves the cue list). Blank fade = the look's own. Delay waits after GO before the fade starts. Follow runs the next cue by itself when this one's fade ends, after the wait. Tap a cue number to jump to it.</p></div>
+<div class="pn"><div class="ph"><h2>Schedule</h2><span class="sp"></span><span class="faint small" id="schNow"></span><button class="btn sm" onclick="addEvent()">+ Event</button><button class="btn sm" id="saveSch" onclick="saveShow()">Save</button></div>
+<div class="tw"><table><thead><tr><th>On</th><th>Time</th><th>Days</th><th>Do</th><th></th><th>Label</th><th></th></tr></thead><tbody id="sched"></tbody></table></div>
+<p class="tips">At the time, on the days lit, the node recalls a look, runs a cue list's GO, jumps to a cue, or clears local control: doors open at 18:30, house lights off at 23:00. It runs on the node's clock, set over the internet (NTP), so it needs Wi-Fi or Ethernet with internet access; set your time zone in <b>Setup &gt; Clock</b>.</p></div>
 </div>
 
 <div class="tab" id="t-lights">
@@ -238,6 +241,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="row" style="margin-top:4px"><label class="ck grow" style="margin:0"><input type="checkbox" id="osc"> OSC on UDP port</label><input type="number" id="oscPort" min="1024" max="65535" style="width:100px"></div>
 <div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div>
 <p class="tips">OSC: <span class="num">/cue/go</span>, <span class="num">/cue/3/go</span>, <span class="num">/look/2/go</span>, <span class="num">/master 0.5</span>, <span class="num">/group/1/master 0.8</span>, <span class="num">/light/g1/dim 0.75</span>, <span class="num">/light/1/rgb 1 0 0</span>, <span class="num">/blackout 1</span>, <span class="num">/release</span>. Levels are 0-1 (floats) or 0-255 (ints). Saving input settings restarts the node.</p></div>
+<div class="pn"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
+<div class="fields"><div><label class="f">Time zone</label><select id="tzPick"></select></div><div><label class="f">POSIX TZ</label><input id="tz" maxlength="63"></div><div><label class="f">Time server</label><input id="ntp" maxlength="63"></div></div>
+<div class="acts"><button class="btn pri" onclick="saveClock()">Save</button></div>
+<p class="tips">The node sets its clock over the internet (NTP) for the schedule. Pick a time zone, or type a POSIX TZ string for one not listed.</p></div>
 <div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
 <label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
@@ -422,7 +429,7 @@ function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
 async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
 // ---- cues ----
-function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on}
+function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on;$('saveSch').disabled=!on}
 // Cue lists: the one on screen is curList (per browser)
 let curList=+localStorage.curList||1;
 function CL(){let l=show.lists.find(x=>x.id==curList);if(!l){l=show.lists[0];curList=l.id}return l}
@@ -446,7 +453,30 @@ function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'C
  '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
  '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
  '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
- :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue()}
+ :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue();renderSchedule()}
+// ---- schedule ----
+const DAYS=[[1,'M','Monday'],[2,'T','Tuesday'],[3,'W','Wednesday'],[4,'T','Thursday'],[5,'F','Friday'],[6,'S','Saturday'],[0,'S','Sunday']];
+function renderSchedule(){if(!show)return;const ev=show.schedule||(show.schedule=[]);
+ const sel=(i,f,o,v)=>'<select data-e="'+i+'" data-f="'+f+'">'+o.map(([k,n])=>'<option value="'+k+'"'+(k==v?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select>';
+ const looks=show.scenes.map(x=>[x.id,x.name]),lists=show.lists.map(x=>[x.id,x.name]);
+ $('sched').innerHTML=ev.length?ev.map((e,i)=>{let t='';
+  if(e.do=='look')t=sel(i,'look',looks,e.look)+' <input type="number" step="0.1" min="0" style="width:64px" placeholder="fade" title="Fade s (blank = the look\'s own)" data-e="'+i+'" data-f="fade" value="'+(e.fade<0||e.fade==null?'':e.fade)+'">';
+  else if(e.do=='go')t=sel(i,'list',lists,e.list);
+  else if(e.do=='cue')t=sel(i,'list',lists,e.list)+' cue <input type="number" min="1" max="100" style="width:58px" data-e="'+i+'" data-f="cue" value="'+(e.cue||1)+'">';
+  return '<tr><td><input type="checkbox" data-e="'+i+'" data-f="on"'+(e.on!==false?' checked':'')+'></td><td><input type="time" data-e="'+i+'" data-f="time" value="'+e.time+'"></td>'+
+  '<td><span class="grp" style="flex-wrap:nowrap;gap:3px">'+DAYS.map(([d,l,n])=>'<button class="btn sm'+(e.days>>d&1?' on':'')+'" style="min-width:28px;padding:0 6px" data-e="'+i+'" data-d="'+d+'" title="'+n+'">'+l+'</button>').join('')+'</span></td>'+
+  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear local']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
+  '<td><input type="text" maxlength="32" placeholder="label" data-e="'+i+'" data-f="name" value="'+esc(e.name||'')+'"></td>'+
+  '<td><button class="btn sm bad" onclick="show.schedule.splice('+i+',1);dirty(true);renderSchedule()">Delete</button></td></tr>'}).join('')
+  :'<tr><td colspan="7" class="empty">Nothing scheduled.</td></tr>'}
+function addEvent(){const ev=show.schedule||(show.schedule=[]);if(ev.length>=32)return note('32 events at most');
+ const e=show.scenes.length?{on:true,name:'',time:'18:00',days:127,do:'look',look:show.scenes[0].id,fade:-1}:{on:true,name:'',time:'18:00',days:127,do:'go',list:CL().id};
+ ev.push(e);dirty(true);renderSchedule()}
+$('sched').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;const x=show.schedule[b.dataset.e];x.days^=1<<+b.dataset.d;dirty(true);renderSchedule()});
+$('sched').addEventListener('change',e=>{const i=e.target.dataset.e,f=e.target.dataset.f;if(i==null||!f)return;const x=show.schedule[i],v=e.target.value;dirty(true);
+ if(f=='on')x.on=e.target.checked;else if(f=='time'){if(v)x.time=v}else if(f=='name')x.name=v;else if(f=='fade')x.fade=v===''?-1:+v;
+ else if(f=='do'){x.do=v;if(v=='look'&&!x.look&&show.scenes.length)x.look=show.scenes[0].id;if((v=='go'||v=='cue')&&!x.list)x.list=1;if(v=='cue'&&!x.cue)x.cue=1;renderSchedule()}
+ else x[f]=+v});
 function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[i],CL().cues[j]]=[CL().cues[j],CL().cues[i]];dirty(true);renderCues()}
 $('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
@@ -507,7 +537,7 @@ function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.o
 // ---- setup ----
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
- $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
+ $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
  $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
@@ -515,6 +545,14 @@ function sendMsShow(){const v=+$('sendMs').value;$('sendMsV').textContent=v+' ms
 $('sendMs').oninput=sendMsShow;
 async function scan(){note('Scanning... (lights pause for a few seconds)');const l=await (await fetch('/api/wifi/scan')).json(),s=$('ssid'),cur=s.value;
  s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
+const TZ=[['UTC0','UTC'],['GMT0BST,M3.5.0/1,M10.5.0','London, Dublin, Lisbon'],['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Paris, Berlin)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Athens, Kyiv)'],
+ ['EST5EDT,M3.2.0,M11.1.0','US Eastern'],['CST6CDT,M3.2.0,M11.1.0','US Central'],['MST7MDT,M3.2.0,M11.1.0','US Mountain'],['MST7','Arizona'],['PST8PDT,M3.2.0,M11.1.0','US Pacific'],
+ ['AKST9AKDT,M3.2.0,M11.1.0','Alaska'],['HST10','Hawaii'],['AEST-10AEDT,M10.1.0,M4.1.0/3','Sydney, Melbourne'],['AEST-10','Brisbane'],['NZST-12NZDT,M9.5.0,M4.1.0/3','New Zealand'],
+ ['JST-9','Japan'],['IST-5:30','India'],['<+08>-8','Singapore, Perth, China']];
+$('tzPick').innerHTML=TZ.map(([v,n])=>'<option value="'+esc(v)+'">'+esc(n)+'</option>').join('')+'<option value="">Other (type it)</option>';
+$('tzPick').onchange=()=>{if($('tzPick').value)$('tz').value=$('tzPick').value};
+$('tz').oninput=()=>{$('tzPick').value=TZ.some(t=>t[0]==$('tz').value)?$('tz').value:''};
+function saveClock(){saveCfg({tz:$('tz').value.trim(),ntp:$('ntp').value.trim()})}
 function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked,osc:$('osc').checked,oscPort:+$('oscPort').value})}
 function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
@@ -536,7 +574,8 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
  api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');setTimeout(()=>location.reload(),12000)})}
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
-function renderSetup(){const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
+function renderSetup(){$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';

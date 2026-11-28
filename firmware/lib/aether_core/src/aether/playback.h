@@ -50,9 +50,27 @@ struct CueList {
   std::vector<Cue> cues;
 };
 
+// A timed event: at this time on these days, do this. Runs on the node's clock (NTP).
+struct ScheduleEvent {
+  enum class Do : uint8_t { Look, Go, Cue, Release };
+  bool on = true;
+  std::string name;
+  uint16_t minute = 0;   // of the day, 0-1439 (local time)
+  uint8_t days = 0x7F;   // bit 0 = Sunday ... bit 6 = Saturday
+  Do act = Do::Look;
+  uint16_t look = 0;     // Look
+  uint8_t list = 1;      // Go, Cue
+  uint16_t cue = 1;      // Cue (1-based)
+  int32_t fadeMs = -1;   // Look: -1 = the look's own
+};
+
+// True if the event should run in this minute (weekday 0 = Sunday, minute of the day)
+bool scheduleDue(const ScheduleEvent &e, int weekday, int minuteOfDay);
+
 struct Show {
   std::vector<Scene> scenes;
   std::vector<CueList> lists = {CueList{1, "Main", {}}};  // always at least one
+  std::vector<ScheduleEvent> schedule;
   uint16_t powerUpScene = 0;  // 0 = none
 };
 
@@ -69,6 +87,7 @@ class Playback {
   static constexpr size_t kMaxScenes = 64;
   static constexpr size_t kMaxCues = 100;  // across every list
   static constexpr size_t kMaxLists = 8;
+  static constexpr size_t kMaxEvents = 32;
 
   Playback(const Clock &clock, Merger &merger, const Patch &patch, Show &show)
       : clock_(clock), merger_(merger), patch_(patch), show_(show) {}
@@ -93,6 +112,13 @@ class Playback {
 
   // Hand every light back to the network (playback stops controlling them)
   void release();
+
+  // Runs a schedule event's action now (whether or not it's on). False if its target is gone.
+  bool runEvent(const ScheduleEvent &e);
+  // Runs every event due in this minute, once per minute: call it with the local time whenever
+  // the clock is set. dayKey is any number that changes each day (e.g. the day of the year).
+  // Returns how many ran.
+  int runSchedule(int dayKey, int weekday, int minuteOfDay);
 
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();
@@ -136,6 +162,7 @@ class Playback {
   LightState st_[256];
 
   ListState lists_[kMaxLists];  // by list id - 1
+  int32_t lastScheduleKey_ = -1;
 };
 
 }  // namespace aether

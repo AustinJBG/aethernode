@@ -49,6 +49,9 @@ struct NodeConfig {
   bool multicast = false;  // also join the sACN multicast group (wired links only)
   bool osc = true;          // OSC input (see osc.h)
   uint16_t oscPort = 8000;  // 1024-65535
+  // Clock (for the schedule): POSIX time zone, e.g. "GMT0BST,M3.5.0/1,M10.5.0", and NTP server
+  std::string tz = "UTC0";
+  std::string ntp = "pool.ntp.org";
   // Local control (Live, scenes, cues) as an sACN-style priority: below the console's (100 by
   // default) it's a backup that the console overrides; above, it overrides the console
   uint8_t localPriority = 50;  // 1-200

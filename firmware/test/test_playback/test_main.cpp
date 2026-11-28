@@ -275,6 +275,72 @@ void test_cue_lists_run_independently() {
   TEST_ASSERT_EQUAL(-1, r.pb.currentCue(2));
 }
 
+void test_schedule() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  r.scene(2, 0, fv(255, 0, 0, 255), fv(255, 0, 0, 255));
+  Cue c;
+  c.sceneId = 2;
+  r.show.lists[0].cues = {c};
+  ScheduleEvent doors, list, off, weekend;
+  doors.minute = 18 * 60 + 30, doors.look = 1;
+  list.minute = 19 * 60, list.act = ScheduleEvent::Do::Go, list.list = 1;
+  off.minute = 23 * 60, off.act = ScheduleEvent::Do::Release;
+  weekend.minute = 18 * 60 + 30, weekend.look = 2, weekend.days = 0x41;  // Sunday and Saturday
+  r.show.schedule = {doors, list, off, weekend};
+
+  TEST_ASSERT_TRUE(scheduleDue(doors, 3, 18 * 60 + 30));
+  TEST_ASSERT_FALSE(scheduleDue(doors, 3, 18 * 60 + 31));
+  TEST_ASSERT_FALSE(scheduleDue(weekend, 3, 18 * 60 + 30));  // Wednesday
+  TEST_ASSERT_TRUE(scheduleDue(weekend, 6, 18 * 60 + 30));   // Saturday
+  ScheduleEvent offEv = doors;
+  offEv.on = false;
+  TEST_ASSERT_FALSE(scheduleDue(offEv, 3, 18 * 60 + 30));
+
+  // Wednesday 18:30: doors only, once per minute however often it's called
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 18 * 60 + 30));
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + 30));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 19 * 60));  // GO cue list 1
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 23 * 60));  // release
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue(1));
+  // Same minute the next week runs again (a different day key)
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(107, 3, 18 * 60 + 30));
+  // Saturday 18:30: both doors and weekend
+  TEST_ASSERT_EQUAL(2, r.pb.runSchedule(110, 6, 18 * 60 + 30));
+
+  // JSON round trip and checks
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(showToJson(r.show), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(4, back.schedule.size());
+  TEST_ASSERT_EQUAL(18 * 60 + 30, back.schedule[0].minute);
+  TEST_ASSERT_TRUE(back.schedule[1].act == ScheduleEvent::Do::Go);
+  TEST_ASSERT_TRUE(back.schedule[2].act == ScheduleEvent::Do::Release);
+  TEST_ASSERT_EQUAL(0x41, back.schedule[3].days);
+  TEST_ASSERT_EQUAL(2, back.schedule[3].look);
+  const char *bad[] = {
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"24:00","look":1}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"7","look":1}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","look":2}]})",     // no look 2
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","do":"go","list":3}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","do":"dance"}]})",
+      R"({"scenes":[{"id":1}],"schedule":[{"time":"07:00","look":1,"days":200}]})",
+  };
+  for (const char *b : bad) TEST_ASSERT_FALSE_MESSAGE(showFromJson(b, back, err), b);
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"schedule":[{"time":"7:05","look":1}]})", back, err), err.c_str());
+  TEST_ASSERT_EQUAL(7 * 60 + 5, back.schedule[0].minute);
+
+  // Deleting a look drops its events
+  TEST_ASSERT_TRUE(r.pb.deleteScene(1));
+  TEST_ASSERT_EQUAL(3, r.show.schedule.size());
+}
+
 void test_record_captures_output() {
   Rig r;
   std::vector<uint8_t> s(512, 0);
@@ -341,6 +407,7 @@ int main(int, char **) {
   RUN_TEST(test_release_holds_look_and_hands_back);
   RUN_TEST(test_cue_list_go_back_delay_follow);
   RUN_TEST(test_cue_lists_run_independently);
+  RUN_TEST(test_schedule);
   RUN_TEST(test_record_captures_output);
   RUN_TEST(test_delete_scene_removes_its_cues);
   RUN_TEST(test_master_and_park);

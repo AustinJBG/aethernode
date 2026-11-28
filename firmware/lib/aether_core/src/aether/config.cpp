@@ -104,6 +104,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["multicast"] = c.multicast;
   d["osc"] = c.osc;
   d["oscPort"] = c.oscPort;
+  d["tz"] = c.tz;
+  d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
   d["pairGroup"] = c.pairGroup;
@@ -150,6 +152,8 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (!validWpa(c.apPass)) return err = "access point password: 8-63 characters", false;
   if (c.adminPass.size() > 64) return err = "admin password is longer than 64 characters", false;
   if (c.apiToken.size() > 64) return err = "API token is longer than 64 characters", false;
+  if (c.tz.empty() || c.tz.size() > 63) return err = "time zone: 1-63 characters (a POSIX TZ string)", false;
+  if (c.ntp.empty() || c.ntp.size() > 63) return err = "time server: 1-63 characters", false;
   if (c.universe < 1 || c.universe > 63999) return err = "universe must be 1-63999", false;
   if (c.startAddress < 1 || c.startAddress > 512) return err = "start address must be 1-512", false;
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
@@ -204,6 +208,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<bool>(o, "multicast", n.multicast, err)) return false;
   if (!readField<bool>(o, "osc", n.osc, err)) return false;
   if (!readUint(o, "oscPort", n.oscPort, 1024, 65535, err)) return false;
+  if (!readField<const char *>(o, "tz", n.tz, err)) return false;
+  if (!readField<const char *>(o, "ntp", n.ntp, err)) return false;
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
