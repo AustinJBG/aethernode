@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# One self-hosted runner: a new push cancels the branch's older run instead of queueing behind it
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   firmware:
     runs-on: [self-hosted, unraid]
