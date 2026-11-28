@@ -148,6 +148,16 @@ dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}dialog .in{padding:1
 <div class="row"><select id="testLight" class="grow"></select><button class="btn" onclick="ledTest()">LED test</button></div>
 <div id="ledInfo"></div>
 <div class="row" style="margin-top:12px"><select id="blinkHz"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="faint small">blinks / s</span><button class="btn" onclick="blinkTest()">Blink test</button></div>
+<div class="ph" style="margin-top:16px"><h2>Command tester</h2></div>
+<div class="row"><select id="rtMode"><option value="color">Colour command</option><option value="white">White command</option></select>
+<label class="faint small">Bri <input type="number" id="rtBri" min="1" max="127" value="127" style="width:64px"></label>
+<label class="faint small rtc">R <input type="number" id="rtR" min="0" max="255" value="255" style="width:64px"></label>
+<label class="faint small rtc">G <input type="number" id="rtG" min="0" max="255" value="0" style="width:64px"></label>
+<label class="faint small rtc">B <input type="number" id="rtB" min="0" max="255" value="0" style="width:64px"></label>
+<label class="faint small">Warm <input type="number" id="rtWarm" min="0" max="255" value="0" style="width:64px"></label>
+<label class="faint small">Cold <input type="number" id="rtCold" min="0" max="255" value="0" style="width:64px"></label>
+<button class="btn pri" onclick="rawTest()">Send</button><button class="btn" onclick="rawStop()">Release</button></div>
+<p class="tips"><b>Command tester</b>: the bulbs don't take DMX channels: each command is a mode (colour or white) plus bytes. This sends exactly the bytes you type to the light picked above, holding it for a minute (Release gives it back). Bri is 1-127. A colour command has R, G, B and two more bytes (warm, cold: normally 0); a white command has warm and cold (the BR Mesh app sends 127 and 127). Enter also sends.</p>
 <p class="tips"><b>LED test</b>: 8 steps, 2 s each: red, green, blue, the white LEDs three ways, red with white, and white from RGB. Shows which LEDs the bulb has and which commands it obeys.<br><b>Blink test</b>: blinks for 5 s; raise the rate until blinks smear or skip. Each blink is 2 commands; at <span class="sendMs">50</span> ms per command the node manages about <span class="maxRate">8</span> blinks/s.</p></div>
 </div>
 <div class="pn" style="margin-top:14px"><div class="ph"><h2>Lights</h2></div><div class="tw"><table><thead><tr><th>#</th><th>Name</th><th>DMX</th><th>White from</th><th>Bulb code</th><th></th></tr></thead><tbody id="lights"></tbody></table></div>
@@ -334,6 +344,10 @@ function forget(id){if(!confirm('Remove light '+id+' from this node? The bulb st
 $('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
 function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
+function rawTest(){const v=k=>+$('rt'+k).value,m=$('rtMode').value;api('/api/rawtest/'+$('testLight').value,{mode:m,bri:v('Bri'),r:v('R'),g:v('G'),b:v('B'),warm:v('Warm'),cold:v('Cold')}).then(()=>note('Sent '+m+' bri '+v('Bri')+(m=='color'?' rgb '+v('R')+','+v('G')+','+v('B'):'')+' warm '+v('Warm')+' cold '+v('Cold')))}
+function rawStop(){api('/api/rawtest/'+$('testLight').value,{stop:true}).then(()=>note('Released'))}
+$('rtMode').onchange=()=>Q('.rtc').forEach(e=>e.style.opacity=$('rtMode').value=='white'?.4:1);
+Q('[id^=rt]').forEach(e=>e.onkeydown=k=>{if(k.key=='Enter')rawTest()});
 function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz').value}).then(()=>note('Blinking for 5 s'))}
 function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
  b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}

@@ -83,10 +83,16 @@ control priority** above the console's. The Sources table shows everything sendi
 white-LED levels together is dropped. So each light's **White from** setting (Lights tab) says:
 
 - **Auto** (the default): White alone uses the bulb's white LEDs, a clean neutral white. With a
-  colour set too, White pales the colour toward pastel through the RGB LEDs. A fade from a colour
+  colour set too, White is added to the colour through the RGB LEDs and the mix scaled to fit:
+  red with full white is pink, and moving either one changes it. A fade from a colour
   to white goes through pastels, then switches to the white LEDs at the end.
 - **RGB only**: white is always mixed from red, green and blue (it looks slightly purple on C-2).
   For a bulb without white LEDs: the **LED test** shows it (step 6 stays dark or blue).
+
+**Command tester** (Lights > Bulb tests). The bulbs don't have DMX channels: each command is a
+mode (colour or white) plus a few bytes. The tester sends exactly the bytes you type and holds the
+light for a minute so nothing else overwrites them; **Release** gives it back. Use it to find out
+what a bulb's warm and cold bytes do, or whether some other combination mixes colour and white.
 
 **Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
 so the node sends about 16 commands a second, shared by every light that's changing. Shorter is

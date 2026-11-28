@@ -16,7 +16,8 @@ namespace aether {
 // levels together is dropped (tested on C-2, protocol-notes 2026-11-28). So W is never sent in a
 // colour command. Where white comes from, per light:
 // - Auto (default): white alone uses the bulb's white LEDs (a clean neutral white, dimmer x W);
-//   with a colour, W pales it toward white through the RGB LEDs (pastels).
+//   with a colour, W is added to R, G and B through the RGB LEDs and the result scaled down so
+//   nothing clips: R=255 W=255 is pink (255,128,128), and colour and white each move the mix.
 // - Rgb: always the RGB LEDs, white alone too (R=G=B=W). For a bulb without white LEDs.
 enum class WhiteSource : uint8_t { Auto, Rgb };
 LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white = WhiteSource::Auto);

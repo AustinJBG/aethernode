@@ -17,8 +17,10 @@ LightCommand mapBrMesh5ch(const FixtureValues &v, WhiteSource white) {
     if (level == 0) return LightCommand::off();
     return LightCommand::white(dmxToFastconBrightness(level));
   }
-  auto mix = [&](uint8_t c) { return static_cast<uint8_t>(c + ((255 - c) * v.w + 127) / 255); };
-  return LightCommand::color(dmxToFastconBrightness(v.dim), mix(v.r), mix(v.g), mix(v.b));
+  const int r = v.r + v.w, g = v.g + v.w, b = v.b + v.w;
+  const int m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  auto fit = [&](int c) { return static_cast<uint8_t>(m <= 255 ? c : (c * 255 + m / 2) / m); };
+  return LightCommand::color(dmxToFastconBrightness(v.dim), fit(r), fit(g), fit(b));
 }
 
 }  // namespace aether

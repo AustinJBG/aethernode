@@ -42,8 +42,13 @@
         },
         {
           "type": "added",
+          "title": "Command tester",
+          "detail": "Lights > Bulb tests: send a light one raw command, exactly the bytes you type (colour or white mode, brightness, R, G, B, warm, cold), to find out what each one does."
+        },
+        {
+          "type": "added",
           "title": "White from Auto or RGB only, per light",
-          "detail": "Lights tab, White from: Auto (the default) uses the bulb's white LEDs for white alone and makes pastels through the RGB LEDs when a colour is set; RGB only always mixes white from red, green and blue, for a bulb without white LEDs."
+          "detail": "Lights tab, White from: Auto (the default) uses the bulb's white LEDs for white alone; with a colour, white is added through the RGB LEDs, so colour and white each change the mix. RGB only always mixes white from red, green and blue, for a bulb without white LEDs."
         },
         {
           "type": "added",
@@ -134,6 +139,11 @@
           "type": "fixed",
           "title": "What's new showed an old changelog",
           "detail": "The browser kept the changelog for an hour, so after an update it showed the previous firmware's."
+        },
+        {
+          "type": "fixed",
+          "title": "Colour did nothing with white up",
+          "detail": "With white at full, white washed out any colour added to it. White is now added to the colour and the mix scaled to fit, so red and full white make pink."
         }
       ]
     },

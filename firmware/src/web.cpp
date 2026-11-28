@@ -471,11 +471,46 @@ void handleLedTest() {
   const int id = pathLight();
   // Flash holds the light over every input for the whole test; the node won't send it anything
   // else meanwhile, and when Flash ends the light goes back to its look
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200))
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200, false))
     return sendError(404, "no such light");
   g_ledLight = static_cast<uint8_t>(id);
   g_ledStep = 0;
   g_ledStepAt = millis();
+  sendOk();
+}
+
+// Command tester: send one raw command, exactly as typed, to a light. The light is held (steady,
+// over every input) for kRawHoldMs after the last one, then goes back to its look.
+// {"mode":"color"|"white","bri":1-127,"r","g","b":0-255,"warm","cold":0-255}, or {"stop":true}
+constexpr uint32_t kRawHoldMs = 60000;
+uint8_t g_rawLight = 0;
+uint32_t g_rawSendAt = 0;  // 0 = nothing waiting
+uint32_t g_rawHeldUntil = 0;
+LightCommand g_rawCmd;
+
+void handleRawTest() {
+  if (!authorised()) return;
+  Params p;
+  const int id = pathLight();
+  if (p.num("stop", 0)) {
+    g_rawSendAt = g_rawHeldUntil = 0;
+    g_ctx.node->stopIdentify();
+    return sendOk();
+  }
+  auto byte = [&](const char *k, int hi) { return static_cast<uint8_t>(std::max(0, std::min(hi, static_cast<int>(p.num(k, 0))))); };
+  const uint8_t bri = std::max<uint8_t>(1, byte("bri", 127));
+  const std::string mode = p.str("mode");
+  if (mode == "white") g_rawCmd = LightCommand::white(bri, byte("warm", 255), byte("cold", 255));
+  else if (mode == "color") g_rawCmd = LightCommand::color(bri, byte("r", 255), byte("g", 255), byte("b", 255), byte("warm", 255), byte("cold", 255));
+  else return sendError(400, "mode must be color or white");
+  const bool held = g_rawLight == id && static_cast<int32_t>(g_rawHeldUntil - millis()) > 0;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kRawHoldMs, false)) return sendError(404, "no such light");
+  g_rawLight = static_cast<uint8_t>(id);
+  g_rawHeldUntil = millis() + kRawHoldMs;
+  // A new hold first sends the hold's own white: wait for it, then send ours (the driver's
+  // refresh resends it after that)
+  g_rawSendAt = millis() + (held ? 0 : 150);
+  if (g_rawSendAt == 0) g_rawSendAt = 1;
   sendOk();
 }
 
@@ -660,6 +695,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
+  g_server.on(UriBraces("/api/rawtest/{}"), HTTP_POST, handleRawTest);
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
@@ -689,6 +725,10 @@ void Web::loop() {
       g_ctx.drv->send(g_ledLight, ledTestCommand(g_ledStep), true);
     }
     if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
+  }
+  if (g_rawSendAt && static_cast<int32_t>(millis() - g_rawSendAt) >= 0) {
+    g_rawSendAt = 0;
+    g_ctx.drv->send(g_rawLight, g_rawCmd, true);
   }
   if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
 }

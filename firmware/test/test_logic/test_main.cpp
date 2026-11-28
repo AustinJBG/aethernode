@@ -32,10 +32,13 @@ void test_map_color_and_brightness() {
 }
 
 void test_map_white_mixes_into_colour() {
-  // The bulbs drop colour + white-LED commands, so with a colour W pales it through the RGB LEDs
+  // The bulbs drop colour + white-LED commands, so with a colour W is added through the RGB LEDs
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0)) == LightCommand::color(127, 255, 0, 0));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) == LightCommand::color(127, 255, 255, 255));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128)) == LightCommand::color(127, 228, 128, 178));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 255)) == LightCommand::color(127, 255, 128, 128));  // pink
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128)) == LightCommand::color(127, 255, 100, 177));
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 100, 0, 0, 50)) == LightCommand::color(127, 150, 50, 50));  // no clip, no scale
+  // Colour added to a full white still changes it
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 255, 255)) != mapBrMesh5ch(fv(255, 0, 0, 50, 255)));
   const LightCommand c = mapBrMesh5ch(fv(255, 255, 0, 0, 255));
   TEST_ASSERT_TRUE(c == LightCommand::color(c.brightness, c.r, c.g, c.b));  // never any white-LED bytes
 }
@@ -45,7 +48,7 @@ void test_map_white_from_rgb() {
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 255), R) == LightCommand::color(127, 255, 255, 255));
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 0, 0, 0, 128), R) == LightCommand::color(127, 128, 128, 128));
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 255, 0, 0, 0), R) == LightCommand::color(127, 255, 0, 0));
-  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128), R) == LightCommand::color(127, 228, 128, 178));  // pastel
+  TEST_ASSERT_TRUE(mapBrMesh5ch(fv(255, 200, 0, 100, 128), R) == LightCommand::color(127, 255, 100, 177));  // pastel
   TEST_ASSERT_TRUE(mapBrMesh5ch(fv(0, 0, 0, 0, 255), R) == LightCommand::off());
 }
 

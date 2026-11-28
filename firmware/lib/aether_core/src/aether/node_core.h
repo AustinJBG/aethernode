@@ -44,7 +44,10 @@ class NodeCore {
   void tick();
 
   // Flash a light at full white for `ms` (overrides every input, park included), or stop
-  bool identify(uint8_t lightId, uint32_t ms);
+  // Identify: the light flashes white and off over every input for `ms`. flash=false holds it
+  // steady at full white instead: the bulb tests use that to keep the node off the light while
+  // they send it raw commands.
+  bool identify(uint8_t lightId, uint32_t ms, bool flash = true);
   void stopIdentify();
 
   // Blink test: switch a light between full white and off `hz` times a second for `ms`, over
@@ -93,6 +96,7 @@ class NodeCore {
   std::vector<bool> waitForSource_;
   std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
   std::vector<uint32_t> identifyStart_;
+  std::vector<uint8_t> identifyFlash_;
   size_t blinkFixture_ = 0;
   uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
 

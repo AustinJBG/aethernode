@@ -49,6 +49,7 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
   waitForSource_.assign(patch_.size(), true);
   identifyUntil_.assign(patch_.size(), 0);
   identifyStart_.assign(patch_.size(), 0);
+  identifyFlash_.assign(patch_.size(), 1);
   blinkUntil_ = 0;
   for (size_t i = 0; i < patch_.size(); i++)
     for (size_t j = 0; j < oldIds.size(); j++)
@@ -155,7 +156,7 @@ size_t NodeCore::onArtPoll(uint8_t *reply, size_t cap) {
   return artnet::buildPollReply(info_, reply);
 }
 
-bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
+bool NodeCore::identify(uint8_t lightId, uint32_t ms, bool flash) {
   const int i = patch_.indexOfLight(lightId);
   if (i < 0) return false;
   FixtureValues white;
@@ -166,6 +167,7 @@ bool NodeCore::identify(uint8_t lightId, uint32_t ms) {
   if (until == 0) until = 1;
   identifyUntil_[static_cast<size_t>(i)] = until;
   identifyStart_[static_cast<size_t>(i)] = clock_.millis();
+  identifyFlash_[static_cast<size_t>(i)] = flash;
   return true;
 }
 
@@ -213,7 +215,7 @@ void NodeCore::tick() {
     if (identifyUntil_[i] && static_cast<int32_t>(now - identifyUntil_[i]) >= 0) {
       merger_.releaseDirect(SourceKind::Identify, i);
       identifyUntil_[i] = 0;
-    } else if (identifyUntil_[i]) {
+    } else if (identifyUntil_[i] && identifyFlash_[i]) {
       // Flash: full white and off, 2 times a second, so it shows even on a light already at white
       FixtureValues v;
       if (((now - identifyStart_[i]) / kIdentifyHalfMs) % 2 == 0) v.dim = 255, v.w = 255;
