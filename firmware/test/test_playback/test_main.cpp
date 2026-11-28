@@ -128,17 +128,18 @@ void test_show_json_round_trip_and_checks() {
   TEST_ASSERT_EQUAL(2, cueCount(back));
 
   // Before 0.5.0 a show had one top-level cue list: it reads as list 1
-  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"cues":[{"scene":1},{"scene":1}]})", back, err), err.c_str());
-  TEST_ASSERT_EQUAL(1, back.lists.size());
-  TEST_ASSERT_EQUAL(1, back.lists[0].id);
-  TEST_ASSERT_EQUAL_STRING("Main", back.lists[0].name.c_str());
-  TEST_ASSERT_EQUAL(2, back.lists[0].cues.size());
-  TEST_ASSERT_TRUE_MESSAGE(showFromJson("{}", back, err), err.c_str());  // an empty show still has list 1
-  TEST_ASSERT_EQUAL(1, back.lists.size());
-  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":9}]})", back, err));                 // id 1-8
-  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":2},{"id":2}]})", back, err));        // twice
-  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[]})", back, err));                        // none
-  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":1,"cues":[{"scene":9}]}]})", back, err));
+  Show old;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(R"({"scenes":[{"id":1}],"cues":[{"scene":1},{"scene":1}]})", old, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, old.lists.size());
+  TEST_ASSERT_EQUAL(1, old.lists[0].id);
+  TEST_ASSERT_EQUAL_STRING("Main", old.lists[0].name.c_str());
+  TEST_ASSERT_EQUAL(2, old.lists[0].cues.size());
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson("{}", old, err), err.c_str());  // an empty show still has list 1
+  TEST_ASSERT_EQUAL(1, old.lists.size());
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":9}]})", old, err));                 // id 1-8
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":2},{"id":2}]})", old, err));        // twice
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[]})", old, err));                        // none
+  TEST_ASSERT_FALSE(showFromJson(R"({"lists":[{"id":1,"cues":[{"scene":9}]}]})", old, err));
 
   TEST_ASSERT_FALSE(showFromJson(R"({"cues":[{"scene":9}]})", back, err));             // no such scene
   TEST_ASSERT_FALSE(showFromJson(R"({"powerUpScene":4})", back, err));                  // no such scene
