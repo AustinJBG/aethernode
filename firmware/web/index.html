@@ -196,7 +196,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div><label class="f">Spread %</label><input type="number" id="fxSpread" value="100" min="0" max="100"></div></div>
 <div class="acts"><button class="btn pri" onclick="fxStart()">Start</button></div>
 <div class="fxl" id="fxList"></div>
-<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear local</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
+<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear all</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
 </div>
 <div><div class="bar-h" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
@@ -526,7 +526,7 @@ function renderSchedule(){if(!show)return;const ev=show.schedule||(show.schedule
   else if(e.do=='cue')t=sel(i,'list',lists,e.list)+' cue <input type="number" min="1" max="100" style="width:58px" data-e="'+i+'" data-f="cue" value="'+(e.cue||1)+'">';
   return '<tr><td><input type="checkbox" data-e="'+i+'" data-f="on"'+(e.on!==false?' checked':'')+'></td><td><input type="time" data-e="'+i+'" data-f="time" value="'+e.time+'"></td>'+
   '<td><span class="grp" style="flex-wrap:nowrap;gap:3px">'+DAYS.map(([d,l,n])=>'<button class="btn sm'+(e.days>>d&1?' on':'')+'" style="min-width:28px;padding:0 6px" data-e="'+i+'" data-d="'+d+'" title="'+n+'">'+l+'</button>').join('')+'</span></td>'+
-  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear local']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
+  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear all']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
   '<td><input type="text" maxlength="32" placeholder="label" data-e="'+i+'" data-f="name" value="'+esc(e.name||'')+'"></td>'+
   '<td><button class="btn sm bad" onclick="show.schedule.splice('+i+',1);dirty(true);renderSchedule()">Delete</button></td></tr>'}).join('')
   :'<tr><td colspan="7" class="empty">Nothing scheduled.</td></tr>'}
