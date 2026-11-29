@@ -1315,6 +1315,10 @@ String urlEncode(const String &s) {
 
 // A member: send this request to the leader instead of running it (true = answered)
 bool passToLeader() {
+  if (strcmp(cluster_link::role(), "starting") == 0) {
+    if (authorised()) sendError(503, "joining the cluster: try again in a moment");
+    return true;
+  }
   if (!cluster_link::forwardControl()) return false;
   if (!authorised()) return true;  // this node's own password first
   String cmd = g_server.uri();
@@ -1577,6 +1581,7 @@ void Web::setMaster(uint8_t level, bool blackout) {
 void Web::onOsc(const uint8_t *buf, size_t len, bool fromMember) {
   using K = OscAction::Kind;
   // A member: the show runs on the leader
+  if (!fromMember && strcmp(cluster_link::role(), "starting") == 0) return;  // joining: nothing runs here yet
   if (!fromMember && cluster_link::forwardControl()) {
     std::string cmd(1, '\x01');
     cmd.append(reinterpret_cast<const char *>(buf), len);

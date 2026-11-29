@@ -74,7 +74,12 @@ uint32_t g_lastCheckMs = 0;
 uint64_t g_selfId = 0;
 
 // ---- release 2: the leader runs the show ----------------------------------------------------------
-constexpr uint32_t kSettleMs = 3000;          // after the link comes up: listen before leading
+// Before this node may lead or send: 3 s after it first hears another member (to hear the rest),
+// or 10 s when it hears nobody. It starts again when the radio changes channel (the Wi-Fi joined
+// a network), since until then it can't hear members that are on that network's channel. So a
+// node that's starting doesn't drive the lights, or run commands, as a leader of one.
+constexpr uint32_t kSettleMs = 3000;
+constexpr uint32_t kSettleAloneMs = 10000;
 constexpr uint32_t kOutputEveryMs = 25;       // changed values to the members, at most this often
 constexpr uint32_t kSnapshotEveryMs = 1000;   // every light again, its look, the show's state
 constexpr uint32_t kLeaderQuietMs = 3000;     // a member stops sending when the leader goes quiet
@@ -82,8 +87,9 @@ constexpr uint32_t kSnapshotKeepMs = 20000;   // how old a snapshot can be to ca
 constexpr uint32_t kForwardEveryMs = 30;      // console input to the leader, at most this often
 
 enum class Role { Alone, Settling, Leader, Member };
-uint32_t g_activeSince = 0;
-bool g_wasActive = false, g_wasLeader = false;
+uint32_t g_activeSince = 0, g_firstHeardMs = 0;
+bool g_settled = false, g_wasActive = false, g_wasLeader = false;
+uint8_t g_settleChannel = 0;
 // From the leader: each light's look (before the masters, for whoever leads next) and output
 FixtureValues g_snap[256], g_live[256];
 bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
@@ -117,8 +123,18 @@ std::vector<InSource> g_in;
 
 Role roleNow(uint32_t now) {
   if (!g_core || !g_core->active()) return Role::Alone;
-  if (now - g_activeSince < kSettleMs) return Role::Settling;
+  if (!g_settled) {
+    if (!g_firstHeardMs && !g_core->members().empty()) g_firstHeardMs = now ? now : 1;
+    g_settled = (g_firstHeardMs && now - g_firstHeardMs >= kSettleMs) || now - g_activeSince >= kSettleAloneMs;
+    if (!g_settled) return Role::Settling;
+  }
   return g_core->isLeader() ? Role::Leader : Role::Member;
+}
+
+void startSettling(uint32_t now) {
+  g_activeSince = now;
+  g_firstHeardMs = 0;
+  g_settled = false;
 }
 
 bool aliveNode(uint64_t id) { return id == g_selfId || std::as_const(*g_core).member(id); }
@@ -219,7 +235,12 @@ void forwardInput(uint32_t now) {
 
 void showLoop(uint32_t now) {
   const bool act = g_core->active();
-  if (act && !g_wasActive) g_activeSince = now;
+  if (act && !g_wasActive) startSettling(now), g_settleChannel = wifiChannel();
+  if (act && wifiChannel() != g_settleChannel) {  // on another channel: the members heard so far are gone
+    g_settleChannel = wifiChannel();
+    if (g_wasLeader || !g_settled) g_h.log->printf("Cluster: radio now on channel %u, listening again\n", g_settleChannel);
+    startSettling(now);
+  }
   g_wasActive = act;
   const Role r = roleNow(now);
   NodeCore &node = *g_h.node;
@@ -235,6 +256,14 @@ void showLoop(uint32_t now) {
     node.setSends(f.lightId, s);
   }
   if (r == Role::Leader && !g_wasLeader) takeOver(now);
+  static Role last = Role::Alone;
+  if (r != last) {
+    static const char *const kName[] = {"left the cluster", "joining", "leading", "following"};
+    const cluster::Member *lm = std::as_const(*g_core).member(g_core->leader());
+    g_h.log->printf("Cluster: %s%s%s\n", kName[static_cast<int>(r)], r == Role::Member ? " " : "",
+                    r == Role::Member && lm ? lm->name.c_str() : "");
+    last = r;
+  }
   if (r != Role::Leader) {
     for (bool &v : g_sentValid) v = false;
     g_in.clear();

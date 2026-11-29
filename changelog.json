@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.15.1",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A starting node no longer leads on its own",
+          "detail": "A cluster member that was starting up, or whose Wi-Fi had just joined, could lead by itself for a few seconds before it heard the others: it sent its own look to the lights and ran control itself. Now it listens until 3 seconds after it first hears another member (10 seconds if it hears none), and again whenever its radio changes channel. Control sent to it meanwhile gets \"joining the cluster: try again in a moment\". The node's log says when it starts leading or following."
+        }
+      ]
+    },
+    {
       "version": "0.15.0",
       "stage": "InDev",
       "date": "2026-11-28",
