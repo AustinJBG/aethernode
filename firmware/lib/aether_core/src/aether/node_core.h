@@ -92,7 +92,8 @@ class NodeCore {
   // Put a light to sleep (Aputure: powered down, after dimming to 0). It goes as a fire does: the
   // count's top bit says it's a sleep.
   void sleep(uint8_t lightId);
-  // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep
+  // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep. A sleep waits for the
+  // light to reach 0 (it steps down at its speed); raising it first cancels it.
   uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }
   // Member: the leader's fire count for a light (0 = it never fired it). The first one heard is
   // only noted, so joining doesn't fire an old one; a change fires the light (if this node sends
@@ -103,6 +104,9 @@ class NodeCore {
   // sent here gets its value at once.
   void setSends(uint8_t lightId, bool on);
   bool sends(uint8_t lightId) const { return !noSend_[lightId]; }
+  // The fastest a light's intensity moves, % a second in 1% steps (0 = as set): a fader or fade
+  // faster than that is followed at this speed. From its config, or its type's default.
+  uint8_t speed(uint8_t lightId) const { return speed_[lightId]; }
 
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
@@ -156,6 +160,14 @@ class NodeCore {
   uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
   uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
   uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
+  uint32_t sleepWait_[8] = {0};  // to sleep once it's at 0
+  // Speed: what's sent steps toward the value in 1% steps
+  uint8_t speed_[256] = {0};
+  uint8_t shown_[256] = {0};      // the intensity sent, %
+  uint16_t stepMs_[256] = {0};    // when its last step was due (low 16 bits of the clock)
+  uint32_t moving_[8] = {0};      // stepping
+  FixtureValues paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
+  void push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
   bool fireAny_ = false;
 
   artnet::NodeInfo info_{};

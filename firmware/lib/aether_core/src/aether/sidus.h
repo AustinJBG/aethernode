@@ -74,9 +74,6 @@ struct SidusLight {
   uint16_t kelvin = 5600;
   bool rgbOnly = false;
   bool rgb = false;    // colours as native RGB (else HSI)
-  // The fastest it dims, in % a second, in steps of 1%: a fader moved faster than that is
-  // followed at this speed (the light takes about 15 messages a second). 0 = as set.
-  uint8_t speed = 0;
 };
 
 struct SidusTunables {
@@ -84,6 +81,7 @@ struct SidusTunables {
   uint8_t copies = 2;        // each new state goes out this many times (fresh sequence numbers)
   uint16_t refreshMs = 1500; // and once more this long after it settles
   uint16_t retryMs = 250;    // after a message couldn't go out: wait this long (the radio is the bulbs')
+  uint16_t copyGapMs = 100;  // a state's copy waits this long: a newer state (a fade's next step) goes instead
 };
 
 // What the Aputure side did, for the status page
@@ -110,7 +108,7 @@ class SidusDriver : public OutputDriver {
   void tick() override;  // ends a message's air time
   DriverStatus status() const override;
   void fire(uint16_t id) override;  // its effect again (twice, as a new state), if it's on one
-  void sleep(uint16_t id) override; // dims to 0, then powers down; a new level wakes it
+  void sleep(uint16_t id) override; // dark, then powered down; a new level wakes it
 
   bool onAir() const { return onAir_; }
   bool wants() const;  // a message is waiting
@@ -127,10 +125,6 @@ class SidusDriver : public OutputDriver {
     // At 0 the light stays on, dark (waking from off it jumps): it's only powered down asleep
     bool asleep = false;
     FixtureValues vals;  // the last values set, to re-render on a settings change
-    FixtureValues look;  // the last lit values: what it dims down with
-    uint8_t target = 0;  // the level it's going to, % (0 = dark)
-    uint8_t shown = 0;   // the level it's at, %, stepping toward target at the light's speed
-    uint32_t rampMs = 0; // when its last step was due
     uint8_t want[sidus::kPayload] = {0};
     int8_t power = -1;  // last sent: -1 unknown, 0 off, 1 on
     bool haveState = false;
@@ -145,9 +139,7 @@ class SidusDriver : public OutputDriver {
   const Light *find(uint16_t id) const;
   Item next(const Light &l) const;
   bool due(const Light &l, uint32_t now) const;
-  void update(Light &l, uint32_t now);  // new values or settings: its target, then its state
-  void step(Light &l, uint32_t now);    // shown toward target, at its speed
-  void show(Light &l);                  // its state at the level shown
+  void show(Light &l);  // its state from its values (dark, still on, at 0)
 
   Advertiser &adv_;
   const Clock &clock_;

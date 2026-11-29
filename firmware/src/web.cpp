@@ -490,8 +490,8 @@ void buildStatus(JsonDocument &d) {
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
-      o["speed"] = f.speed;
     }
+    o["speed"] = f.speed;  // 255 = its type's default
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) tw.add(c);

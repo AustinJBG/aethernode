@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.8",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A dimming speed for every light",
+          "detail": "The bulbs jumped too: the page sends about 10 changes a second, so a quick fader reached them as a few big steps. Every light now has a speed (Lights, Speed %/s): the node follows its fader or fade in 1% steps at that speed, so a quick move glides. Blank takes its type's default, set under the table (Aputure and bulbs, 15 each); check several lights, or a whole type, to set them at once. Effects and Identify's flash aren't slowed."
+        },
+        {
+          "type": "changed",
+          "title": "Sleep waits for 0",
+          "detail": "Sleep now steps the light down at its speed, then powers it down; raising it first cancels the sleep."
+        },
+        {
+          "type": "changed",
+          "title": "Aputure lights: copies wait for the next step",
+          "detail": "Each Aputure state goes out twice in case one is lost. The copy now waits a tenth of a second, so in a fade the next step goes instead and every step reaches the light."
+        }
+      ]
+    },
+    {
       "version": "0.19.7",
       "stage": "InDev",
       "date": "2026-11-29",

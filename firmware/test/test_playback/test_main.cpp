@@ -71,6 +71,7 @@ struct Rig {
   uint8_t ip[4] = {10, 0, 0, 5};
   uint8_t seq = 0;
   Rig() {
+    cfg.aputureSpeed = cfg.bulbSpeed = 0;  // as set: the fades' own values
     addLight(cfg, 1);
     addLight(cfg, 2);
     node.applyConfig(cfg);

@@ -702,57 +702,21 @@ static void test_driver_fire() {
   TEST_ASSERT_FALSE(fxOneShot(5));
 }
 
-// A speed: a jump is followed in 1% steps at that speed, each step once, the last twice; down
-// to 0 too. With effects it isn't stepped.
-static void test_driver_speed() {
+// A state's copy waits a moment, so in a fade each step goes once and only the last twice
+static void test_driver_copy_waits() {
   Rig r;
-  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});  // 10%/s: a step each 100 ms
   r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
-  r.run(12000);
-  // on twice, then about 100 levels
-  std::vector<uint32_t> lv;
-  for (size_t i = 0; i < r.enc.sent.size(); i++)
-    if (r.enc.type(i) == 0x82) lv.push_back(getBits(r.enc.sent[i].second.data(), 62, 10));
-  TEST_ASSERT_TRUE(lv.size() >= 95 && lv.size() <= 103);
-  for (size_t i = 1; i < lv.size(); i++) {
-    TEST_ASSERT_TRUE(lv[i] >= lv[i - 1]);
-    TEST_ASSERT_TRUE(lv[i] - lv[i - 1] <= 15);  // 1% (2 or 3 of the 255 dim: 8 or 12 of 1000)
+  r.run(1000);
+  const size_t n = r.enc.sent.size();
+  for (int k = 1; k <= 20; k++) {
+    r.drv.setFixture(10, fv(static_cast<uint8_t>(255 - k * 5), 0, 0, 0, 255));
+    r.run(70);
   }
-  TEST_ASSERT_EQUAL(1000, lv.back());
-  TEST_ASSERT_EQUAL(1000, lv[lv.size() - 2]);  // the last twice
-  TEST_ASSERT_TRUE(lv[lv.size() - 3] < 1000);  // steps once each
-  TEST_ASSERT_TRUE(lv[0] <= 30);
-  // halfway after 5 s
-  Rig h;
-  h.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});
-  h.drv.setFixture(10, fv(255, 0, 0, 0, 255));
-  h.run(5000);
-  const uint32_t mid = getBits(h.enc.sent.back().second.data(), 62, 10);
-  TEST_ASSERT_TRUE(mid >= 440 && mid <= 560);
-  // down to 0 the same way, still on
-  size_t n = r.enc.sent.size();
-  r.drv.setFixture(10, fv(0, 0, 0, 0, 0));
-  r.run(3000);
-  const uint32_t part = getBits(r.enc.sent.back().second.data(), 62, 10);
-  TEST_ASSERT_TRUE(part >= 650 && part <= 750);
-  r.run(9000);
-  TEST_ASSERT_EQUAL(0, getBits(r.enc.sent.back().second.data(), 62, 10));
-  for (size_t i = n; i < r.enc.sent.size(); i++) TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(i));
-  // asleep from there: off at once (it's dark)
-  n = r.enc.sent.size();
-  r.drv.sleep(10);
-  r.run(500);
-  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
-  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n));
-  // an effect goes at once
-  Rig e;
-  e.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});
-  FixtureValues v = fv(255, 0, 0, 0, 255);
-  v.setFx(4, 0);
-  e.drv.setFixture(10, v);
-  e.run(1000);
-  TEST_ASSERT_EQUAL(4, e.enc.sent.size());
-  TEST_ASSERT_EQUAL_HEX8(0x87, e.enc.type(2));
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 21, r.enc.sent.size());
+  for (size_t k = n + 1; k + 1 < r.enc.sent.size(); k++)
+    TEST_ASSERT_FALSE(r.enc.sent[k].second == r.enc.sent[k - 1].second);
+  TEST_ASSERT_TRUE(r.enc.sent.back().second == r.enc.sent[r.enc.sent.size() - 2].second);
 }
 
 static void test_fx_dmx_channel_and_config() {
@@ -818,7 +782,7 @@ int main() {
   RUN_TEST(test_driver_fire);
   RUN_TEST(test_fx_dmx_channel_and_config);
   RUN_TEST(test_driver_sleep);
-  RUN_TEST(test_driver_speed);
+  RUN_TEST(test_driver_copy_waits);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }

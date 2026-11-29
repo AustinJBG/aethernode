@@ -31,9 +31,9 @@ struct FixtureConfig {
   uint8_t devKey[16] = {0};
   uint16_t kelvin = 5600;  // the colour temperature its white is made at, 2000-10000
   bool sidusRgb = false;   // colours as the light's native RGB; false = HSI (hue, saturation)
-  // The fastest it dims, % a second in 1% steps (a faster fader is followed at this speed),
-  // 0 = as set. 15 is what the light takes: about 15 messages a second.
-  uint8_t speed = 15;
+  // The fastest its intensity moves, % a second in 1% steps (a faster fader or fade is followed
+  // at this speed), 0 = as set, 255 = its type's default (NodeConfig aputureSpeed, bulbSpeed)
+  uint8_t speed = 255;
   // In a cluster: the node that sends to it (its ID, the Wi-Fi MAC), 0 = the leader. If that
   // node is gone, the leader does.
   uint64_t sentBy = 0;
@@ -75,6 +75,9 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
+  // Each type's default speed (see FixtureConfig::speed), % a second, 0 = as set. An Aputure
+  // light takes about 15 messages a second; the bulbs share about 16 a second between them.
+  uint8_t aputureSpeed = 15, bulbSpeed = 15;
   // Pull updates (see ota_feed.h): where the node looks for new firmware (https, "" = never), and
   // whether it looks once a day by itself. The daily check only tells the page; it never
   // installs. Shared across a cluster.

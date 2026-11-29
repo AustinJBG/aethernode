@@ -225,7 +225,7 @@ void SidusDriver::configure(const std::vector<SidusLight> &lights) {
     const bool rerender =
         old && l.set && (old->cfg.kelvin != c.kelvin || old->cfg.rgbOnly != c.rgbOnly || old->cfg.rgb != c.rgb);
     l.cfg = c;
-    if (rerender) update(l, clock_.millis());
+    if (rerender) show(l);
     next.push_back(l);
   }
   lights_ = next;
@@ -239,9 +239,9 @@ void SidusDriver::setFixture(uint16_t id, const FixtureValues &v) {
   const bool lit = sidus::render(v, l->cfg.kelvin, l->cfg.rgbOnly, p, l->cfg.rgb);
   l->set = true;
   l->vals = v;
-  if (lit) l->look = v, l->asleep = false;  // a level wakes it
+  if (lit) l->asleep = false;  // a level wakes it
   values_++;
-  update(*l, clock_.millis());
+  show(*l);
 }
 
 void SidusDriver::sleep(uint16_t id) {
@@ -249,46 +249,12 @@ void SidusDriver::sleep(uint16_t id) {
   if (!l) return;
   l->set = true;
   l->asleep = true;
-  update(*l, clock_.millis());
-}
-
-void SidusDriver::update(Light &l, uint32_t now) {
-  const bool wasSettled = l.shown == l.target;
-  uint8_t p[sidus::kPayload];
-  // The level in whole %, rounded up so the faintest light is 1%
-  l.target = !l.asleep && sidus::render(l.vals, l.cfg.kelvin, l.cfg.rgbOnly, p, l.cfg.rgb)
-                 ? static_cast<uint8_t>((l.vals.dim * 100u + 254u) / 255u)
-                 : 0;
-  if (wasSettled && l.cfg.speed) l.rampMs = now - 1000u / l.cfg.speed;  // its first step at once
-  step(l, now);
-  show(l);
-}
-
-void SidusDriver::step(Light &l, uint32_t now) {
-  if (l.shown == l.target) return;
-  // No speed: as set. Effects aren't stepped (sent again they start over), nor leaving one.
-  if (!l.cfg.speed || l.look.fxEffect() || l.fxHave) {
-    l.shown = l.target;
-    return;
-  }
-  const uint32_t per = 1000u / l.cfg.speed;
-  if (now - l.rampMs < per) return;
-  const uint32_t n = (now - l.rampMs) / per;
-  l.rampMs += n * per;
-  const int d = static_cast<int>(l.target) - l.shown;
-  const int m = static_cast<int>(std::min<uint32_t>(n, static_cast<uint32_t>(d < 0 ? -d : d)));
-  l.shown = static_cast<uint8_t>(l.shown + (d < 0 ? -m : m));
+  show(*l);
 }
 
 void SidusDriver::show(Light &l) {
   uint8_t p[sidus::kPayload];
-  bool lit = false;
-  if (l.shown) {
-    FixtureValues s = l.look;
-    s.dim = l.shown == l.target ? l.vals.dim : static_cast<uint8_t>((l.shown * 255u + 50u) / 100u);
-    lit = sidus::render(s, l.cfg.kelvin, l.cfg.rgbOnly, p, l.cfg.rgb);
-  }
-  if (!lit) {  // dark, still on
+  if (!sidus::render(l.vals, l.cfg.kelvin, l.cfg.rgbOnly, p, l.cfg.rgb)) {  // dark, still on
     if (l.cfg.rgbOnly) sidus::hsi(p, 0, 0, 0);
     else sidus::cct(p, l.cfg.kelvin, 0);
   }
@@ -307,8 +273,8 @@ void SidusDriver::fire(uint16_t id) {
 SidusDriver::Item SidusDriver::next(const Light &l) const {
   if (!l.set) return Item::None;
   // Asleep: once it's dark (or if it isn't on), powered down
-  const bool settled = l.shown == l.target && l.haveState && !memcmp(l.have, l.want, sidus::kPayload) &&
-                       !(l.last == Item::State && l.copiesLeft);
+  const bool settled =
+      l.haveState && !memcmp(l.have, l.want, sidus::kPayload) && !(l.last == Item::State && l.copiesLeft);
   if (l.asleep && (l.power != 1 || settled)) {
     if (l.power != 0 || (l.last == Item::Off && l.copiesLeft)) return Item::Off;
     return Item::None;
@@ -322,7 +288,11 @@ SidusDriver::Item SidusDriver::next(const Light &l) const {
 }
 
 bool SidusDriver::due(const Light &l, uint32_t now) const {
-  return next(l) != Item::None || (l.refreshDue && now - l.lastSendMs >= tun_.refreshMs);
+  const Item it = next(l);
+  // A state's copy waits a moment: in a fade the next step comes instead
+  if (it == Item::State && l.haveState && !memcmp(l.have, l.want, sidus::kPayload) && now - l.lastSendMs < tun_.copyGapMs)
+    return false;
+  return it != Item::None || (l.refreshDue && now - l.lastSendMs >= tun_.refreshMs);
 }
 
 bool SidusDriver::wants() const {
@@ -370,10 +340,10 @@ bool SidusDriver::startNext() {
       l.refreshDue = false;
       return true;
     }
-    // A new item gets its copies; a copy uses one up. Not a step on the way: the next one follows.
+    // A new item gets its copies; a copy uses one up
     if (l.last != it || (it == Item::State && memcmp(l.have, p, sidus::kPayload))) {
       l.last = it;
-      l.copiesLeft = tun_.copies > 1 && !(it == Item::State && l.shown != l.target) ? tun_.copies - 1 : 0;
+      l.copiesLeft = tun_.copies > 1 ? tun_.copies - 1 : 0;
     } else if (l.copiesLeft) {
       l.copiesLeft--;
     }
@@ -398,8 +368,6 @@ bool SidusDriver::startNext() {
 
 void SidusDriver::tick() {
   const uint32_t now = clock_.millis();
-  for (Light &l : lights_)
-    if (l.shown != l.target) step(l, now), show(l);
   if (onAir_ && now - airStart_ >= tun_.airMs) {
     adv_.stop();
     onAir_ = false;

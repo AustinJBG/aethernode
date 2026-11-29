@@ -142,11 +142,16 @@ Next to the K box, one setting per light:
 
 - **HSI / RGB**: how colours go to the light. HSI (hue and saturation, the default) or the
   light's native RGB, which sends red, green and blue as they are. White always goes as CCT.
-- **%/s**: the fastest it dims, in steps of 1%. A fader moved faster is followed at this speed,
-  so a quick 0 to full glides up instead of jumping in a few big steps (the light takes about 15
-  messages a second). 15 (the default) is 1% a message, 0 to full in about 7 seconds; higher is
-  quicker in bigger steps; 0 sends each level as it's set. It limits cue fades too: a fade
-  shorter than the speed allows takes as long as the speed needs.
+
+**Speed** (every light, Aputure or bulb): the **Speed %/s** column on the Lights tab is the
+fastest a light's intensity moves, in steps of 1%. A fader or fade faster than that is followed at
+this speed, so a quick 0 to full glides up instead of jumping in a few big steps (the page sends
+about 10 changes a second; an Aputure light takes about 15 messages a second; the bulbs share about
+16 a second between them). Blank uses its type's default, set under the table (15 for both: 0 to
+full in about 7 seconds); higher is quicker in bigger steps; 0 sends each level as it's set. Check
+several lights (or **Bulbs** / **Aputure** to check a type) and **Set checked** to give them one
+speed. It limits cue fades too: a fade quicker than the speed takes as long as the speed needs.
+Effects and Identify's flash aren't slowed.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and

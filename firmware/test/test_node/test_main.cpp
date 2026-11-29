@@ -288,6 +288,7 @@ struct NodeRig {
   uint8_t reply[artnet::kPollReplySize];
   NodeRig() {
     cfg.universe = 2;
+    cfg.aputureSpeed = cfg.bulbSpeed = 0;  // as set, so values are exact (test_speed_steps has the steps)
     addLight(cfg, 1);  // channels 1-5
     addLight(cfg, 2);  // 6-10
     node.applyConfig(cfg);
@@ -619,6 +620,68 @@ static void test_fire_counts() {
   TEST_ASSERT_EQUAL(f + 3, drv.fires.size());
 }
 
+// Speed: a jump is followed in 1% steps at the light's speed, and down; 0 = as set; a sleep waits
+// for 0; blank takes its type's default
+static void test_speed_steps() {
+  NodeRig r;
+  r.cfg.fixtures[0].speed = 10;  // light 1: 10%/s, a step each 100 ms; light 2 the default, 0
+  r.node.applyConfig(r.cfg);
+  TEST_ASSERT_EQUAL(10, r.node.speed(1));
+  TEST_ASSERT_EQUAL(0, r.node.speed(2));
+  FixtureValues full;
+  full.dim = 255, full.w = 255;
+  r.node.park(1, full);
+  r.node.park(2, full);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->dim);
+  TEST_ASSERT_TRUE(r.drv.last(1)->dim <= 6);
+  r.run(5000);
+  const uint8_t mid = r.drv.last(1)->dim;
+  TEST_ASSERT_TRUE(mid >= 120 && mid <= 140);
+  r.run(6000);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  int prev = -1;
+  size_t steps = 0;
+  for (const auto &e : r.drv.sets) {
+    if (e.first != 1) continue;
+    TEST_ASSERT_TRUE(e.second.dim > prev);
+    TEST_ASSERT_TRUE(prev < 0 || e.second.dim - prev <= 3);  // 1% = 2 or 3 of 255
+    TEST_ASSERT_EQUAL(255, e.second.w);
+    prev = e.second.dim;
+    steps++;
+  }
+  TEST_ASSERT_TRUE(steps >= 98 && steps <= 101);
+  // down to 0, then asleep: the sleep waits for it
+  FixtureValues dark;
+  dark.w = 255;
+  r.node.park(1, dark);
+  r.node.sleep(1);
+  r.run(3000);
+  TEST_ASSERT_EQUAL(0, r.drv.sleeps.size());
+  TEST_ASSERT_TRUE(r.drv.last(1)->dim > 150);
+  r.run(9000);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(1, r.drv.sleeps.size());
+  TEST_ASSERT_EQUAL(1, r.drv.sleeps[0]);
+  // light 2 is as set: its sleep goes as soon as it is at 0
+  r.node.sleep(2);
+  r.node.park(2, dark);
+  r.run(20);
+  TEST_ASSERT_EQUAL(2, r.drv.sleeps.size());
+  // blank: its type's default
+  r.cfg.fixtures[0].speed = 255;
+  r.cfg.bulbSpeed = 50;
+  r.node.applyConfig(r.cfg);
+  TEST_ASSERT_EQUAL(50, r.node.speed(1));
+  TEST_ASSERT_EQUAL(50, r.node.speed(2));
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"bulbSpeed":30,"fixtures":[{"id":1,"address":1,"speed":40},{"id":2,"address":6}]})", r.cfg, err));
+  TEST_ASSERT_EQUAL(40, r.cfg.fixtures[0].speed);
+  TEST_ASSERT_EQUAL(255, r.cfg.fixtures[1].speed);
+  TEST_ASSERT_EQUAL(30, r.cfg.bulbSpeed);
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1,"speed":150}]})", r.cfg, err));
+}
+
 // Sleep goes as a fire does, its count's top bit set: here the driver sleeps; a member sleeps
 // on a count with it, fires on one without
 static void test_sleep_counts() {
@@ -670,5 +733,6 @@ int main(int, char **) {
   RUN_TEST(test_group_masters_scale_their_lights);
   RUN_TEST(test_fire_counts);
   RUN_TEST(test_sleep_counts);
+  RUN_TEST(test_speed_steps);
   return UNITY_END();
 }

@@ -56,6 +56,9 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
         pushed_[i] = oldPushed[j];
         everPushed_[i] = oldEver[j];
       }
+  for (uint8_t &s : speed_) s = 0;
+  for (const FixtureConfig &f : cfg.fixtures)
+    speed_[f.lightId] = f.speed <= 100 ? f.speed : f.aputure ? cfg.aputureSpeed : cfg.bulbSpeed;
   info_.portAddress = static_cast<uint16_t>(universe_ > 0 ? universe_ - 1 : 0);
   groups_ = cfg.groups;
   // Forget levels of groups that are gone
@@ -347,10 +350,7 @@ void NodeCore::tick() {
     const uint8_t lid = patch_[i].lightId;
     if (noSend_[lid]) continue;  // another node of the cluster sends to it
     if (remote_) {
-      if (!hasRemote_[lid] || (everPushed_[i] && sameValues(remoteV_[lid], pushed_[i]))) continue;
-      drv_.setFixture(lid, remoteV_[lid]);
-      pushed_[i] = remoteV_[lid];
-      everPushed_[i] = true;
+      if (hasRemote_[lid]) push(lid, i, remoteV_[lid], now);
       continue;
     }
     const FixtureValues &v = merger_.output(i);
@@ -359,14 +359,11 @@ void NodeCore::tick() {
       if (!controlled) continue;  // nothing live since the last patch edit: leave the bulb as it is
       waitForSource_[i] = false;
     }
-    if (everPushed_[i] && sameValues(v, pushed_[i])) continue;
-    drv_.setFixture(patch_[i].lightId, v);
-    pushed_[i] = v;
-    everPushed_[i] = true;
+    push(lid, i, v, now);
   }
   // Fires, after the values so the light fires its new look. Asked here: the count goes up (a
   // leader sends it on) and the light fires if it's ours; heard from the leader: it fires if ours.
-  if (!fireAny_) return;
+  if (fireAny_) {
   fireAny_ = false;
   for (int l = 1; l < 256; l++) {
     const uint8_t lid = static_cast<uint8_t>(l);
@@ -375,13 +372,70 @@ void NodeCore::tick() {
       const bool sl = bitOf(sleepAsked_, lid);
       // 1-127 (0 stays "never"), and whether it's a sleep
       fireCount_[lid] = static_cast<uint8_t>(((fireCount_[lid] & 0x7F) % 127 + 1) | (sl ? 0x80 : 0));
-      if (!remote_ && !noSend_[lid]) sl ? drv_.sleep(lid) : drv_.fire(lid);
+      if (!remote_ && !noSend_[lid]) {
+        if (sl) setBit(sleepWait_, lid, true);
+        else drv_.fire(lid);
+      }
     }
     if (bitOf(fireDue_, lid)) {
       setBit(fireDue_, lid, false);
-      if (remote_ && !noSend_[lid]) bitOf(sleepDue_, lid) ? drv_.sleep(lid) : drv_.fire(lid);
+      if (remote_ && !noSend_[lid]) {
+        if (bitOf(sleepDue_, lid)) setBit(sleepWait_, lid, true);
+        else drv_.fire(lid);
+      }
     }
   }
+  }
+  // Sleeps, once the light is at 0
+  for (int w = 0; w < 8; w++)
+    for (int b = 0; sleepWait_[w] && b < 32; b++) {
+      const uint8_t lid = static_cast<uint8_t>(w * 32 + b);
+      if (!bitOf(sleepWait_, lid) || shown_[lid]) continue;
+      setBit(sleepWait_, lid, false);
+      drv_.sleep(lid);
+    }
+}
+
+void NodeCore::push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now) {
+  const FixtureValues o = paced(lightId, i, v, now);
+  if (everPushed_[i] && sameValues(o, pushed_[i])) return;
+  drv_.setFixture(lightId, o);
+  pushed_[i] = o;
+  everPushed_[i] = true;
+}
+
+FixtureValues NodeCore::paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now) {
+  const uint8_t target = static_cast<uint8_t>((v.dim * 100u + 254u) / 255u);  // up: the faintest is 1%
+  uint8_t &sh = shown_[lightId];
+  const uint8_t sp = speed_[lightId];
+  // As set: no speed, an effect (sent again it starts over), a flash to find the light
+  // (After a restart it starts from 0, so the first value comes up at its speed too.)
+  const bool asSet = !sp || v.fxEffect() || (i < identifyUntil_.size() && identifyUntil_[i]) ||
+                     (blinkUntil_ && blinkFixture_ == i);
+  if (asSet || sh == target) {
+    sh = target;
+    setBit(moving_, lightId, false);
+    return v;
+  }
+  if (target > sh) setBit(sleepWait_, lightId, false);  // raised: no sleep
+  const uint16_t per = static_cast<uint16_t>(1000u / sp);
+  const uint16_t t = static_cast<uint16_t>(now);
+  if (!bitOf(moving_, lightId)) setBit(moving_, lightId, true), stepMs_[lightId] = static_cast<uint16_t>(t - per);
+  const uint16_t gone = static_cast<uint16_t>(t - stepMs_[lightId]);
+  if (gone >= per) {
+    const int n = gone / per;
+    stepMs_[lightId] = static_cast<uint16_t>(stepMs_[lightId] + n * per);
+    const int d = static_cast<int>(target) - sh;
+    const int m = std::min(n, d < 0 ? -d : d);
+    sh = static_cast<uint8_t>(sh + (d < 0 ? -m : m));
+  }
+  if (sh == target) {
+    setBit(moving_, lightId, false);
+    return v;
+  }
+  FixtureValues o = v;
+  o.dim = static_cast<uint8_t>((sh * 255u + 50u) / 100u);
+  return o;
 }
 
 }  // namespace aether

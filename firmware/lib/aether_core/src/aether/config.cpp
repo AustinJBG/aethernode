@@ -139,6 +139,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
+  d["aputureSpeed"] = c.aputureSpeed;
+  d["bulbSpeed"] = c.bulbSpeed;
   d["otaFeed"] = c.otaFeed;
   d["otaAutoCheck"] = c.otaAutoCheck;
   d["pairGroup"] = c.pairGroup;
@@ -177,6 +179,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
       snprintf(sb, sizeof(sb), "%012llx", static_cast<unsigned long long>(f.sentBy));
       o["sentBy"] = sb;
     }
+    if (f.speed != 255) o["speed"] = f.speed;
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray t = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) t.add(c);
@@ -186,7 +189,6 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
       o["elements"] = f.elements;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
-      o["speed"] = f.speed;
       if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
     }
   }
@@ -295,6 +297,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
+  if (!readUint(o, "aputureSpeed", n.aputureSpeed, 0, 100, err)) return false;
+  if (!readUint(o, "bulbSpeed", n.bulbSpeed, 0, 100, err)) return false;
   if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;
   if (!readField<bool>(o, "otaAutoCheck", n.otaAutoCheck, err)) return false;
   if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
@@ -362,6 +366,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
       if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch, 7ch or 9ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
+      if (!readUint(fo, "speed", f.speed, 0, 255, err)) return false;
+      if (f.speed > 100 && f.speed != 255) return err = "a light's speed must be 0-100 (or 255, its type's default)", false;
       // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
       // without them keeps them
       for (const FixtureConfig &old : cfg.fixtures)
@@ -370,7 +376,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
           if (old.aputure && type == "aputure") {
             f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
-            f.sidusRgb = old.sidusRgb, f.speed = old.speed;
+            f.sidusRgb = old.sidusRgb;
             for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
           }
         }
@@ -379,7 +385,6 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
         if (!readUint(fo, "meshAddr", f.meshAddr, 1, 0x7FFF, err)) return false;
         if (!readUint(fo, "elements", f.elements, 1, 32, err)) return false;
         if (!readUint(fo, "kelvin", f.kelvin, 2000, 10000, err)) return false;
-        if (!readUint(fo, "speed", f.speed, 0, 100, err)) return false;
         std::string colour = f.sidusRgb ? "rgb" : "hsi";
         if (!readField<const char *>(fo, "colour", colour, err)) return false;
         if (colour != "hsi" && colour != "rgb") return err = "an Aputure light's colour must be hsi or rgb", false;
