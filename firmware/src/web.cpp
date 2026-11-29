@@ -1228,7 +1228,8 @@ void handleUpdateChunk() {
       g_updateError = Update.errorString();
     if (u.totalSize - logged >= 128 * 1024) {  // where it got to, if it ever stops
       logged = u.totalSize;
-      Serial.printf("UPDATE %u KB\n", (unsigned)(u.totalSize / 1024));
+      Serial.printf("UPDATE %u KB (free memory %u KB, biggest block %u KB)\n", (unsigned)(u.totalSize / 1024),
+                    (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(diag::largestBlock() / 1024));
     }
   } else if (u.status == UPLOAD_FILE_END) {
     if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();

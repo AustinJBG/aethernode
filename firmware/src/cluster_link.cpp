@@ -427,6 +427,7 @@ void onInput(const cluster::InputMsg &m) {
 }
 
 volatile bool g_updating = false;
+uint32_t g_updatingSinceMs = 0;
 
 void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   if (!g_rx || g_updating || len < 4 || len > static_cast<int>(cluster::kMaxFrame) || data[0] != cluster::kMagic0 ||
@@ -744,6 +745,12 @@ static void adoptLoop(uint32_t now) {
 
 void loop() {
   if (!g_core) return;
+  if (g_updating) {
+    // Receiving new firmware: the cluster's frames were ignored meanwhile, so the others look gone.
+    // Don't act on that (taking the lead, sending lights) in the moment before the restart.
+    if (g_h.clock->millis() - g_updatingSinceMs < 180000) return;
+    g_updating = false;  // never finished nor failed (it can't happen; just in case): carry on
+  }
   RxFrame f;
   for (int i = 0; i < 16 && xQueueReceive(g_rx, &f, 0) == pdTRUE; i++) {
     if (f.data[1] == adopt::kMagic1) {
@@ -797,6 +804,8 @@ void loop() {
 
 void updating(bool on) {
   g_updating = on;
+  if (on) g_updatingSinceMs = g_h.clock->millis();
+  if (!on && g_rx) xQueueReset(g_rx);  // failed: drop what came in before, the others repeat themselves
   if (!g_core || !g_h.health) return;
   cluster::Health h = g_h.health();
   h.updating = on;
