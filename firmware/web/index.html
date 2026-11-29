@@ -26,6 +26,7 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px 
 .brand{display:flex;flex-direction:column;line-height:1.1}.brand small{font:600 10px var(--mono);letter-spacing:.18em;color:var(--acc)}.brand b{font-size:16px;font-weight:600}
 nav{display:flex;gap:2px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow-x:auto}
 nav button{border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500}
+.subnav{display:flex;gap:2px;margin:0 0 14px;overflow-x:auto;border-bottom:1px solid var(--line)}.subnav button{border:0;background:none;padding:7px 14px;color:var(--mute);cursor:pointer;white-space:nowrap;font-weight:500;box-shadow:none}.subnav button:hover{color:var(--ink)}.subnav button.on{color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 #flags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
 #ver,#runBtn{border:1px solid var(--line);background:var(--p1);border-radius:8px;padding:5px 10px;color:var(--mute);cursor:pointer;font:500 12px var(--mono);line-height:1.4}#ver:hover,#runBtn:hover{color:var(--ink);border-color:var(--line2)}
@@ -85,7 +86,7 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .enc input[type=number]{width:62px;height:34px;padding:6px;text-align:right;-moz-appearance:textfield}
 .enc input::-webkit-inner-spin-button{display:none}.enc .pm{display:flex;gap:3px}.enc .pm .btn{width:28px;padding:0}
 .enc.dim input[type=range]{--t:linear-gradient(90deg,#111,#fff)}.enc.r input[type=range]{--t:linear-gradient(90deg,#1a0a0a,#ff3b3b)}
-.enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}
+.enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}.enc.ct input[type=range]{--t:linear-gradient(90deg,#3a2a1a,#ff9a3c 12%,#fff1d6 45%,#cfe2ff)}.enc.gm input[type=range]{--t:linear-gradient(90deg,#c23bd4,#555 50%,#3fd46a)}
 .enc.gm input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
 .live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
 .rail{position:sticky;top:76px}
@@ -114,6 +115,7 @@ body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run
 .fxg{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
 .fx:hover{border-color:var(--line2)}.fx:active{transform:scale(.985)}
+.fx.inprog .fx-id{color:var(--warn)}.editbar{border-color:var(--warn);margin-bottom:8px}
 .fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}
 .fx.parked{background:repeating-linear-gradient(135deg,var(--p1) 0 10px,color-mix(in srgb,var(--warn) 7%,var(--p1)) 10px 20px)}
 .fx-h{display:flex;align-items:center;justify-content:space-between;gap:6px}.fx-id{font:700 13px var(--mono);color:var(--mute)}.fx.sel .fx-id{color:var(--acc)}
@@ -171,19 +173,21 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
 <div class="enc gm" style="grid-template-columns:74px 1fr"><span class="l">Master</span><input type="range" id="master" min="0" max="100"></div>
 <div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
-<button class="btn grow" onclick="clearLocal()" title="Clears every level set here, stops effects and stops the cue list. Lights go back to the console if it's sending, or hold their look.">Clear local</button></div>
+<button class="btn grow" onclick="clearLocal()" title="Clears the programmer, the looks and cue lists, effects and parks. Lights go back to the console if it's sending, or hold their look.">Clear all</button></div>
 <div id="control" class="tips"></div></div>
 <div class="pn subs" id="subsPn" style="display:none"><div class="ph"><h2>Submasters</h2><span class="sp"></span><button class="btn sm ghost" onclick="subsFull()" title="Every group master to full">All full</button></div><div id="subs"></div>
 <p class="tips">One fader per group: it scales that group's lights, like a grand master for the group. Companion: <span class="num">/api/group/&lt;n&gt;/master?value=0.5</span></p></div>
-<div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
+<div class="pn" id="prog"><div class="ph"><h2>Programmer</h2><span class="sel-n" id="selInfo"></span><span class="sp"></span><span class="chip warn" id="progN" style="margin-right:6px"></span><button class="btn sm ghost" onclick="selectAll()">All</button><button class="btn sm ghost" onclick="selectNone()">None</button></div>
+<div class="box editbar" id="progEdit" style="display:none"><div class="row"><span class="grow">Editing <b id="progEditN"></b>: changes are live</span><button class="btn sm pri" onclick="updateLook()" title="Store the programmer in this look">Update</button><button class="btn sm" onclick="cancelEdit()" title="Drop the changes: the programmer is cleared">Cancel</button></div></div>
 <div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
 <div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
 <div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
 <select id="pFade" title="Fade time for Full, Out and the swatches (encoders always go at once)"><option value="0">Snap</option><option value="0.5">0.5 s</option><option value="1" selected>1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select>
+<button class="btn" onclick="clearProg(false)" title="Clear the programmer: lights go back to the look or cue under them (over the fade time)">Clear</button><button class="btn" onclick="clearProg(true)" title="Clear just the selected lights from the programmer">Clear sel</button>
 <button class="btn" id="parkBtn" onclick="parkSel()" title="Park locks the selected lights at their level: nothing else (console, cues, Live) can change them until you unpark.">Park</button></div>
-<p class="tips">Tap lights to select them. Wheel over a fader for 1% steps, Shift+wheel for 10%. Full, Out and the swatches fade over the time beside them.</p></div>
+<p class="tips">Tap lights to select them. Levels you set here go in the programmer and stay over any look or cue until you <b>Clear</b> them (lights in it are marked P). <b>Edit</b> on a look puts it here live: change it, then <b>Update</b>. Wheel over a fader for 1% steps, Shift+wheel for 10%. Full, Out, Clear and the swatches fade over the time beside them.</p></div>
 <div class="pn"><div class="ph"><h2>Effects</h2><span class="sp"></span><button class="btn sm ghost" id="fxStopAll" onclick="fxStop('all')">Stop all</button></div>
 <div class="fields"><div style="grid-column:span 2"><label class="f">Effect</label><select id="fxType"><option value="breathe">Breathe</option><option value="chase">Chase</option><option value="rainbow">Rainbow</option><option value="flicker">Flicker</option><option value="strobe">Strobe</option></select></div>
 <div style="grid-column:span 2"><label class="f">On</label><select id="fxOn"></select></div>
@@ -192,7 +196,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div><label class="f">Spread %</label><input type="number" id="fxSpread" value="100" min="0" max="100"></div></div>
 <div class="acts"><button class="btn pri" onclick="fxStart()">Start</button></div>
 <div class="fxl" id="fxList"></div>
-<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear local</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
+<p class="tips">Effects move over the look: Size is how deep, Spread how far apart the lights are in the cycle (0 = all together). They run until stopped or <b>Clear all</b>, and don't play over a parked light. The bulbs take about 16 changes a second in all, so fast effects on many lights step.</p></div>
 </div>
 <div><div class="bar-h" id="groups"></div><div class="fxg" id="cards"></div><div id="noLights" class="pn empty" style="display:none">No lights yet. Pair some on the Lights tab.</div></div>
 </div></div>
@@ -245,51 +249,55 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 </div>
 
-<div class="tab" id="t-setup"><div class="cols">
-<div class="pn"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
-<div class="pn"><div class="ph"><h2>Appearance</h2></div>
+<div class="tab" id="t-setup"><div class="subnav" id="setupNav"><button data-s="nodes">Nodes</button><button data-s="network">Network</button><button data-s="output">Output</button><button data-s="security">Security</button><button data-s="system">System</button></div><div class="cols">
+<div class="pn" data-sec="nodes" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Health</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="8" class="empty">Looking for nodes...</td></tr></tbody></table></div>
+<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). <b>Add to cluster</b> brings a node into this node's cluster.</p></div>
+<div class="pn" data-sec="nodes"><div class="ph"><h2>Cluster</h2><span class="sp"></span><span id="clChip"></span></div><div id="clBody"></div>
+<p class="tips">Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output settings: a change on any one reaches the others within a few seconds, and any member's page controls every light. Each keeps its own name, network, passwords, inputs, sources and clock, so a change there can't cut another node off. They talk to each other directly over the Wi-Fi radio (encrypted with the cluster's key), so every member's Wi-Fi must be on the same channel. Add a node from the Nodes list. For now every member sends to every light itself.</p></div>
+<div class="pn" data-sec="nodes"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Appearance</h2></div>
 <label class="f">Accent</label><div class="accs" id="accents"></div>
 <label class="f">Background</label><span class="seg" id="bases"><button data-b="dark">Dark</button><button data-b="black">Black</button><button data-b="light">Light</button></span>
 <label class="f">Fader scroll</label><span class="seg" id="wheels"><button data-w="up">Wheel up raises</button><button data-w="flip">Wheel up lowers</button></span>
 <p class="tips">Saved in this browser. Fader scroll applies to every fader and encoder: one wheel step is 1%, Shift+wheel 10%.</p></div>
-<div class="pn"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Sources</h2></div><div class="tw" id="sources"></div>
 <label class="f">Local control priority (1-200)</label><div class="row"><input type="number" id="localPriority" min="1" max="200" style="width:100px"><button class="btn pri" onclick="saveCfg({localPriority:+$('localPriority').value})">Save</button></div>
 <p class="tips">Highest priority wins each light, sACN-style. Below the console's (usually 100) the node is a backup: the console takes over when it sends and hands back when it stops. Above, the node overrides it.</p></div>
-<div class="pn"><div class="ph"><h2>Input</h2></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Input</h2></div>
 <div class="fields" style="grid-template-columns:1fr 1fr"><div><label class="f">Universe</label><input id="universe" type="number" min="1" max="63999"></div><div><label class="f">First address</label><input id="startAddress" type="number" min="1" max="512"></div></div>
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="sacn"> sACN (E1.31)</label><label class="ck"><input type="checkbox" id="artnet"> Art-Net</label><label class="ck"><input type="checkbox" id="multicast"> sACN multicast (wired networks only)</label>
 <div class="row" style="margin-top:4px"><label class="ck grow" style="margin:0"><input type="checkbox" id="osc"> OSC on UDP port</label><input type="number" id="oscPort" min="1024" max="65535" style="width:100px"></div>
 <div class="acts"><button class="btn pri" onclick="saveInput()">Save</button></div>
 <p class="tips">OSC: <span class="num">/cue/go</span>, <span class="num">/cue/3/go</span>, <span class="num">/look/2/go</span>, <span class="num">/master 0.5</span>, <span class="num">/group/1/master 0.8</span>, <span class="num">/light/g1/dim 0.75</span>, <span class="num">/light/1/rgb 1 0 0</span>, <span class="num">/blackout 1</span>, <span class="num">/release</span>. Levels are 0-1 (floats) or 0-255 (ints). Saving input settings restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Clock</h2><span class="sp"></span><span class="faint small" id="clockNow"></span></div>
 <div class="fields"><div><label class="f">Time zone</label><select id="tzPick"></select></div><div><label class="f">POSIX TZ</label><input id="tz" maxlength="63"></div><div><label class="f">Time server</label><input id="ntp" maxlength="63"></div></div>
 <div class="acts"><button class="btn pri" onclick="saveClock()">Save</button></div>
 <p class="tips">The node sets its clock over the internet (NTP) for the schedule. Pick a time zone, or type a POSIX TZ string for one not listed.</p></div>
-<div class="pn"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
+<div class="pn" data-sec="output"><div class="ph"><h2>Output</h2><span class="sp"></span><b class="num" id="sendMsV"></b></div>
 <label class="f">Send time per command</label><div class="row"><input type="range" id="sendMs" min="20" max="100" step="5"><button class="btn pri" onclick="saveCfg({sendMs:+$('sendMs').value})">Save</button></div>
 <p class="tips">How long each command is broadcast: about 1000 / (time + 10) commands a second, shared by every light that's changing. Shorter is faster but bulbs miss more; 50 ms is the tested default.</p></div>
-<div class="pn"><div class="ph"><h2>Network</h2></div>
+<div class="pn" data-sec="network"><div class="ph"><h2>Network</h2></div>
 <label class="f">Node name (also <span id="mdns"></span>)</label><input type="text" id="name">
 <p class="tips">Built-in name: <b id="builtIn"></b>. It comes from the board and never changes, even after a factory reset, so it's the one to put on the label.</p>
 <label class="f">Wi-Fi network</label><div class="row"><select id="ssid" class="w grow"></select><button class="btn" onclick="scan()">Scan</button></div>
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
-<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button></div><p class="tips">Saving network settings restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>Security</h2></div>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><p class="tips">Saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself.</p></div>
+<div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
 <p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
-<div class="pn"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
-<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button></div><div class="prog" id="fwBar"><i></i></div>
-<p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself.</p></div>
-<div class="pn"><div class="ph"><h2>Backup and restore</h2></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
+<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
+<p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>Backup and restore</h2></div>
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
 <div class="acts"><button class="btn pri" onclick="backup()">Download backup</button></div>
 <label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
 <p class="tips">A backup holds settings, lights, looks and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
-<div class="pn"><div class="ph"><h2>System</h2></div>
+<div class="pn" data-sec="system"><div class="ph"><h2>System</h2></div>
 <div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
 <p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
 </div></div>
@@ -307,8 +315,10 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
  const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
-function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t}
-Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
+function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
+Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));
+function setupSec(x){if(!document.querySelector('#setupNav [data-s="'+x+'"]'))x='nodes';Q('#setupNav button').forEach(b=>b.classList.toggle('on',b.dataset.s==x));Q('#t-setup .pn[data-sec]').forEach(p=>p.style.display=p.dataset.sec==x?'':'none');localStorage.setupSec=x}
+Q('#setupNav button').forEach(b=>b.onclick=()=>setupSec(b.dataset.s));setupSec(localStorage.setupSec||'nodes');if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
 // One request in flight per control; only the newest value waits behind it, so values can't land
 // out of order and the rate follows what the node can take
 const q={};function push(k,fn){lastEdit=Date.now();if(q[k]){q[k].next=fn;return}q[k]={};run(k,fn)}
@@ -320,12 +330,22 @@ const hex=a=>'#'+a.map(x=>x.toString(16).padStart(2,'0')).join(''),unhex=h=>[1,3
 function lookColour(v){if(!v)return '#000';let[d,r,g,b,w]=v;if(!r&&!g&&!b){r=g=b=255;d=d*w/255}else{r+=(255-r)*w/255;g+=(255-g)*w/255;b+=(255-b)*w/255}
  const k=Math.max(.06,d/255);return 'rgb('+[r,g,b].map(x=>Math.round(x*k)).join(',')+')'}
 // ---- programmer ----
-const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White']],IX={dim:0,r:1,g:2,b:3,w:4};
-let prog=[0,0,0,0,0];
-$('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number" min="0"><span class="pm"><button class="btn sm" data-d="-1">&minus;</button><button class="btn sm" data-d="1">+</button></span></div>').join('');
-function showProg(){Q('.enc[data-c]').forEach(e=>{const v=prog[IX[e.dataset.c]];e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=toU(v)});
+const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White'],['ct','Colour temp'],['gm','Green / magenta']],IX={dim:0,r:1,g:2,b:3,w:4,ct:5,gm:6};
+let prog=[0,0,0,0,0,0,0];
+// Colour temperature and tint (Aputure): 0 = the light's own setting. ct 1-255 is 2000-10000 K,
+// gm 1-255 is -10..+10 (128 = none), as in the node's values.
+const ctK=v=>v?Math.round(2000+(v-1)*8000/254):0,kCt=k=>k?1+Math.round((Math.max(2000,Math.min(10000,k))-2000)*254/8000):0;
+const gmT=v=>v?Math.round((v-128)*10/127):0,tGm=t=>{t=Math.max(-10,Math.min(10,Math.round(t)));return Math.max(1,Math.min(255,128+Math.round(t*12.7)))};
+const isWhiteCh=c=>c=='ct'||c=='gm';
+function chText(c,v){return c=='ct'?(v?ctK(v):''):c=='gm'?(v?gmT(v):''):toU(v)}
+function chFrom(c,x){return c=='ct'?(x?kCt(x):0):c=='gm'?(x===''||x==null?0:tGm(x)):fromU(x)}
+// +/- and the wheel: 100 K (Shift 1000 K) for colour temperature, 1 step of tint, else 1% (10%)
+function chStep(c,v,d,coarse){if(c=='ct'){const k=(v?ctK(v):5600)+d*(coarse?1000:100);return kCt(k)}
+ if(c=='gm')return tGm((v?gmT(v):0)+d);const p=Math.max(0,Math.min(100,Math.round(v/2.55)+d*(coarse?10:1)));return Math.round(p*2.55)}
+$('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number"'+(isWhiteCh(c)?' placeholder="own" title="'+(c=='ct'?'Kelvin, 2000-10000. Blank: the light\'s own setting':'-10 (magenta) to +10 (green). Blank: none')+'"':' min="0"')+'><span class="pm"><button class="btn sm" data-d="-1">&minus;</button><button class="btn sm" data-d="1">+</button></span></div>').join('');
+function showProg(){Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c,v=prog[IX[c]]||0;e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');if(c=='ct'){n.min=2000;n.max=10000;n.step=100}else if(c=='gm'){n.min=-10;n.max=10}else n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=chText(c,v)});
  $('picker').value=hex([prog[1],prog[2],prog[3]])}
-function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel({[c]:v},0.1)}
+function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel(c=='ct'?{kelvin:ctK(v)}:c=='gm'?(v?{gm:gmT(v)}:{gm:0}):{[c]:v},0.1)}
 // One wheel rule for every fader (programmer, master, submasters): one tick is 1%, Shift+wheel
 // 10%. Wheel up raises it, wheel down lowers it (or the other way
 // round with Setup > Appearance > Fader scroll). Shift+wheel (coarse) arrives as a sideways
@@ -344,10 +364,9 @@ function wheelRange(r,ev,coarse){const d=wheelDir(ev);if(!d)return;const st=+r.s
  r.value=Math.max(+r.min,Math.min(+r.max,+r.value+d*(ev.shiftKey?coarse:st)));r.dispatchEvent(new Event('input'))}
 Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
  e.querySelector('[type=range]').oninput=ev=>setCh(c,+ev.target.value);
- e.querySelector('[type=number]').onchange=ev=>setCh(c,fromU(+ev.target.value));
- e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
- onWheel(e,ev=>{const d=wheelDir(ev);if(!d)return;
-  const p=Math.max(0,Math.min(100,Math.round(prog[IX[c]]/2.55)+d*(ev.shiftKey?10:1)));setCh(c,Math.round(p*2.55))})});
+ e.querySelector('[type=number]').onchange=ev=>setCh(c,chFrom(c,ev.target.value===''?'':+ev.target.value));
+ e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,isWhiteCh(c)?chStep(c,prog[IX[c]],+b.dataset.d,false):units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
+ onWheel(e,ev=>{const d=wheelDir(ev);if(!d)return;setCh(c,chStep(c,prog[IX[c]]||0,d,ev.shiftKey))})});
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
@@ -384,7 +403,7 @@ async function groupDelete(){const x=groups().find(y=>y.id==curGroup);if(!x||!aw
 // ask(title, text, {ok, danger}) -> true/false; askText(title, value, {text, ok, placeholder, max, confirmWord}) -> string or null
 function askBox(title,text,o){return new Promise(res=>{const d=$('ask'),i=$('askI'),ok=$('askOk'),x=$('askX');
  $('askT').textContent=title;x.textContent=text||'';x.style.display=text?'':'none';
- i.style.display=o.input?'':'none';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
+ i.style.display=o.input?'':'none';i.type=o.password?'password':'text';i.value=o.value||'';i.placeholder=o.placeholder||'';i.maxLength=o.max||32;
  ok.textContent=o.ok||'OK';ok.className='btn '+(o.danger?'bad':'pri');
  const chk=()=>ok.disabled=!!(o.confirmWord?i.value!==o.confirmWord:o.input&&!i.value.trim());i.oninput=chk;chk();
  d.returnValue='';d.onclose=()=>res(d.returnValue=='ok'?(o.input?i.value.trim():true):(o.input?null:false));
@@ -406,7 +425,9 @@ function loadProg(force){if(!st||(!force&&busy()))return;const ids=[...sel].filt
  $('selInfo').textContent=ids.length?ids.length+' SELECTED':'';
  Q('#prog input,#prog .enc button,#prog .sw button').forEach(e=>e.disabled=!ids.length);
  const all=ids.length&&ids.every(i=>lightById(i).parked);$('parkBtn').textContent=all?'Unpark':'Park';$('parkBtn').classList.toggle('on',ids.some(i=>lightById(i).parked));
- if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0]).slice();showProg()}}
+ // colour temperature and tint only for lights that have them
+ const white=ids.some(i=>lightById(i).type=='aputure');Q('.enc.ct,.enc.gm').forEach(e=>e.style.display=white?'':'none');
+ if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0,0,0]).slice();while(prog.length<7)prog.push(0);showProg()}}
 // ---- fixture tiles ----
 let cardIds='';
 const STN={console:'console',local:'local',park:'parked',identify:'identify'};
@@ -417,7 +438,7 @@ function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').sty
   '<div class="fx-f"><span class="inf"></span><button class="btn sm ghost" data-a="id" title="Flash it full white for 5 s">ID</button></div></div>').join('');
   Q('.fx').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}sel.has(id)?sel.delete(id):sel.add(id);selChanged()});selChanged()}
  for(const l of st.lights){const c=document.querySelector('.fx[data-id="'+l.id+'"]');if(!c)continue;
-  c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=stTag(l);c.classList.toggle('parked',!!l.parked);
+  c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=(l.prog?'<span class="chip warn" title="In the programmer">P</span> ':'')+stTag(l);c.classList.toggle('parked',!!l.parked);c.classList.toggle('inprog',!!l.prog);
   const v=l.out?l.out[0]:0;c.querySelector('.fx-v').innerHTML=(units=='dmx'?v:pct(v))+(units=='dmx'?'':'<small>%</small>');
   const col=lookColour(l.out);c.querySelector('.fx-c').style.cssText='background:'+col+';box-shadow:0 0 14px -2px '+(v?col:'transparent');
   c.querySelector('.inf').textContent='DMX '+l.address+'-'+l.last}}
@@ -440,10 +461,20 @@ const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?
 function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length?'':'none';
  $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
-function clearLocal(){api('/api/release').then(()=>{note('Local levels and effects cleared');tick()})}
+function clearLocal(){api('/api/release').then(()=>{note('Everything local cleared');tick()})}
+// ---- programmer: clear, edit a look, update ----
+function clearProg(onlySel){const ids=[...sel];if(onlySel&&!ids.length)return note('Select lights first');
+ api('/api/programmer/clear?fade='+pFade()+(onlySel?'&lights='+ids.join(','):'')).then(()=>{note(onlySel?'Cleared '+ids.length+' light'+(ids.length==1?'':'s'):'Programmer cleared');tick()})}
+async function editLook(id){const pr=st.programmer||{};if(pr.count&&!pr.editing&&!await ask('Edit "'+sceneName(id)+'"?','The programmer is cleared first and the look goes into it, live.',{ok:'Edit'}))return;
+ await api('/api/scene/'+id+'/edit?fade='+pFade());openTab('live');note('Editing "'+sceneName(id)+'": change the lights, then Update');tick()}
+function updateLook(){const pr=st.programmer||{};api('/api/programmer/update').then(()=>{note('Updated "'+(pr.editingName||'look')+'"');loadShow();tick()})}
+function cancelEdit(){api('/api/programmer/cancel?fade='+pFade()).then(()=>{note('Edit cancelled');tick()})}
+function renderProg(){const pr=st.programmer||{count:0,editing:0},b=$('progEdit');
+ $('progN').textContent=pr.count?pr.count+' in programmer':'';
+ b.style.display=pr.editing?'':'none';if(pr.editing)$('progEditN').textContent=pr.editingName||('Look '+pr.editing)}
 $('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
 onWheel($('master').closest('.enc'),ev=>wheelRange($('master'),ev,10));
-function renderLive(){renderCards();loadProg(false);renderSubs();renderFx();
+function renderLive(){renderCards();renderProg();loadProg(false);renderSubs();renderFx();
  if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
  const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
@@ -454,17 +485,27 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  else f.push('<span class="chip ok dot">'+(st.mode=='ethernet'?'Ethernet':'Wi-Fi')+'</span>');
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
- if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
+ if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
+ const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
+  else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
+  else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
+ $('flags').innerHTML=f.join('')}
+// In a cluster, another node runs the show: what's done here runs there, and the show changes
+// reach this node a moment later
+const viaLeader=()=>!!(st.cluster&&st.cluster.up&&st.cluster.role!='leader');
+function nextSceneId(){let id=1;while(show.scenes.some(x=>x.id==id))id++;return id}
+async function waitScene(id){for(let i=0;i<20;i++){const f=await (await fetch('/api/show')).json();if(f.scenes.some(x=>x.id==id))return f;await new Promise(r=>setTimeout(r,500))}throw new Error('The leader recorded it, but the show hasn\'t reached this node yet')}
 // ---- scenes ----
 async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
- '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with what is lit now">Update</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
+ '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
-function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded look '+j.id);loadShow()})}
-async function rerecord(id){if(await ask('Update "'+sceneName(id)+'"?','Replaces it with what is lit now.',{ok:'Update'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
+function record(){const b={name:$('recName').value.trim(),fade:+$('recFade').value};if(viaLeader())b.id=nextSceneId();
+ api('/api/scene/record',b).then(async j=>{$('recName').value='';const id=j.id||b.id;if(j.via)await waitScene(id).catch(e=>note(e.message));note('Recorded look '+id);loadShow()})}
+async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
 async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
@@ -493,7 +534,7 @@ function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'C
  '<td><input type="text" maxlength="32" data-i="'+i+'" data-f="name" value="'+esc(c.name)+'" placeholder="label"></td><td><select data-i="'+i+'" data-f="scene">'+opts(c.scene)+'</select></td>'+
  '<td>'+num(i,'fade',c.fade<0?'':c.fade)+'</td><td>'+num(i,'delay',c.delay)+'</td>'+
  '<td><div class="row" style="flex-wrap:nowrap"><input type="checkbox" data-i="'+i+'" data-f="follow"'+(c.follow?' checked':'')+'>'+num(i,'followWait',c.followWait,62)+'</div></td>'+
- '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
+ '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm ghost" onclick="moveCue('+i+',-1)" title="Move up">&uarr;</button><button class="btn sm ghost" onclick="moveCue('+i+',1)" title="Move down">&darr;</button><button class="btn sm" onclick="editLook('+c.scene+')" title="Edit this cue\'s look, live (cues using the same look change too)">Edit</button><button class="btn sm bad" onclick="CL().cues.splice('+i+',1);dirty(true);renderCues()">Delete</button></div></td></tr>').join('')
  :'<tr><td colspan="7" class="empty">No cues yet. Set the lights and tap Record cue.</td></tr>';markCue();renderSchedule()}
 // ---- schedule ----
 const DAYS=[[1,'M','Monday'],[2,'T','Tuesday'],[3,'W','Wednesday'],[4,'T','Thursday'],[5,'F','Friday'],[6,'S','Saturday'],[0,'S','Sunday']];
@@ -506,7 +547,7 @@ function renderSchedule(){if(!show)return;const ev=show.schedule||(show.schedule
   else if(e.do=='cue')t=sel(i,'list',lists,e.list)+' cue <input type="number" min="1" max="100" style="width:58px" data-e="'+i+'" data-f="cue" value="'+(e.cue||1)+'">';
   return '<tr><td><input type="checkbox" data-e="'+i+'" data-f="on"'+(e.on!==false?' checked':'')+'></td><td><input type="time" data-e="'+i+'" data-f="time" value="'+e.time+'"></td>'+
   '<td><span class="grp" style="flex-wrap:nowrap;gap:3px">'+DAYS.map(([d,l,n])=>'<button class="btn sm'+(e.days>>d&1?' on':'')+'" style="min-width:28px;padding:0 6px" data-e="'+i+'" data-d="'+d+'" title="'+n+'">'+l+'</button>').join('')+'</span></td>'+
-  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear local']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
+  '<td>'+sel(i,'do',[['look','Recall look'],['go','GO cue list'],['cue','Go to cue'],['release','Clear all']],e.do)+'</td><td><div class="row" style="flex-wrap:nowrap">'+t+'</div></td>'+
   '<td><input type="text" maxlength="32" placeholder="label" data-e="'+i+'" data-f="name" value="'+esc(e.name||'')+'"></td>'+
   '<td><button class="btn sm bad" onclick="show.schedule.splice('+i+',1);dirty(true);renderSchedule()">Delete</button></td></tr>'}).join('')
   :'<tr><td colspan="7" class="empty">Nothing scheduled.</td></tr>'}
@@ -522,7 +563,8 @@ function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[
 $('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
 async function recordCue(){const n=CL().cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
- const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
+ const b={name,fade:+$('recFade').value||2};if(viaLeader())b.id=nextSceneId();
+ const j=await api('/api/scene/record',b),id=j.id||b.id,fresh=j.via?await waitScene(id):await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:id,name,fade:-1,delay:0,follow:false,followWait:0});
  api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
 function addCue(){if(!show.scenes.length)return note('Record a look first');CL().cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
 function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
@@ -548,13 +590,14 @@ async function pairAputure(){if(!await ask('Pair an Aputure light?',"Reset the l
 function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
  $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
  $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
- const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const cl=st.cluster,nodes=cl?[{id:cl.self,name:st.name}].concat(cl.members.map(m=>({id:m.id,name:m.name}))):[];
+ const key=JSON.stringify([st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin,l.sentBy,l.personality]),nodes,cfg&&cfg.fixtures.map(f=>f.sentBy)]);if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
  const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='aputure').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
-  '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
+  '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span><select title="DMX channels: 5 = intensity, red, green, blue, white; 4 = no intensity; 1 = intensity only; 7 = 5 plus colour temperature and green/magenta" onchange="editLight('+l.id+',{personality:this.value})">'+[['5ch','5 ch'],['4ch','4 ch'],['1ch','1 ch'],['7ch','7 ch +CT G/M']].map(([v,t])=>'<option value="'+v+'"'+((l.personality||'5ch')==v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select>'+
    (l.type=='aputure'?'<input type="number" min="2000" max="10000" step="100" style="width:84px" title="Colour temperature for white (K)" value="'+l.kelvin+'" onchange="editLight('+l.id+',{kelvin:+this.value})"><span class="faint small">K</span>':'')+'</div></td>'+
-  '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+'</td>'+
+  '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+(cl?sentBySel(l,nodes):'')+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs, or add an Aputure light.</td></tr>'}
 // Find lights: flash each light in turn and ask for its name
@@ -563,6 +606,13 @@ async function findLights(){const ls=st.lights.slice();if(!ls.length)return note
   const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
   await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
  lightsKey='';note('Find lights done');tick()}
+// Which node of the cluster sends to the light: the leader (whichever node that is), or one
+// near it. If that node is gone, the leader does.
+function sentBySel(l,nodes){const f=(cfg&&cfg.fixtures||[]).find(x=>x.id==l.id)||{},want=f.sentBy||'',now=l.sentBy||'';
+ const name=id=>(nodes.find(n=>n.id==id)||{}).name||id;
+ return '<div class="row" style="flex-wrap:nowrap;margin-top:4px"><span class="faint small">Sent by</span><select onchange="editLight('+l.id+',{sentBy:this.value})" title="The node that sends to this light. Pick one near it; if it goes, the leader takes over."><option value=""'+(want?'':' selected')+'>Leader</option>'+
+  nodes.map(n=>'<option value="'+n.id+'"'+(n.id==want?' selected':'')+'>'+esc(n.name)+'</option>').join('')+(want&&!nodes.some(n=>n.id==want)?'<option value="'+want+'" selected>'+esc(want)+' (not heard)</option>':'')+'</select>'+
+  (now&&want&&now!=want?'<span class="chip warn" title="'+esc(name(want))+' isn\'t heard: the leader sends to it">by '+esc(name(now))+'</span>':'')+'</div>'}
 function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
 async function forget(id){const ap=(st.lights.find(l=>l.id==id)||{}).type=='aputure';
  if(!await ask('Remove light '+id+'?',ap?"The node resets the light's Bluetooth, so it can pair again here or in the Sidus app.":'The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
@@ -607,6 +657,19 @@ $('tzPick').onchange=()=>{if($('tzPick').value)$('tz').value=$('tzPick').value};
 $('tz').oninput=()=>{$('tzPick').value=TZ.some(t=>t[0]==$('tz').value)?$('tz').value:''};
 function saveClock(){saveCfg({tz:$('tz').value.trim(),ntp:$('ntp').value.trim()})}
 function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('startAddress').value,sacn:$('sacn').checked,artnet:$('artnet').checked,multicast:$('multicast').checked,osc:$('osc').checked,oscPort:+$('oscPort').value})}
+// Moves every cluster member to the Wi-Fi chosen here, this node last. Each goes back to its old
+// network by itself if it can't join the new one in 90 s.
+async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wifiPass').value;if(!c)return;if(!ssid)return note('Choose a Wi-Fi network');
+ let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
+ const ms=d.nodes.filter(n=>n.cluster==c.name);
+ if(!await ask('Move all '+(ms.length+1)+' members of '+c.name+' to '+ssid+'?','Each node restarts onto '+ssid+(pass?'':' (no password: an open network)')+'. One that can\'t join it within 90 s goes back to its current network by itself, so a wrong password can\'t strand it. This node goes last; reconnect to it on the new network afterwards.',{ok:'Move all'}))return;
+ const body=JSON.stringify({ssid,pass});let auth=null,moved=[],failed=[];
+ for(let i=0;i<ms.length;i++){const n=ms[i];let r,j={};
+  try{r=await fetch('http://'+n.ip+'/api/wifi/try',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},auth?{Authorization:auth}:{}),body});j=await r.json().catch(()=>({}))}catch(e){failed.push(n.name+" (didn't answer)");continue}
+  if(r.status==401||r.status==403){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this change only.',password:true,max:64});if(pw==null){failed.push(n.name+' (skipped)');continue}auth='Basic '+btoa('admin:'+pw);i--;continue}
+  r.ok?moved.push(n.name):failed.push(n.name+' ('+(j.error||r.status)+')')}
+ if(failed.length&&!await ask('Not every member took it','Moving: '+(moved.join(', ')||'none')+'. Not moved: '+failed.join(', ')+'. Move this node too?',{ok:'Move this node'}))return;
+ api('/api/wifi/try',{ssid,pass}).then(()=>note('Moving to '+ssid+': reconnect to '+st.name+'.local on it in a minute'))}
 function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
@@ -619,6 +682,77 @@ async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose
  x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
  x.onerror=()=>note('Upload failed');x.open('POST','/api/update');x.send(fd)}
+// ---- Nodes ----
+function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</span>';if(n.mode!='wifi')return '<span class="faint small">'+esc(n.mode)+'</span>';
+ const r=n.rssi;return '<span class="chip '+(r>=-60?'ok':r>=-72?'warn':'bad')+'">'+r+' dBm</span>'}
+// Memory and the last restart: a crash or a stuck node is flagged (its own page has the report)
+const BADRESTART={'crash':1,'stuck (watchdog)':1,'power dip':1};
+function nodeHealth(n){if(!n.heapKB)return '<span class="faint small">-</span>';const low=n.heapMinKB<20||n.heapKB<20;
+ return '<span class="chip '+(n.heapKB<20?'bad':low?'warn':'ok')+'" title="Free memory now · lowest since it started">'+n.heapKB+' KB · low '+n.heapMinKB+'</span>'+
+  (n.restart?'<div class="small '+(BADRESTART[n.restart]?'bad':'faint')+'">'+(BADRESTART[n.restart]?'restarted: ':'')+esc(n.restart)+(n.crashes?' · '+n.crashes+' crash'+(n.crashes==1?'':'es'):'')+'</div>':'')}
+function upFor(s){return s<120?s+' s':s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' d'}
+async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return}
+ const all=[{...d.self,me:true},...d.nodes];$('nodesInfo').textContent=all.length+' node'+(all.length==1?'':'s');
+ $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':' <span class="chip">standalone</span>')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
+  '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
+  '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td>'+nodeHealth(n)+'</td><td class="num">'+n.lights+'</td>'+
+  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
+setInterval(loadNodes,5000);
+// ---- Update all nodes: one at a time, this node last ----
+let fwAuth=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function fwAllMsg(t,bad){const b=$('fwAll');b.style.display='block';b.textContent=t;b.style.borderColor=bad?'var(--bad)':''}
+function sendFw(base,f,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);
+ x.upload.onprogress=e=>onp(e.loaded/e.total);x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
+ x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);x.send(fd)})}
+// Waits for a node to restart and end its trial (its health check). Returns what went wrong, or ''.
+async function waitHealthy(base,name){await sleep(8000);const until=Date.now()+240000;let back=false;
+ while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();
+   if(s.rolledBack)return 'went back to its old firmware';if(s.uptimeS<240){back=true;if(!s.updateTrial)return ''}}catch(e){}
+  fwAllMsg(name+': '+(back?'restarted, checking it runs properly...':'restarting...'));await sleep(3000)}
+ return "didn't come back within 4 minutes"}
+async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');
+ let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
+ const me=d.self,same=d.nodes.filter(n=>n.board==me.board),skip=d.nodes.filter(n=>n.board!=me.board),total=same.length+1;
+ if(!await ask('Update all '+total+' node'+(total==1?'':'s')+'?','One at a time, each installs '+f.name+', restarts and must pass its 1-minute health check before the next one starts (about 1.5 minutes a node). This node goes last. Lights hold their look while their node restarts.'+
+   (skip.length?' Skipped, built for a different board: '+skip.map(n=>n.name).join(', ')+'.':''),{ok:'Update all'}))return;
+ for(let i=0;i<same.length;i++){const n=same[i],base='http://'+n.ip,step=' ('+(i+1)+' of '+total+')';let r;
+  try{r=await sendFw(base,f,p=>fwAllMsg('Sending to '+n.name+step+': '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
+  if(r.status==401||r.status==403){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});
+   if(pw==null)return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);fwAuth='Basic '+btoa('admin:'+pw);i--;continue}
+  if(r.status!=200)return fwAllMsg('Stopped: '+n.name+': '+(r.j.error||'error '+r.status)+'. It and the rest are unchanged.',true);
+  const bad=await waitHealthy(base,n.name+step);if(bad)return fwAllMsg('Stopped: '+n.name+' '+bad+'. The rest are unchanged.',true)}
+ let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
+ if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
+ fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');setTimeout(()=>location.reload(),15000)}
+// ---- Cluster ----
+let clSig='';
+function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
+ $('clChip').innerHTML=!c?'':!c.up?'<span class="chip bad">link down</span>':c.synced?'<span class="chip ok">in step</span>':'<span class="chip warn">syncing</span>';
+ let h;if(!c)h='<p class="faint small">This node isn\'t in a cluster.</p><label class="f">New cluster</label><div class="row"><input id="clName" maxlength="32" placeholder="e.g. main-stage"><button class="btn pri" onclick="clusterCreate()">Create</button></div>';
+ else{const nm=id=>id==c.self?esc(st.name)+' (this node)':esc((c.members.find(m=>m.id==id)||{}).name||id);
+  h='<div class="kv"><b>Name</b><span>'+esc(c.name)+'</span><b>Channel</b><span>'+c.channel+(c.wifiChannel!=c.channel?' <span class="chip warn">Wi-Fi is on '+c.wifiChannel+'</span>':'')+'</span><b>Leader</b><span>'+nm(c.leader)+'</span><b>Version</b><span class="num">'+c.version+'</span></div>'+
+   '<div class="tw"><table><thead><tr><th>Member</th><th>Priority</th><th>Version</th><th>Up</th><th>Heard</th></tr></thead><tbody>'+
+   '<tr><td><b>'+esc(st.name)+'</b> <span class="chip acc">this node</span></td><td class="num">'+c.priority+'</td><td class="num">'+c.version+'</td><td class="num small">'+upFor(st.uptimeS||0)+'</td><td></td></tr>'+
+   c.members.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td class="num">'+m.priority+'</td><td class="num">'+m.version+(m.version!=c.version?' <span class="chip warn">behind</span>':'')+'</td><td class="num small">'+upFor(m.uptimeS)+'</td><td class="num small">'+m.ageS+' s ago</td></tr>').join('')+
+   (c.members.length?'':'<tr><td colspan="5" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+
+   '<label class="f">This node\'s priority</label><div class="row"><input id="clPri" type="number" min="0" max="255" value="'+c.priority+'" style="width:90px"><button class="btn" onclick="clusterPriority()">Set</button><span class="sp"></span><button class="btn bad" onclick="clusterLeave()">Leave cluster</button></div>'+
+   '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'}
+ if(h==clSig||b.contains(document.activeElement)&&document.activeElement.tagName=='INPUT')return;clSig=h;b.innerHTML=h}
+async function clusterCreate(){const n=($('clName').value||'').trim();if(!n)return note('Name the cluster first');
+ try{await api('/api/cluster/create',{name:n});note('Cluster '+n+' made. Add nodes from the Nodes list.')}catch(e){}}
+async function clusterPriority(){const v=+$('clPri').value;if(!(v>=0&&v<=255))return note('Priority: 0-255');try{await saveCfg({clusterPriority:v})}catch(e){}}
+async function clusterLeave(){if(!await ask('Leave cluster '+st.cluster.name+'?','This node keeps its current lights, looks and settings but stops sharing them. The other members carry on without it.',{ok:'Leave',danger:true}))return;
+ try{await api('/api/cluster/leave');note('Left the cluster')}catch(e){}}
+async function addToCluster(ip,name){const c=st.cluster;if(!c)return;
+ if(!await ask('Add '+name+' to cluster '+c.name+'?',name+"'s own lights, groups, looks, cue lists, schedule and input settings are replaced by the cluster's. Its name, Wi-Fi and passwords stay as they are.",{ok:'Add to cluster',danger:true}))return;
+ let inv;try{const r=await fetch('/api/cluster/invite',{cache:'no-store'});inv=await r.json();if(!r.ok)return note(inv.error||'Error '+r.status)}catch(e){return note("Couldn't read this node's cluster key")}
+ let auth=null;for(;;){let r,j={};
+  try{r=await fetch('http://'+ip+'/api/cluster/join',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},auth?{Authorization:auth}:{}),body:JSON.stringify(inv)});j=await r.json().catch(()=>({}))}
+  catch(e){return note(name+" didn't answer")}
+  if(r.status==401||r.status==403){const pw=await askText(name+' needs the admin password','',{text:'Used to add it to the cluster, not saved.',password:true,max:64});if(pw==null)return;auth='Basic '+btoa('admin:'+pw);continue}
+  if(!r.ok)return note(name+': '+(j.error||'error '+r.status));
+  note(name+' joined'+(j.restart?' and is restarting':'')+'. It takes the cluster\'s settings within a few seconds.');setTimeout(loadNodes,3000);return}}
 async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('Backup password: at least 6 characters');
  const j=await api('/api/backup',{password:pw}),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));
  a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
@@ -628,10 +762,12 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
-function renderSetup(){$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){renderCluster();$('clWifiBtn').style.display=st.cluster?'':'none';{const w=st.wifiTrial,b=$('wifiTrial');b.style.display=w&&w.state!='joined'?'block':'none';if(w)b.textContent=w.state=='trying'?'Trying '+w.ssid+'...':w.state=='reverted'?"Couldn't join "+w.ssid+': back on the previous network.':''}$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
-  '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB</span>';
+  '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span'+(st.memoryLow?' class="bad"':'')+'>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB · biggest block '+Math.round((st.heapBlock||0)/1024)+' KB'+(st.memoryLow?' · low':'')+'</span>'+
+  '<b>Last restart</b><span'+(st.crashed?' class="bad"':'')+'>'+esc(st.restart||'')+(st.crashes?' · '+st.crashes+' crash'+(st.crashes==1?'':'es')+' so far':'')+'</span>'+
+  (st.lastCrash?'<b>Last crash</b><span class="small" style="word-break:break-all">'+esc(st.lastCrash)+'</span>':'');
  const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, looks, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
  $('sources').innerHTML='<table><thead><tr><th>Source</th><th>Type</th><th>Priority</th><th>Lights</th></tr></thead><tbody>'+(st.sources.length?st.sources.map(s=>'<tr><td>'+esc(con(s)?s.name:K[s.kind])+'</td><td class="faint">'+(con(s)?K[s.kind]:'node')+'</td><td class="num">'+s.priority+'</td><td class="num">'+s.lights+'</td></tr>').join(''):'<tr><td colspan="4" class="empty">Nothing is sending.</td></tr>')+'</tbody></table>'}
 // ---- changelog, Ocelot style ----

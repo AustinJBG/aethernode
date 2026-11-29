@@ -1,0 +1,73 @@
+// The cluster link on the ESP32 (see aether/cluster.h): ESP-NOW broadcasts on the Wi-Fi channel,
+// sealed with AES-CCM and the cluster key; the frame counter and the shared data's version kept
+// in NVS; and the glue that keeps this node's shared settings and show the same as the other
+// members'. The shared data is "<length of the settings JSON>\n<settings JSON><show JSON>".
+#pragma once
+
+#include <functional>
+#include <string>
+
+#include "aether/cluster.h"
+#include "aether/config.h"
+#include "aether/hal.h"
+#include "aether/node_core.h"
+#include "aether/playback.h"
+
+namespace aether {
+namespace cluster_link {
+
+struct Hooks {
+  NodeConfig *cfg;
+  Show *show;
+  const Clock *clock;
+  LogSink *log;
+  // Another member's settings and show were applied over ours: rebuild, save. `inputs` = the
+  // network inputs changed (universe, sACN, Art-Net, OSC), so the listeners must restart.
+  std::function<void(bool inputs)> applied;
+  // Our Sidus address moved (another member had it): rebuild, save
+  std::function<void()> sidusMoved;
+  // Release 2: the show runs on the leader
+  NodeCore *node;
+  Playback *playback;
+  std::function<uint32_t()> ip;  // this node's IPv4 (first octet in the top byte), 0 = none
+  // Leader: run a member's command (see sendControl), return an HTTP code
+  std::function<int(const std::string &cmd)> control;
+  // The last leader's master and blackout, taken over when this node becomes the leader
+  std::function<void(uint8_t master, bool blackout)> setMaster;
+};
+
+void begin(const Hooks &h);
+// After a cluster field, the name or the priority changed (create, join, leave, a settings edit)
+void reconfigure();
+// Made a new cluster here: our settings and show become its first version
+void created();
+// Joined a cluster: take the others' settings and show (ours are replaced on the first sync)
+void joined();
+void loop();
+
+const cluster::Core &core();
+// The channel the Wi-Fi is on now (a new cluster uses it)
+uint8_t wifiChannel();
+// This node's ID on the link (its Wi-Fi MAC)
+uint64_t selfId();
+
+// ---- release 2: the leader runs the show ----
+// Another node leads: control here (the page, Companion, OSC) goes to it, over the link
+bool forwardControl();
+// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. False if it's
+// too long for a frame (cluster::kMaxControl) or there's no leader to send it to.
+bool sendControl(const std::string &cmd);
+// "leader", "member", "starting" (listening before it may lead) or "" (not in a cluster)
+const char *role();
+// The node that sends to this light now (0 = not in a cluster)
+uint64_t ownerOf(uint8_t lightId);
+// Member: what the leader's show is doing, for this node's page. False when this node leads,
+// isn't in a cluster, or hasn't heard the leader yet.
+bool liveValue(uint8_t lightId, FixtureValues &out);
+bool liveState(cluster::ShowState &out);
+// Member: the leader's look for a light (before the masters), what the page edits from
+bool liveLook(uint8_t lightId, FixtureValues &out);
+uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
+
+}  // namespace cluster_link
+}  // namespace aether

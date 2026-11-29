@@ -6,6 +6,9 @@ secrets.h
 .env
 .env.*
 
+# --- Claude Code (worktrees, local settings) ---
+.claude/
+
 # --- PlatformIO ---
 .pio/
 .pioenvs/

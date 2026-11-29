@@ -7,6 +7,7 @@ uint8_t footprint(Personality p) {
     case Personality::Ch5: return 5;
     case Personality::Ch4: return 4;
     case Personality::Ch1: return 1;
+    case Personality::Ch7: return 7;
   }
   return 5;
 }
@@ -78,6 +79,9 @@ bool Patch::decode(size_t i, const uint8_t *slots, size_t slotCount, FixtureValu
     case Personality::Ch1:
       out = f.fixedColor;
       out.dim = c[0];
+      break;
+    case Personality::Ch7:
+      out.dim = c[0], out.r = c[1], out.g = c[2], out.b = c[3], out.w = c[4], out.ct = c[5], out.gm = c[6];
       break;
   }
   out.dim = applyCurve(f.curve, f.minLevel, out.dim);

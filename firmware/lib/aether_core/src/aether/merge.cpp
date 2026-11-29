@@ -18,9 +18,7 @@ SourceId SourceId::fixed(uint8_t tag) {
   return s;
 }
 
-static bool sameValues(const FixtureValues &a, const FixtureValues &b) {
-  return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
-}
+static bool sameValues(const FixtureValues &a, const FixtureValues &b) { return a == b; }
 
 static uint8_t lerp8(uint8_t a, uint8_t b, uint32_t t, uint32_t total) {
   return static_cast<uint8_t>(a + (static_cast<int32_t>(b) - a) * static_cast<int32_t>(t) / static_cast<int32_t>(total));
@@ -230,6 +228,9 @@ bool Merger::tick() {
           m.g = lerp8(o.fadeFrom.g, target.g, t, cfg_.crossfadeMs);
           m.b = lerp8(o.fadeFrom.b, target.b, t, cfg_.crossfadeMs);
           m.w = lerp8(o.fadeFrom.w, target.w, t, cfg_.crossfadeMs);
+          const float tf = static_cast<float>(t) / static_cast<float>(cfg_.crossfadeMs);
+          m.ct = fadeWhite(o.fadeFrom.ct, target.ct, tf);
+          m.gm = fadeWhite(o.fadeFrom.gm, target.gm, tf);
         }
       }
       o.merged = m;

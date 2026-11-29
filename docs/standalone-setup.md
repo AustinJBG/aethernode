@@ -4,6 +4,58 @@ How to set up an AetherNode, pair lights and drive them from Onyx with no comput
 the node. Built ahead of Phase 1's results (branch `standalone-node`): own-key pairing still has
 to be proven on a real bulb.
 
+## 0. Flashing a board
+
+Each release comes in two files per board (`esp32dev` is the USB ESP32 DevKit, `wt32-eth01` the
+Ethernet board):
+
+| File | For |
+| --- | --- |
+| `aethernode-<version>-<board>.bin` | A new or reused board, over USB. The full image, flashed at 0x0 |
+| `aethernode-<version>-<board>-ota.bin` | Updating a node that's already running, over Wi-Fi |
+
+A USB install starts the node fresh: its Wi-Fi, passwords, lights and mesh key are erased. To move
+a node's setup onto the new firmware, download a backup first (section 5) and restore it after, or
+update over Wi-Fi instead, which keeps everything.
+
+**Web installer** (Chrome or Edge on a computer): open https://austinjbg.github.io/aethernode/.
+
+1. Pick the board.
+2. Plug it in over USB. A WT32-ETH01 has no USB: wire a 3.3 V USB-serial adapter (TX to RX, RX to
+   TX, GND, power) and connect IO0 to GND before powering it. If no port appears, install the USB
+   driver for the board's chip (CP210x or CH340).
+3. Click **Install**, pick the port, then **Install AetherNode**. About a minute. If it can't
+   connect, hold **BOOT** while you click Install.
+4. Unplug it (WT32-ETH01: take IO0 off GND) and power it up: it starts its own Wi-Fi, so carry on
+   with section 1.
+
+**Script** (no Chrome, or offline): download the full image and `flash.ps1` or `flash.py` from the
+GitHub release, install Python and esptool (`py -m pip install "esptool>=4.7,<5"`), find the port
+(Windows: Device Manager > Ports), then:
+
+```powershell
+.\flash.ps1 .\aethernode-0.17.0-esp32dev.bin COM5
+```
+
+or `python flash.py aethernode-0.17.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
+(`--erase`) wipes the whole flash first, looks and cues included. Both refuse the `-ota` file.
+
+**Over Wi-Fi:** easiest is **Setup > System > Updates > Check for updates**, then **Install**:
+the node downloads the newest release itself (section 5). Or, on **Setup > System > Firmware**,
+choose the `-ota.bin` file and tap **Update** (or **Update all nodes**, section 5). From a
+terminal or script:
+
+```powershell
+curl.exe -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
+```
+
+Add `-u admin:<password>` once the node has an admin password. A file built for the other board
+is the wrong one: pick the file for the node's board.
+
+**Mesh key.** Release images carry no mesh key. Aputure lights don't need one; for BR Mesh bulbs,
+restore a backup from a node that has the key, or type `newkey` on the USB console (115200 baud)
+to make one.
+
 ## 1. First power-up
 
 A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight away.
@@ -49,9 +101,16 @@ sequence: see the bulb's manual).
 2. Keep it within a few metres of the node and tap **Lights > + Aputure light**. The node finds
    it, pairs it to its own network (not the Sidus app's) and sets it up, in up to about 30 seconds.
    The bulbs pause meanwhile.
-3. It's added as the next light, with 5 channels like a bulb. White (or equal red, green and blue)
-   goes out in CCT mode at the light's colour temperature, set in the K box next to **White from**;
-   a colour goes out in HSI mode.
+3. It's added as the next light, with 5 channels like a bulb. White goes out in CCT mode: the
+   White fader is its level (equal red, green and blue count as white too). A colour goes out in
+   HSI mode, with White paling it. Intensity with no colour and no white is dark, as on any RGBW
+   light.
+
+With an Aputure light selected, Live also has **Colour temp** (2000-10000 K) and **Green /
+magenta** (-10 to +10). Blank means the light's own setting: the K box next to **White from**,
+no tint. Looks, cues and fades keep them. From a console, pick **7 ch** in the light's DMX column:
+intensity, red, green, blue, white, colour temperature (1-255 = 2000-10000 K, 0 = the light's
+own) and green/magenta (128 = none). Companion: `/api/fixture/2?w=255&kelvin=3200&gm=-2`.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
@@ -73,8 +132,15 @@ one phone shows on every other page at once. If that port is blocked, pages poll
     (Onyx or another sACN/Art-Net source), **local** (set here, or by a look or cue), **parked**,
     or **idle** (nothing is controlling it, so it holds its last look).
   - **Grand master** and **Blackout** act on everything, after the merge, parks included.
-  - **Clear local** forgets every level set here and stops the cue list. Lights go back to the
-    console if it's sending, or hold their look.
+  - Levels set here go in the **programmer** and stay over any look or cue until you clear them
+    (lights in it are marked **P**), so recalling a look changes only the lights the programmer
+    doesn't hold. **Clear** empties the programmer and **Clear sel** just the selected lights: each
+    fades (over the time beside them) back to the look or cue under it, or out if there's none.
+  - **Edit** on a look (or on a cue, for its look) clears the programmer and puts the look in it,
+    live. Change the lights, then **Update** stores the programmer in the look (lights you added
+    join it) or **Cancel** drops the changes. A look used by several cues changes in all of them.
+  - **Clear all** (under the master) clears the programmer, looks and cue lists, effects and parks.
+    Lights go back to the console if it's sending, or hold their look.
   - **Park** locks the selected lights at their level: nothing else (console, cues, Live) can
     change them until you unpark. While a light is parked the encoders change its parked level.
     Park only matters when something else is also trying to control the light: on a node with no
@@ -91,13 +157,13 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
   size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
   shape whatever the lights are already doing (Rainbow sets the colour), but not parked lights or
-  a light being identified. **Clear local** stops them all.
+  a light being identified. **Clear all** stops them all.
 - **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
 - **Looks** (called scenes before 0.5.0): set the lights (in Live, or from Onyx) and tap
-  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Update**
-  records over it; **At power-up** makes it the look the node starts with after a power cut. The
+  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Edit**
+  changes it live (see above); **Re-record** replaces it with everything lit now; **At power-up** makes it the look the node starts with after a power cut. The
   dots show each light's colour in the look.
 - **Cues:** the cue list. Each cue recalls a look, with a label, fade, delay and optional follow
   (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
@@ -108,10 +174,10 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   house-lights list and a show list can run side by side. When two lists set the same light, the
   last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
 - **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
-  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear local. For
+  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear all. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
   its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
-  access; set the time zone under **Setup > Clock** (a list of common ones, or any POSIX TZ
+  access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
   string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
   with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
@@ -121,7 +187,7 @@ one phone shows on every other page at once. If that port is blocked, pages poll
 (1100), Park (1000), the console (its sACN priority, usually 100; Art-Net counts as 100) and
 local control (Live, looks, cues: 50 by default). So out of the box the node is a backup: as
 soon as Onyx sends, Onyx is in control, and when it stops, control comes back to local, with a
-1 s crossfade. To make the node override the console instead, raise **Setup > Sources > Local
+1 s crossfade. To make the node override the console instead, raise **Setup > Network > Sources > Local
 control priority** above the console's. The Sources table shows everything sending right now.
 
 **White.** The bulbs are in colour mode or white mode, never both: a command carrying colour and
@@ -159,6 +225,12 @@ Looks and cues are stored on the board and survive a restart.
 - **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it. If the new
   firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
   previous firmware by itself. Lights hold their look while it restarts.
+- **Updates:** **Check for updates** asks the update feed for the newest firmware and shows its
+  version and notes; **Install** downloads it straight to the node (no file to upload), checks its
+  size and sha256 against the feed and restarts into it, on the same trial as an upload. Tick
+  **Check once a day** and the node looks by itself and shows "v… is out" at the top of the page;
+  it never installs on its own. The feed address (**Update feed**, an `https://` address; empty =
+  never look) is shared by a cluster. The node needs internet access for this.
 - **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
   the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
   password. Keep a backup of every node, and the password.
@@ -170,6 +242,55 @@ Looks and cues are stored on the board and survive a restart.
 
 Updates, backups, restores and factory reset need the admin password once one is set (the API
 token isn't enough).
+
+**More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
+firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to
+its page. To update them all, choose the firmware file and tap **Update all nodes**: they go one
+at a time, each restarting and passing its 1-minute health check before the next, with the node
+you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
+the run stops at the first node that fails. If the nodes have an admin password it asks for it.
+In a cluster, the leader's **Setup > System > Updates** offers **Install on every member** once a
+newer firmware is out: each member downloads it from the feed itself (the right one for its
+board), one at a time with the same health check, and the leader goes last.
+
+**Clusters.** Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output
+settings, so a change on any one of them reaches the others within a few seconds (the newest
+change wins), and any member's page controls every light. Each keeps its own name, network,
+passwords, inputs (universe, sACN/Art-Net/OSC), sources and clock, so a change there can't cut
+another node off. Every member must still be on the same Wi-Fi network: to move the cluster to
+another one, pick it (and its password) in **Setup > Network** on any member and tap **Use on every
+member**. Each node restarts onto it, this one last; one that can't join it within 90 s goes back
+to its old network by itself.
+
+1. On one node, **Setup > Nodes > Cluster**: type a name and tap **Create**. Its lights and show
+   become the cluster's.
+2. In its Nodes list, tap **Add to cluster** next to each other node. That node's own lights and
+   show are replaced by the cluster's (it asks first, and for that node's admin password if it has
+   one).
+3. The Cluster panel lists the members, the leader and whether they're all in step. The leader is
+   the node with the lowest priority number; with equal numbers, the one up longest (so a node that
+   restarts doesn't take over again), then the lowest ID. **Leave cluster** keeps the node's current
+   lights and show but stops sharing.
+
+The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
+cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
+(on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
+cluster's channel.
+
+**The leader runs the show.** It works out every light's level (looks, cues, the programmer,
+effects, masters and any console) and tells the other members, so the whole cluster shows one look.
+Each light is sent by one node: the leader, or the node picked under **Lights > Sent by** (pick one
+near the light). If that node goes, the leader sends to the light instead.
+
+On any member, the page, Companion and OSC control the whole show. What you do there goes to the
+leader over the cluster's own link, not the Wi-Fi network, and is sent again until the leader
+confirms it, so it keeps working with no router at all. The header shows **Leader** on the leader
+and **Show on <name>** on the others. sACN or Art-Net that reaches a member is passed on to the
+leader too.
+
+If the leader goes (power, range), the next one carries on from the look it had a moment before,
+with the cue lists where they were. The schedule runs on the leader only. Every member must run the
+same firmware version: 0.15.0 doesn't talk to older nodes over the cluster link.
 
 ## 6. Companion
 
@@ -188,7 +309,9 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
-| Clear local | `.../api/release` |
+| Clear the programmer | `.../api/programmer/clear?fade=1` (`&lights=1,2,g3` for some) |
+| Edit look 3 / update / cancel | `.../api/scene/3/edit`, `.../api/programmer/update`, `.../api/programmer/cancel` |
+| Clear all | `.../api/release` |
 | Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
 Each look's number is shown under its name in the Looks tab. Once an admin
@@ -196,7 +319,7 @@ password is set, add `&token=...` (or `?token=...`) with the API token from **Se
 
 ### OSC
 
-The node also listens for OSC on UDP port 8000 (**Setup > Input** turns it off or changes the
+The node also listens for OSC on UDP port 8000 (**Setup > Network > Input** turns it off or changes the
 port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can send it.
 
 | Address | Does |
@@ -251,4 +374,4 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
 secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
-`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear local).
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear all).

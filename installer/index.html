@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AetherNode installer</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<!-- ESP Web Tools (Apache-2.0, https://github.com/esphome/esp-web-tools): flashes over Web Serial -->
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #1b1e23; --muted: #5d6470;
+          --line: #d9dde3; --accent: #2f6fde; --warn: #9a5b00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101215; --card: #1a1d22; --fg: #e8eaed; --muted: #9aa1ab; --line: #2c3037;
+            --accent: #6d9cf0; --warn: #e0a54a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 48px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+  header img { width: 48px; height: 48px; }
+  h1 { font-size: 26px; margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .ver { color: var(--muted); margin: 0 0 24px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 18px 20px; margin-bottom: 16px; }
+  .boards { display: grid; gap: 10px; }
+  .boards label { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px;
+                  border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .boards label:has(input:checked) { border-color: var(--accent); }
+  .boards input { margin-top: 5px; accent-color: var(--accent); }
+  .boards small { display: block; color: var(--muted); }
+  .install { margin-top: 16px; }
+  esp-web-install-button button[slot="activate"] { font: inherit; font-weight: 600; color: #fff;
+    background: var(--accent); border: 0; border-radius: 8px; padding: 10px 22px; cursor: pointer; }
+  .warn { color: var(--warn); }
+  ol { margin: 0; padding-left: 22px; }
+  li + li { margin-top: 6px; }
+  code { font-size: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+         padding: 1px 5px; overflow-wrap: anywhere; }
+  .files a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="logo.svg" alt=""><h1>AetherNode installer</h1></header>
+  <p class="ver">Firmware <span id="ver">…</span>. Works in Chrome or Edge on a computer.</p>
+
+  <section>
+    <h2>1. Pick the board</h2>
+    <div class="boards">
+      <label><input type="radio" name="board" value="esp32dev" checked>
+        <span><b>ESP32 DevKit</b><small>The USB board. Plug it straight into the computer.</small></span></label>
+      <label><input type="radio" name="board" value="wt32-eth01">
+        <span><b>WT32-ETH01</b><small>The Ethernet board. It has no USB: use a 3.3 V USB-serial adapter
+          (TX to RX, RX to TX, GND, 5 V or 3.3 V) and connect IO0 to GND before powering it up.</small></span></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Install</h2>
+    <ol>
+      <li>Plug the board in over USB. If no port shows up, install the USB driver for its chip
+        (CP210x or CH340, printed on the chip next to the USB socket).</li>
+      <li>Click <b>Install</b>, pick the board's port (usually <i>CP2102</i>, <i>CH340</i> or
+        <i>USB Serial</i>), then <b>Install AetherNode</b>.</li>
+      <li>Wait for it to finish (about a minute). If it can't connect, hold the board's <b>BOOT</b>
+        button while you click Install.</li>
+    </ol>
+    <p class="warn">Installing over USB starts the node fresh: its Wi-Fi, passwords, lights and mesh
+      key are erased. To keep them, download a backup first (Setup &gt; Firmware), or update over
+      Wi-Fi instead (below).</p>
+    <div class="install">
+      <esp-web-install-button id="btn" manifest="firmware/esp32dev/manifest.json">
+        <button slot="activate">Install</button>
+        <span slot="unsupported" class="warn">This browser can't reach USB ports. Open this page in
+          Chrome or Edge on a computer (not a phone).</span>
+        <span slot="not-allowed" class="warn">The page must be opened over https.</span>
+      </esp-web-install-button>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Set up Wi-Fi</h2>
+    <ol>
+      <li>Unplug the board (and on the WT32-ETH01, take IO0 off GND), then power it from any USB
+        supply.</li>
+      <li>On a phone, join the Wi-Fi network <b>aethernode-xxxx</b>. Password: <b>aethernode</b>.</li>
+      <li>The setup page opens by itself (or browse to <b>http://192.168.4.1</b>). Under
+        <b>Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
+        <b>Save and restart</b>. Then find it at <b>http://aethernode-xxxx.local</b>.</li>
+    </ol>
+    <p class="muted">The WT32-ETH01 also joins a wired network by itself: plug in Ethernet. Set an
+      admin password under Setup &gt; Security before the node goes on a shared network.</p>
+  </section>
+
+  <section>
+    <h2>Updating a node that's already running</h2>
+    <p>No USB needed, and it keeps everything on the node. Download the update file for its board,
+      then on the node's page go to <b>Setup &gt; Firmware</b>, choose the file and tap
+      <b>Update</b> (or <b>Update all nodes</b>). From a terminal:</p>
+    <p><code>curl -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
+    <p class="muted">Add <code>-u admin:&lt;password&gt;</code> once the node has an admin password.</p>
+    <p class="files">Files for <b id="fboard">ESP32 DevKit</b>:
+      <a id="fota" href="firmware/esp32dev/aethernode-esp32dev-ota.bin" download>Wi-Fi update file</a> ·
+      <a id="ffull" href="firmware/esp32dev/aethernode-esp32dev.bin" download>full USB image</a>
+      (for <code>flash.ps1</code> / <code>flash.py</code>, flashed at 0x0).</p>
+  </section>
+</main>
+<script>
+  const names = { 'esp32dev': 'ESP32 DevKit', 'wt32-eth01': 'WT32-ETH01' };
+  const btn = document.getElementById('btn');
+  function pick(env) {
+    btn.manifest = 'firmware/' + env + '/manifest.json';
+    btn.setAttribute('manifest', btn.manifest);
+    document.getElementById('fboard').textContent = names[env];
+    document.getElementById('fota').href = 'firmware/' + env + '/aethernode-' + env + '-ota.bin';
+    document.getElementById('ffull').href = 'firmware/' + env + '/aethernode-' + env + '.bin';
+  }
+  for (const r of document.querySelectorAll('input[name=board]')) {
+    r.addEventListener('change', () => r.checked && pick(r.value));
+    if (r.checked) pick(r.value);
+  }
+  fetch('version.json').then(r => r.json())
+    .then(v => { document.getElementById('ver').textContent = v.version + (v.stage ? ' ' + v.stage : ''); })
+    .catch(() => { document.getElementById('ver').textContent = '(not built yet)'; });
+</script>
+</body>
+</html>

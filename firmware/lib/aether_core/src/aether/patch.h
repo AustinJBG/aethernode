@@ -14,6 +14,7 @@ enum class Personality : uint8_t {
   Ch5,  // Dim, R, G, B, W (default)
   Ch4,  // R, G, B, W; level comes from the colour values
   Ch1,  // Dim only, colour fixed in the patch
+  Ch7,  // Dim, R, G, B, W, colour temperature, green/magenta (Aputure: see FixtureValues)
 };
 
 enum class DimmerCurve : uint8_t { Linear, Square, SCurve };

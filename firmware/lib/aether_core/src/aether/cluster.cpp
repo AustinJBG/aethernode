@@ -1,0 +1,465 @@
+#include "cluster.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace aether {
+namespace cluster {
+
+namespace {
+
+void put16(uint8_t *p, uint16_t v) {
+  p[0] = v >> 8;
+  p[1] = v & 0xFF;
+}
+void put32(uint8_t *p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = static_cast<uint8_t>(v >> (24 - 8 * i));
+}
+void put48(uint8_t *p, uint64_t v) {
+  for (int i = 0; i < 6; i++) p[i] = static_cast<uint8_t>(v >> (40 - 8 * i));
+}
+uint16_t get16(const uint8_t *p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }
+uint32_t get32(const uint8_t *p) {
+  return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) | (p[2] << 8) | p[3];
+}
+uint64_t get48(const uint8_t *p) {
+  uint64_t v = 0;
+  for (int i = 0; i < 6; i++) v = (v << 8) | p[i];
+  return v;
+}
+
+void putVersion(uint8_t *p, const Version &v) {
+  put32(p, v.counter);
+  put48(p + 4, v.origin);
+}
+Version getVersion(const uint8_t *p) {
+  Version v;
+  v.counter = get32(p);
+  v.origin = get48(p + 4);
+  return v;
+}
+
+void makeNonce(uint8_t n[13], uint64_t src, uint32_t counter, uint8_t type) {
+  put48(n, src);
+  put32(n + 6, counter);
+  n[10] = type;
+  n[11] = n[12] = 0;
+}
+
+size_t chunkCount(size_t total) { return total ? (total + kChunkData - 1) / kChunkData : 1; }
+
+}  // namespace
+
+uint64_t macId(const uint8_t mac[6]) { return get48(mac); }
+void idMac(uint64_t id, uint8_t mac[6]) { put48(mac, id); }
+
+uint32_t hash(const std::string &s) {
+  uint32_t h = 2166136261u;
+  for (unsigned char c : s) {
+    h ^= c;
+    h *= 16777619u;
+  }
+  return h;
+}
+
+void Core::setSelf(uint64_t id, const std::string &name, uint8_t priority, uint16_t sidusAddr) {
+  self_.id = id;
+  self_.name = name.substr(0, 32);
+  self_.priority = priority;
+  self_.sidusAddr = sidusAddr;
+}
+
+void Core::setActive(bool on) {
+  if (on == active_) return;
+  active_ = on;
+  members_.clear();
+  seen_.clear();
+  rxCount_ = rxHave_ = 0;
+  rxVersion_ = Version();
+  passesLeft_ = 0;
+  lastHelloMs_ = 0;
+}
+
+void Core::setShared(const Version &v, const std::string &blob) {
+  version_ = v;
+  blob_ = blob;
+}
+
+void Core::localChange(const std::string &blob) {
+  uint32_t top = version_.counter;
+  for (const Member &m : members_) top = std::max(top, m.version.counter);
+  version_.counter = top + 1;
+  version_.origin = self_.id;
+  blob_ = blob;
+  sendIndex_ = 0;
+  passesLeft_ = 2;  // twice: broadcasts aren't acknowledged
+  lastHelloMs_ = 0;  // tell everyone now
+}
+
+bool Core::takeReceived(Version &v, std::string &blob) {
+  if (!received_) return false;
+  received_ = false;
+  v = receivedVersion_;
+  blob.swap(receivedBlob_);
+  receivedBlob_.clear();
+  return true;
+}
+
+bool Core::sendFrame(Type t, const uint8_t *body, size_t n) {
+  if (n > kMaxBody) return false;
+  uint8_t f[kMaxFrame];
+  f[0] = kMagic0;
+  f[1] = kMagic1;
+  f[2] = kFormat;
+  f[3] = static_cast<uint8_t>(t);
+  const uint32_t c = counter_++;
+  put32(f + 4, c);
+  uint8_t nonce[13];
+  makeNonce(nonce, self_.id, c, f[3]);
+  if (!crypto_.seal(nonce, body, n, f + kHeader)) return false;
+  out_++;
+  return radio_.send(f, kHeader + n + kTag);
+}
+
+// Hello: ID (6), priority, Sidus address (2), version (10), uptime (4), IPv4 (4), OSC port (2),
+// name length, name
+constexpr size_t kHelloHead = 30;
+
+void Core::sendHello() {
+  uint8_t b[kHelloHead + 32];
+  put48(b, self_.id);
+  b[6] = self_.priority;
+  put16(b + 7, self_.sidusAddr);
+  putVersion(b + 9, version_);
+  put32(b + 19, clock_.millis() / 1000);
+  put32(b + 23, self_.ip);
+  put16(b + 27, self_.oscPort);
+  const size_t nl = std::min<size_t>(self_.name.size(), 32);
+  b[29] = static_cast<uint8_t>(nl);
+  memcpy(b + kHelloHead, self_.name.data(), nl);
+  sendFrame(Type::Hello, b, kHelloHead + nl);
+}
+
+Member *Core::member(uint64_t id) {
+  for (Member &m : members_)
+    if (m.id == id) return &m;
+  return nullptr;
+}
+
+const Member *Core::member(uint64_t id) const {
+  for (const Member &m : members_)
+    if (m.id == id) return &m;
+  return nullptr;
+}
+
+bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
+  if (!active_ || n > kMaxOutputEntries) return false;
+  uint8_t b[kMaxBody];
+  b[0] = snapshot ? 1 : 0;
+  b[1] = static_cast<uint8_t>(n);
+  for (size_t i = 0; i < n; i++) {
+    uint8_t *e = b + kOutputHead + i * kOutputEntry;
+    e[0] = v[i].lightId, e[1] = v[i].v.dim, e[2] = v[i].v.r, e[3] = v[i].v.g, e[4] = v[i].v.b, e[5] = v[i].v.w;
+    e[6] = v[i].v.ct, e[7] = v[i].v.gm;
+  }
+  return sendFrame(Type::Output, b, kOutputHead + n * kOutputEntry);
+}
+
+// State: cues (2 each), master, flags (1 = blackout), programmer count, editing (2)
+constexpr size_t kStateLen = 2 * kMaxLists + 5;
+
+bool Core::sendState(const ShowState &s) {
+  if (!active_) return false;
+  uint8_t b[kStateLen];
+  for (size_t i = 0; i < kMaxLists; i++) put16(b + 2 * i, static_cast<uint16_t>(s.cues[i]));
+  uint8_t *p = b + 2 * kMaxLists;
+  p[0] = s.master;
+  p[1] = s.blackout ? 1 : 0;
+  p[2] = s.programmer;
+  put16(p + 3, s.editing);
+  return sendFrame(Type::State, b, sizeof(b));
+}
+
+bool Core::sendControl(const std::string &cmd) {
+  if (!active_ || isLeader() || cmd.size() > kMaxControl) return false;
+  if (pending_.size() >= 16) pending_.erase(pending_.begin()), ctlLost_++;
+  PendingControl p;
+  p.seq = ++ctlSeq_;
+  p.cmd = cmd;
+  pending_.push_back(p);
+  sendControlFrame(pending_.back());
+  return true;
+}
+
+void Core::sendControlFrame(PendingControl &p) {
+  uint8_t b[kMaxBody];
+  put48(b, leader());  // whoever leads now (it may have changed since the first try)
+  put16(b + 6, p.seq);
+  memcpy(b + kControlHead, p.cmd.data(), p.cmd.size());
+  sendFrame(Type::Control, b, kControlHead + p.cmd.size());
+  p.tries++;
+  p.atMs = clock_.millis();
+}
+
+void Core::handleControl(uint64_t from, const uint8_t *b, size_t n) {
+  if (n < kControlHead || get48(b) != self_.id || !member(from) || !isLeader() || !onControl) return;
+  const uint16_t seq = get16(b + 6);
+  int16_t code = 0;
+  for (const DoneControl &d : done_)
+    if (d.from == from && d.seq == seq && d.code) code = d.code;  // done already: the answer was lost
+  if (!code) {
+    code = static_cast<int16_t>(onControl(from, std::string(reinterpret_cast<const char *>(b + kControlHead), n - kControlHead)));
+    if (!code) code = 200;
+    done_[doneNext_] = DoneControl{from, seq, code};
+    doneNext_ = (doneNext_ + 1) % (sizeof(done_) / sizeof(done_[0]));
+  }
+  uint8_t a[10];
+  put48(a, from);
+  put16(a + 6, seq);
+  put16(a + 8, static_cast<uint16_t>(code));
+  sendFrame(Type::Ack, a, sizeof(a));
+}
+
+bool Core::sendInput(const InputMsg &m) {
+  if (!active_) return false;
+  const size_t nl = std::min(m.name.size(), kInputName);
+  if (kInputHead + nl + m.n > kMaxBody) return false;
+  uint8_t b[kMaxBody];
+  b[0] = m.tag, b[1] = m.kind, b[2] = m.priority;
+  put16(b + 3, m.offset);
+  put16(b + 5, m.total);
+  b[7] = static_cast<uint8_t>(nl);
+  memcpy(b + kInputHead, m.name.data(), nl);
+  if (m.n) memcpy(b + kInputHead + nl, m.slots, m.n);
+  return sendFrame(Type::Input, b, kInputHead + nl + m.n);
+}
+
+void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
+  if (!active_ || n < kHeader + kTag || f[0] != kMagic0 || f[1] != kMagic1 || f[2] != kFormat) return;
+  const uint64_t from = macId(src);
+  if (from == self_.id) return;
+  const uint32_t c = get32(f + 4);
+  uint8_t nonce[13], body[kMaxBody];
+  makeNonce(nonce, from, c, f[3]);
+  const size_t bn = n - kHeader - kTag;
+  if (!crypto_.open(nonce, f + kHeader, n - kHeader, body)) {
+    rejected_++;  // another cluster, or damaged
+    return;
+  }
+  // Replays: each sender's counter only goes up
+  auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen &s) { return s.id == from; });
+  if (it != seen_.end()) {
+    if (c <= it->counter) {
+      rejected_++;
+      return;
+    }
+    it->counter = c;
+  } else {
+    if (seen_.size() >= 4 * kMaxMembers) seen_.erase(seen_.begin());
+    seen_.push_back({from, c});
+  }
+  in_++;
+  switch (static_cast<Type>(f[3])) {
+    case Type::Hello: handleHello(from, body, bn, rssi); break;
+    case Type::Chunk: handleChunk(body, bn); break;
+    case Type::Request: handleRequest(from, body, bn); break;
+    case Type::Output:
+      // only the leader's, and from a member we know (so a node can't lead before it's heard)
+      if (bn >= kOutputHead && member(from) && onOutput) {
+        const size_t cnt = std::min<size_t>(body[1], (bn - kOutputHead) / kOutputEntry);
+        LightValue v[kMaxOutputEntries];
+        for (size_t i = 0; i < cnt; i++) {
+          const uint8_t *e = body + kOutputHead + i * kOutputEntry;
+          v[i].lightId = e[0];
+          v[i].v.dim = e[1], v[i].v.r = e[2], v[i].v.g = e[3], v[i].v.b = e[4], v[i].v.w = e[5];
+          v[i].v.ct = e[6], v[i].v.gm = e[7];
+        }
+        onOutput(from == leader(), body[0] & 1, v, cnt);
+      }
+      break;
+    case Type::State:
+      if (bn >= kStateLen && member(from) && onState) {
+        ShowState s;
+        for (size_t i = 0; i < kMaxLists; i++) s.cues[i] = static_cast<int16_t>(get16(body + 2 * i));
+        const uint8_t *p = body + 2 * kMaxLists;
+        s.master = p[0];
+        s.blackout = p[1] & 1;
+        s.programmer = p[2];
+        s.editing = get16(p + 3);
+        onState(from == leader(), s);
+      }
+      break;
+    case Type::Control: handleControl(from, body, bn); break;
+    case Type::Ack:
+      if (bn >= 10 && get48(body) == self_.id) {
+        const uint16_t seq = get16(body + 6);
+        pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+                                      [&](const PendingControl &p) { return p.seq == seq; }),
+                       pending_.end());
+      }
+      break;
+    case Type::Input:
+      if (bn >= kInputHead && bn >= kInputHead + body[7] && body[7] <= kInputName && member(from) && isLeader() && onInput) {
+        InputMsg m;
+        m.from = from;
+        m.tag = body[0], m.kind = body[1], m.priority = body[2];
+        m.offset = get16(body + 3);
+        m.total = get16(body + 5);
+        m.name.assign(reinterpret_cast<const char *>(body + kInputHead), body[7]);
+        m.slots = body + kInputHead + body[7];
+        m.n = bn - kInputHead - body[7];
+        if (m.total <= 512 && m.offset + m.n <= m.total) onInput(m);
+      }
+      break;
+  }
+}
+
+void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
+  if (n < kHelloHead || get48(b) != from || n < kHelloHead + b[29]) return;
+  Member *m = member(from);
+  if (!m) {
+    if (members_.size() >= kMaxMembers) return;
+    members_.push_back(Member());
+    m = &members_.back();
+    m->id = from;
+  }
+  m->priority = b[6];
+  m->sidusAddr = get16(b + 7);
+  m->version = getVersion(b + 9);
+  m->uptimeS = get32(b + 19);
+  m->bootMs = clock_.millis() - m->uptimeS * 1000;
+  m->ip = get32(b + 23);
+  m->oscPort = get16(b + 27);
+  m->name.assign(reinterpret_cast<const char *>(b + kHelloHead), b[29]);
+  m->rssi = rssi;
+  m->lastSeenMs = clock_.millis();
+  // They have newer shared data: ask for it (unless it's already on its way)
+  const uint32_t now = clock_.millis();
+  const bool coming = rxVersion_ == m->version && rxCount_ && rxHave_ < rxCount_ && now - lastRequestMs_ < 3000;
+  if (version_ < m->version && !coming && !(received_ && receivedVersion_ == m->version) &&
+      (now - lastRequestMs_ >= 2000 || !lastRequestMs_)) {
+    lastRequestMs_ = now ? now : 1;
+    uint8_t r[10];
+    putVersion(r, m->version);
+    sendFrame(Type::Request, r, sizeof(r));
+  }
+}
+
+void Core::handleRequest(uint64_t from, const uint8_t *b, size_t n) {
+  (void)from;
+  if (n < 10 || (blob_.empty() && version_.counter == 0)) return;
+  const Version want = getVersion(b);
+  if (want != version_) return;
+  // The node that made it answers; if it's gone, the leader does
+  const bool originHere = version_.origin == self_.id;
+  const bool originGone = !originHere && !member(version_.origin);
+  if (!originHere && !(originGone && isLeader())) return;
+  const uint32_t now = clock_.millis();
+  if (passesLeft_ && now - lastServeMs_ < 1500) return;  // already sending it
+  lastServeMs_ = now;
+  if (!passesLeft_) sendIndex_ = 0;
+  passesLeft_ = std::max<uint8_t>(passesLeft_, 1);
+}
+
+void Core::handleChunk(const uint8_t *b, size_t n) {
+  if (n < kChunkHead) return;
+  const Version v = getVersion(b);
+  const uint32_t total = get32(b + 10);
+  const uint16_t index = get16(b + 14), count = get16(b + 16);
+  if (!(version_ < v) || total > kMaxBlob || count != chunkCount(total) || index >= count) return;
+  if (received_ && receivedVersion_ == v) return;
+  if (rxVersion_ != v || rxCount_ != count) {
+    if (rxVersion_ != v && rxCount_ && v < rxVersion_) return;  // an older one than we're collecting
+    rxVersion_ = v;
+    rx_.assign(total, '\0');
+    rxGot_.assign(count, false);
+    rxCount_ = count;
+    rxHave_ = 0;
+  }
+  const size_t off = static_cast<size_t>(index) * kChunkData;
+  const size_t len = std::min<size_t>(kChunkData, total - off);
+  if (n != kChunkHead + len || rxGot_[index]) return;
+  memcpy(&rx_[off], b + kChunkHead, len);
+  rxGot_[index] = true;
+  if (++rxHave_ < rxCount_) return;
+  received_ = true;
+  receivedVersion_ = v;
+  receivedBlob_ = rx_;
+}
+
+void Core::tick() {
+  if (!active_) return;
+  const uint32_t now = clock_.millis();
+  members_.erase(std::remove_if(members_.begin(), members_.end(),
+                                [&](const Member &m) { return now - m.lastSeenMs > kMemberTimeoutMs; }),
+                 members_.end());
+  if (!lastHelloMs_ || now - lastHelloMs_ >= kHelloMs) {
+    lastHelloMs_ = now ? now : 1;
+    sendHello();
+  }
+  // Commands for the leader it hasn't answered yet
+  for (size_t i = 0; i < pending_.size();) {
+    PendingControl &p = pending_[i];
+    if (now - p.atMs < kControlRetryMs) {
+      i++;
+    } else if (p.tries >= kControlTries || isLeader()) {
+      pending_.erase(pending_.begin() + static_cast<long>(i));
+      ctlLost_++;
+    } else {
+      sendControlFrame(p);
+      i++;
+    }
+  }
+  // The shared data goes out a chunk at a time, paced so the link stays light
+  if (passesLeft_ && now - lastChunkMs_ >= 8) {
+    lastChunkMs_ = now;
+    const size_t count = chunkCount(blob_.size());
+    const size_t off = sendIndex_ * kChunkData;
+    const size_t len = std::min<size_t>(kChunkData, blob_.size() - std::min(off, blob_.size()));
+    uint8_t c[kMaxBody];
+    putVersion(c, version_);
+    put32(c + 10, static_cast<uint32_t>(blob_.size()));
+    put16(c + 14, static_cast<uint16_t>(sendIndex_));
+    put16(c + 16, static_cast<uint16_t>(count));
+    c[18] = c[19] = 0;
+    if (len) memcpy(c + kChunkHead, blob_.data() + off, len);
+    sendFrame(Type::Chunk, c, kChunkHead + len);
+    if (++sendIndex_ >= count) {
+      sendIndex_ = 0;
+      passesLeft_--;
+    }
+  }
+}
+
+uint64_t Core::leader() const {
+  // Our own start is 0 on our clock
+  const Member *best = nullptr;
+  auto boot = [](const Member *m) { return m ? m->bootMs : 0u; };
+  auto id = [&](const Member *m) { return m ? m->id : self_.id; };
+  auto prio = [&](const Member *m) { return m ? m->priority : self_.priority; };
+  auto better = [&](const Member *a, const Member *b) {  // a leads rather than b
+    if (prio(a) != prio(b)) return prio(a) < prio(b);
+    const int32_t d = static_cast<int32_t>(boot(a) - boot(b));
+    if (d <= -static_cast<int32_t>(kSameBootMs)) return true;  // a started well before b
+    if (d >= static_cast<int32_t>(kSameBootMs)) return false;
+    return id(a) < id(b);
+  };
+  for (const Member &m : members_)
+    if (better(&m, best)) best = &m;
+  return id(best);
+}
+
+bool Core::synced() const {
+  for (const Member &m : members_)
+    if (m.version != version_) return false;
+  return true;
+}
+
+bool Core::sidusClash() const {
+  for (const Member &m : members_)
+    if (m.sidusAddr == self_.sidusAddr && m.id < self_.id) return true;
+  return false;
+}
+
+}  // namespace cluster
+}  // namespace aether

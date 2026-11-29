@@ -399,8 +399,83 @@ void test_master_and_park() {
   TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
 }
 
+void test_programmer_over_looks_clear_edit_update() {
+  Rig r;
+  r.scene(1, 0, fv(100, 255, 0, 0), fv(100, 0, 0, 255));
+  r.pb.setLight(1, fv(255, 0, 255, 0));  // programmer: light 1 green
+  r.pb.goScene(1, 0);                    // the look plays under it
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);  // the programmer wins
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);  // the look shows where the programmer isn't
+  TEST_ASSERT_TRUE(r.pb.inProgrammer(1));
+  TEST_ASSERT_EQUAL(1, r.pb.programmerCount());
+  // clear over 1 s: back to the look
+  r.pb.clearProgrammer(1000);
+  TEST_ASSERT_FALSE(r.pb.inProgrammer(1));
+  r.run(500);
+  TEST_ASSERT_INT_WITHIN(20, 128, r.drv.last(1)->r);
+  r.run(600);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(100, r.drv.last(1)->dim);
+  // a light with no look under it fades out when cleared, and nothing holds it after
+  Rig q;
+  q.pb.setLight(2, fv(200, 0, 0, 0, 255));
+  q.run(20);
+  q.pb.clearProgrammer(std::vector<uint8_t>{2}, 0);
+  q.run(20);
+  TEST_ASSERT_FALSE(q.pb.controls(2));
+  // edit: the look goes into the programmer, live; change it and update
+  TEST_ASSERT_TRUE(r.pb.editScene(1));
+  TEST_ASSERT_EQUAL(1, r.pb.editing());
+  TEST_ASSERT_EQUAL(2, r.pb.programmerCount());
+  r.pb.setLight(2, fv(50, 0, 255, 0));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->g);
+  TEST_ASSERT_TRUE(r.pb.updateScene());
+  TEST_ASSERT_EQUAL(0, r.pb.editing());
+  TEST_ASSERT_EQUAL(0, r.pb.programmerCount());
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->g);  // nothing changed on stage
+  TEST_ASSERT_EQUAL(50, r.drv.last(2)->dim);
+  const Scene *sc = findScene(r.show, 1);
+  TEST_ASSERT_EQUAL(50, sc->lights[1].v.dim);  // stored in the look
+  TEST_ASSERT_EQUAL(255, sc->lights[0].v.r);   // untouched light kept
+  // cancel drops the changes; update with nothing being edited fails
+  r.pb.editScene(1);
+  r.pb.setLight(1, fv(0, 0, 0, 0));
+  r.pb.cancelEdit();
+  TEST_ASSERT_EQUAL(0, r.pb.editing());
+  TEST_ASSERT_EQUAL(255, findScene(r.show, 1)->lights[0].v.r);
+  TEST_ASSERT_FALSE(r.pb.updateScene());
+  TEST_ASSERT_FALSE(r.pb.editScene(99));
+}
+
+// A look's colour temperature and tint survive the show JSON; older 6-value lights still load
+static void test_show_json_ct_gm() {
+  Show s;
+  Scene sc;
+  sc.id = 1;
+  sc.name = "warm";
+  SceneLight a, b;
+  a.lightId = 1, a.v.dim = 200, a.v.w = 255, a.v.ct = 40, a.v.gm = 100;
+  b.lightId = 2, b.v.dim = 10, b.v.r = 255;
+  sc.lights.push_back(a);
+  sc.lights.push_back(b);
+  s.scenes.push_back(sc);
+  const std::string j = showToJson(s);
+  TEST_ASSERT_TRUE(j.find("[1,200,0,0,0,255,40,100]") != std::string::npos);
+  TEST_ASSERT_TRUE(j.find("[2,10,255,0,0,0]") != std::string::npos);
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(j, back, err), err.c_str());
+  TEST_ASSERT_TRUE(back.scenes[0].lights[0].v == a.v);
+  TEST_ASSERT_TRUE(back.scenes[0].lights[1].v == b.v);
+  TEST_ASSERT_FALSE(showFromJson("{\"scenes\":[{\"id\":1,\"lights\":[[1,2,3,4,5,6,7]]}]}", back, err));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_show_json_ct_gm);
   RUN_TEST(test_show_json_round_trip_and_checks);
   RUN_TEST(test_live_value_drives_light);
   RUN_TEST(test_scene_fades);
@@ -412,5 +487,6 @@ int main(int, char **) {
   RUN_TEST(test_record_captures_output);
   RUN_TEST(test_delete_scene_removes_its_cues);
   RUN_TEST(test_master_and_park);
+  RUN_TEST(test_programmer_over_looks_clear_edit_update);
   return UNITY_END();
 }

@@ -66,14 +66,12 @@ bool render(const FixtureValues &v, uint16_t kelvin, bool rgbOnly, uint8_t out[k
     return static_cast<uint16_t>(x ? x : 1);
   };
   const bool noColour = !v.r && !v.g && !v.b;
-  if (noColour && !v.w) {  // a dimmer with no colour: white at full
-    if (rgbOnly) hsi(out, 0, 0, scale(255));
-    else cct(out, kelvin, scale(255));
-    return true;
-  }
-  if (!rgbOnly && (noColour || (v.r == v.g && v.g == v.b))) {
+  if (noColour && !v.w) return false;  // nothing lit
+  const uint16_t k = v.ct ? ctKelvin(v.ct) : kelvin;
+  if (noColour || (v.r == v.g && v.g == v.b)) {  // white: W, or equal R, G and B, add up
     const unsigned level = std::min(255u, static_cast<unsigned>(v.r) + v.w);
-    cct(out, kelvin, scale(level));
+    if (rgbOnly) hsi(out, 0, 0, scale(level));
+    else cct(out, k, scale(level), gmTint(v.gm));
     return true;
   }
   // A colour (W lifts all three, which pales it), as hue, saturation and intensity

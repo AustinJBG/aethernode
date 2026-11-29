@@ -1,0 +1,166 @@
+#include "diag.h"
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <esp_attr.h>
+#include <esp_core_dump.h>
+#include <esp_heap_caps.h>
+#include <esp_system.h>
+
+#include <cstdio>
+#include <cstring>
+
+#include "aether/version.h"
+
+namespace diag {
+namespace {
+
+constexpr uint32_t kMagic = 0xAE7D1A60;
+
+// Survives a crash or a watchdog restart (not a power cut)
+struct Kept {
+  uint32_t magic;
+  uint32_t upS;         // uptime, updated every second
+  uint32_t failSize;    // the last allocation that failed
+  uint32_t failFree;    // free memory then
+  uint32_t failBlock;   // the biggest block then
+  uint32_t failUpS;
+  uint32_t fails;
+  char failFn[24];
+};
+RTC_NOINIT_ATTR Kept g_kept;
+
+Kept g_atBoot;  // what was kept when this boot started
+bool g_keptValid = false;
+const char *g_restart = "power on";
+bool g_crashed = false;
+std::string g_lastCrash;
+uint32_t g_crashes = 0;
+volatile uint32_t g_fails = 0;
+bool g_lowSaid = false;
+
+// Runs inside the allocator: no allocating, no logging
+void IRAM_ATTR onAllocFailed(size_t size, uint32_t caps, const char *fn) {
+  (void)caps;
+  g_fails++;
+  if (g_kept.magic != kMagic) return;
+  g_kept.failSize = static_cast<uint32_t>(size);
+  g_kept.failFree = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_8BIT));
+  g_kept.failBlock = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  g_kept.failUpS = g_kept.upS;
+  g_kept.fails++;
+  size_t i = 0;
+  if (fn)
+    for (; fn[i] && i < sizeof(g_kept.failFn) - 1; i++) g_kept.failFn[i] = fn[i];
+  g_kept.failFn[i] = 0;
+}
+
+std::string duration(uint32_t s) {
+  char b[32];
+  if (s < 120) snprintf(b, sizeof(b), "%u s", (unsigned)s);
+  else if (s < 7200) snprintf(b, sizeof(b), "%u min", (unsigned)(s / 60));
+  else snprintf(b, sizeof(b), "%u h %u min", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+  return b;
+}
+
+// The crash report: what happened, where, and the call chain to decode against the build
+std::string report(esp_reset_reason_t why) {
+  std::string r = why == ESP_RST_PANIC ? "Crashed" : "Stuck, restarted by the watchdog";
+  if (g_keptValid) r += " after " + duration(g_atBoot.upS);
+  char b[160];
+  // Out of memory: an allocation failed within a few seconds of the crash
+  if (g_keptValid && g_atBoot.fails && g_atBoot.upS - g_atBoot.failUpS <= 5) {
+    snprintf(b, sizeof(b), ": out of memory (needed %u bytes; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
+             (unsigned)g_atBoot.failFree, (unsigned)g_atBoot.failBlock);
+    r += b;
+  }
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+  if (esp_core_dump_image_check() == ESP_OK) {
+    esp_core_dump_summary_t *s = static_cast<esp_core_dump_summary_t *>(calloc(1, sizeof(esp_core_dump_summary_t)));
+    if (s && esp_core_dump_get_summary(s) == ESP_OK) {
+      char task[17];
+      memcpy(task, s->exc_task, 16);
+      task[16] = 0;
+      snprintf(b, sizeof(b), ". In %s at 0x%08x (cause %u)", task, (unsigned)s->exc_pc, (unsigned)s->ex_info.exc_cause);
+      r += b;
+      r += ". Calls:";
+      for (uint32_t i = 0; i < s->exc_bt_info.depth && i < 16; i++) {
+        snprintf(b, sizeof(b), " %08x", (unsigned)s->exc_bt_info.bt[i]);
+        r += b;
+      }
+      if (s->exc_bt_info.corrupted) r += " (incomplete)";
+      char sha[9];
+      memcpy(sha, s->app_elf_sha256, 8);
+      sha[8] = 0;
+      r += std::string(". Build ") + sha;
+    }
+    free(s);
+    esp_core_dump_image_erase();  // the next crash starts clean
+  }
+#endif
+  r += std::string(". Firmware ") + AETHER_FW_LABEL;
+  return r;
+}
+
+}  // namespace
+
+void begin() {
+  g_keptValid = g_kept.magic == kMagic;
+  if (g_keptValid) g_atBoot = g_kept;
+  const esp_reset_reason_t why = esp_reset_reason();
+  switch (why) {
+    case ESP_RST_POWERON: g_restart = "power on"; break;
+    case ESP_RST_EXT: g_restart = "reset button"; break;
+    case ESP_RST_SW: g_restart = "restart"; break;
+    case ESP_RST_PANIC: g_restart = "crash"; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: g_restart = "stuck (watchdog)"; break;
+    case ESP_RST_BROWNOUT: g_restart = "power dip"; break;
+    case ESP_RST_DEEPSLEEP: g_restart = "wake"; break;
+    default: g_restart = "unknown"; break;
+  }
+  g_crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  memset(&g_kept, 0, sizeof(g_kept));
+  g_kept.magic = kMagic;
+  heap_caps_register_failed_alloc_callback(onAllocFailed);
+
+  Preferences p;
+  if (p.begin("diag", false)) {
+    g_crashes = p.getUInt("n", 0);
+    if (g_crashed) {
+      g_lastCrash = report(why);
+      g_crashes++;
+      p.putUInt("n", g_crashes);
+      p.putString("last", g_lastCrash.c_str());
+    } else {
+      g_lastCrash = p.getString("last", "").c_str();
+    }
+    p.end();
+  }
+}
+
+void loop(uint32_t nowMs) {
+  static uint32_t at = 0;
+  if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
+  at = nowMs;
+  g_kept.upS = nowMs / 1000;
+  if (memoryLow()) {
+    if (!g_lowSaid)
+      Serial.printf("WARN memory low: %u KB free, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),
+                    (unsigned)(largestBlock() / 1024));
+    g_lowSaid = true;
+  } else if (ESP.getFreeHeap() > kLowFree + 8 * 1024) {
+    g_lowSaid = false;  // well clear again: say it the next time
+  }
+}
+
+const char *restart() { return g_restart; }
+bool crashed() { return g_crashed; }
+const std::string &lastCrash() { return g_lastCrash; }
+uint32_t crashCount() { return g_crashes; }
+uint32_t allocFails() { return g_fails; }
+size_t largestBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+bool memoryLow() { return ESP.getFreeHeap() < kLowFree || largestBlock() < kLowBlock; }
+
+}  // namespace diag

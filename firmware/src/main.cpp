@@ -18,20 +18,25 @@
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/peers.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
 #include "aether/sidus.h"
 #include "aether/throughput_test.h"
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
+#include "cluster_link.h"
+#include "diag.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
 #include "sidus_mesh.h"
 #include "net.h"
 #include "ota_guard.h"
+#include "ota_pull.h"
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
+#include "wifi_trial.h"
 
 using namespace aether;
 
@@ -65,7 +70,9 @@ static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
-static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp;
+static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
+static bool g_peerOpen = false;  // heartbeats from the other nodes
+static peers::Table g_peers;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
 static std::string g_ntpApplied;  // tz + server the clock was last started with
@@ -86,6 +93,7 @@ static void configChanged() {
     if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb});
   g_sidus.configure(aputure);
   sidus_mesh::setKeys(g_cfg);
+  cluster_link::reconfigure();  // name, priority, cluster fields
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -121,6 +129,9 @@ static void clockLoop(uint32_t now) {
   if (t < 1700000000) return;  // not set yet
   struct tm lt;
   localtime_r(&t, &lt);
+  // In a cluster the leader runs the schedule (the others would run it again)
+  const char *role = cluster_link::role();
+  if (role[0] && strcmp(role, "leader") != 0) return;
   const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
   if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
@@ -228,8 +239,10 @@ static void restartUdp() {
   g_sacnUdp.stop();
   g_artUdp.stop();
   g_oscUdp.stop();
-  g_sacnOpen = g_artOpen = g_oscOpen = false;
+  g_peerUdp.stop();
+  g_sacnOpen = g_artOpen = g_oscOpen = g_peerOpen = false;
   if (!g_net.up()) return;
+  g_peerOpen = g_peerUdp.begin(peers::kPort);
   if (g_cfg.sacn) {
     if (g_cfg.multicast && g_net.mode() == Net::Mode::Ethernet) {
       uint8_t g[4];
@@ -408,19 +421,81 @@ static bool importTestLight() {
   return added;
 }
 
+// ---- other nodes --------------------------------------------------------------------------------
+
+#ifdef AETHER_ETH
+static const char *const kBoard = "wt32-eth01";
+#else
+static const char *const kBoard = "esp32dev";
+#endif
+
+static peers::Info selfInfo() {
+  peers::Info i;
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  char b[24];
+  snprintf(b, sizeof(b), "aethernode-%02x%02x", mac[4], mac[5]);
+  i.id = b;
+  i.name = g_cfg.name;
+  i.ip = g_net.ip().toString().c_str();
+  i.fw = AETHER_FW_LABEL;
+  i.board = kBoard;
+  i.mode = g_net.modeName();
+  i.rssi = g_net.mode() == Net::Mode::Wifi ? g_net.rssi() : 0;
+  i.uptimeS = millis() / 1000;
+  i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
+  i.trial = ota_guard::onTrial();
+  i.cluster = g_cfg.clusterName;
+  i.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+  i.heapMinKB = static_cast<uint16_t>(ESP.getMinFreeHeap() / 1024);
+  i.restart = diag::restart();
+  i.crashes = static_cast<uint16_t>(diag::crashCount());
+  return i;
+}
+
+// Says we're here every few seconds, and listens for the others
+static void peersLoop(uint32_t now) {
+  if (!g_peerOpen) return;
+  static uint32_t lastBeat = 0;
+  static std::string selfId;
+  if (selfId.empty()) selfId = selfInfo().id;
+  if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
+    lastBeat = now ? now : 1;
+    const std::string hb = peers::heartbeat(selfInfo());
+    if (g_peerUdp.beginPacket(IPAddress(255, 255, 255, 255), peers::kPort)) {
+      g_peerUdp.write(reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
+      g_peerUdp.endPacket();
+    }
+    g_peers.expire(now);
+  }
+  static char buf[513];
+  for (int k = 0; k < 4; k++) {
+    const int n = g_peerUdp.parsePacket();
+    if (n <= 0) break;
+    const int len = g_peerUdp.read(buf, sizeof(buf) - 1);
+    if (len > 0) g_peers.onPacket(buf, static_cast<size_t>(len), g_peerUdp.remoteIP().toString().c_str(), now, selfId);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
+  diag::begin();        // why it restarted; after a crash, what happened
   ota_guard::onBoot();  // after a failed update: back to the previous firmware
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
-  g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
+  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), (int)esp_reset_reason());
+  if (diag::crashed()) g_log.printf("WARN %s\n", diag::lastCrash().c_str());
 
   const bool ok = g_driver.begin();
   if (ok) sidus_mesh::begin(g_adv);
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
+  wifi_trial::onBoot();
+  if (wifi_trial::state() == wifi_trial::State::Trying)
+    g_log.printf("Wi-Fi: trying %s; back to the old network if it isn't joined in %lu s\n", wifi_trial::ssid().c_str(),
+                 (unsigned long)(wifi_trial::kTryMs / 1000));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
   const bool imported = ok && importTestLight();
@@ -453,7 +528,45 @@ void setup() {
   ctx.pairingSecondsLeft = pairingSecondsLeft;
   ctx.configChanged = configChanged;
   ctx.startAputurePairing = startAputurePairing;
+  ctx.peers = &g_peers;
+  ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
+  ota_pull::Hooks oh;
+  oh.cfg = &g_cfg;
+  oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
+  oh.saveAll = [] {
+    if (g_store.dirty()) g_store.saveNow(g_cfg);
+    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
+  };
+  ota_pull::begin(oh);
+
+  // The cluster link (after the Wi-Fi is started: it runs on the same radio)
+  cluster_link::Hooks ch;
+  ch.cfg = &g_cfg;
+  ch.show = &g_show;
+  ch.clock = &g_clock;
+  ch.log = &g_log;
+  ch.applied = [](bool inputs) {
+    configChanged();
+    g_store.saveNow(g_cfg);
+    g_showStore.saveNow(g_show);
+    if (inputs) restartUdp();
+  };
+  ch.sidusMoved = [] {
+    configChanged();
+    g_store.saveNow(g_cfg);
+  };
+  ch.node = &g_node;
+  ch.playback = &g_playback;
+  ch.ip = [] {
+    const IPAddress a = g_net.ip();
+    return a == IPAddress(0, 0, 0, 0) ? 0u
+                                      : (uint32_t(a[0]) << 24) | (uint32_t(a[1]) << 16) | (uint32_t(a[2]) << 8) | a[3];
+  };
+  ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
+  ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
+  cluster_link::begin(ch);
+  if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
                g_cfg.name.c_str(), g_cfg.universe, (unsigned)g_cfg.fixtures.size(), g_cfg.name.c_str());
@@ -464,6 +577,7 @@ void setup() {
 
 void loop() {
   ota_guard::loop(millis());
+  diag::loop(millis());
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {
@@ -505,6 +619,21 @@ void loop() {
   if (g_pairingMode && static_cast<int32_t>(now - g_pairingUntil) >= 0) setPairingMode(false);
 
   g_net.loop();
+  switch (wifi_trial::loop(g_cfg, WiFi.status() == WL_CONNECTED, now)) {
+    case 1:
+      g_log.printf("Wi-Fi: joined %s, keeping it\n", wifi_trial::ssid().c_str());
+      if (!g_cfg.clusterName.empty()) g_cfg.clusterChannel = cluster_link::wifiChannel();  // the cluster moved with it
+      g_store.saveNow(g_cfg);
+      break;
+    case -1:
+      g_log.printf("WARN Wi-Fi: couldn't join %s, going back to the old network\n", wifi_trial::ssid().c_str());
+      g_store.saveNow(g_cfg);
+      delay(300);
+      ESP.restart();
+      break;
+    default:
+      break;
+  }
   if (g_net.generation() != g_netGen) {
     g_netGen = g_net.generation();
     restartUdp();
@@ -512,6 +641,8 @@ void loop() {
     g_ntpApplied.clear();  // new network: start NTP again
   }
   clockLoop(now);
+  peersLoop(now);
+  cluster_link::loop();
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {
@@ -534,6 +665,7 @@ void loop() {
   if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
   aputurePaired();
   g_web.loop();
+  ota_pull::loop(now);
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);
   updateLed();

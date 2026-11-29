@@ -1,9 +1,12 @@
 #include "config.h"
 
+#include "ota_feed.h"
+
 #include <ArduinoJson.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 namespace aether {
 
@@ -60,6 +63,7 @@ bool parsePersonality(const std::string &s, Personality &p) {
   if (s == "5ch") p = Personality::Ch5;
   else if (s == "4ch") p = Personality::Ch4;
   else if (s == "1ch") p = Personality::Ch1;
+  else if (s == "7ch") p = Personality::Ch7;
   else return false;
   return true;
 }
@@ -110,6 +114,7 @@ const char *personalityName(Personality p) {
   switch (p) {
     case Personality::Ch4: return "4ch";
     case Personality::Ch1: return "1ch";
+    case Personality::Ch7: return "7ch";
     default: return "5ch";
   }
 }
@@ -132,8 +137,14 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
+  d["otaFeed"] = c.otaFeed;
+  d["otaAutoCheck"] = c.otaAutoCheck;
   d["pairGroup"] = c.pairGroup;
   d["sidusAddr"] = c.sidusAddr;
+  d["clusterName"] = c.clusterName;
+  d["clusterChannel"] = c.clusterChannel;
+  d["clusterPriority"] = c.clusterPriority;
+  if (includeSecrets && !c.clusterName.empty()) d["clusterKey"] = toHex(c.clusterKey, 16);
   if (includeSecrets && c.hasSidusKeys) {
     d["sidusNetKey"] = toHex(c.sidusNetKey, 16);
     d["sidusAppKey"] = toHex(c.sidusAppKey, 16);
@@ -159,6 +170,11 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["personality"] = personalityName(f.personality);
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
+    if (f.sentBy) {
+      char sb[16];
+      snprintf(sb, sizeof(sb), "%012llx", static_cast<unsigned long long>(f.sentBy));
+      o["sentBy"] = sb;
+    }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray t = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) t.add(c);
@@ -197,6 +213,8 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
+  if (!c.otaFeed.empty() && !ota_feed::validUrl(c.otaFeed))
+    return err = "update feed: an https:// address (at most 255 characters), or empty", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
   if (c.groups.size() > kMaxGroups) return err = "at most " + std::to_string(kMaxGroups) + " groups", false;
   for (size_t i = 0; i < c.groups.size(); i++) {
@@ -207,6 +225,11 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
       if (c.groups[j].id == g.id) return err = "group " + std::to_string(g.id) + " is listed twice", false;
   }
   if (c.sidusAddr < 1 || c.sidusAddr > 0x00FF) return err = "Sidus node address must be 1-255", false;
+  if (c.clusterName.size() > 32) return err = "cluster name: at most 32 characters", false;
+  if (c.clusterChannel < 1 || c.clusterChannel > 13) return err = "cluster channel must be 1-13", false;
+  if (!c.clusterName.empty() &&
+      std::all_of(c.clusterKey, c.clusterKey + 16, [](uint8_t b) { return b == 0; }))
+    return err = "a cluster needs its key", false;
   Patch p;
   for (size_t i = 0; i < c.fixtures.size(); i++) {
     const FixtureConfig &f = c.fixtures[i];
@@ -268,7 +291,16 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
+  if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;
+  if (!readField<bool>(o, "otaAutoCheck", n.otaAutoCheck, err)) return false;
   if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
+  if (!readField<const char *>(o, "clusterName", n.clusterName, err)) return false;
+  if (!readUint(o, "clusterChannel", n.clusterChannel, 1, 13, err)) return false;
+  if (!readUint(o, "clusterPriority", n.clusterPriority, 0, 255, err)) return false;
+  s.clear();
+  if (!readField<const char *>(o, "clusterKey", s, err)) return false;
+  if (!s.empty() && !parseHex(s, n.clusterKey, 16)) return err = "cluster key must be 32 hex characters", false;
+  if (n.clusterName.empty()) std::fill(n.clusterKey, n.clusterKey + 16, 0);
   // Sidus keys: only from a backup (the node makes them); given as a pair
   {
     std::string nk, ak;
@@ -324,13 +356,13 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
       std::string pers = "5ch";
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
-      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch or 1ch", false;
+      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch or 7ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
       // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
       // without them keeps them
       for (const FixtureConfig &old : cfg.fixtures)
         if (old.lightId == f.lightId) {
-          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
+          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb, f.sentBy = old.sentBy;
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
           if (old.aputure && type == "aputure") {
             f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
@@ -363,6 +395,15 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
         }
       }
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
+      {
+        std::string sb;
+        if (!readField<const char *>(fo, "sentBy", sb, err)) return false;
+        if (sb.size() > 12) return err = "sentBy: a node ID (12 hex characters) or empty", false;
+        char *end = nullptr;
+        // left out: kept (from the light as it was); "" = the leader
+        if (!fo["sentBy"].isNull()) f.sentBy = sb.empty() ? 0 : strtoull(sb.c_str(), &end, 16);
+        if (!sb.empty() && *end) return err = "sentBy: a node ID (12 hex characters) or empty", false;
+      }
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
       n.fixtures.push_back(f);
     }
@@ -399,6 +440,49 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
                    g.lights.end());
 
   if (!validateConfig(n, err)) return false;
+  cfg = n;
+  return true;
+}
+
+const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass", "adminPass", "apiToken",
+                                      "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
+                                      "clusterChannel", "clusterPriority", "clearAdminPass",
+                                      // inputs, sources and clock: a member's own, so a change
+                                      // can't cut another node off what it's listening to
+                                      "universe", "startAddress", "sacn", "artnet", "multicast", "osc",
+                                      "oscPort", "localPriority", "tz", "ntp", nullptr};
+
+std::string sharedConfigJson(const NodeConfig &cfg) {
+  JsonDocument d;
+  deserializeJson(d, configToJson(cfg, true));
+  for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
+  std::string out;
+  serializeJson(d, out);
+  return out;
+}
+
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err) {
+  JsonDocument d;
+  if (deserializeJson(d, json) != DeserializationError::Ok || !d.is<JsonObjectConst>()) {
+    err = "not valid JSON";
+    return false;
+  }
+  for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
+  std::string clean;
+  serializeJson(d, clean);
+  // A shared Sidus mesh: this node's own address has to stay clear of the lights'
+  NodeConfig n = cfg;
+  if (!applyConfigJson(clean, n, err)) {
+    if (err.find("the node's own") == std::string::npos) return false;
+    // the lights use our Sidus address: move it out of their way
+    std::string e2;
+    for (uint16_t a = 1; a <= 0xFF; a++) {
+      n = cfg;
+      n.sidusAddr = a;
+      if (applyConfigJson(clean, n, e2)) break;
+      if (a == 0xFF) return false;
+    }
+  }
   cfg = n;
   return true;
 }
@@ -512,6 +596,8 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.adminPass = d.adminPass;
   cfg.forceAp = d.forceAp;
   cfg.apFallbackS = d.apFallbackS;
+  cfg.clusterName.clear();
+  std::fill(cfg.clusterKey, cfg.clusterKey + 16, 0);
 }
 
 }  // namespace aether

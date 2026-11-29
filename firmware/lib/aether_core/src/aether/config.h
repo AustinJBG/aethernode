@@ -30,6 +30,9 @@ struct FixtureConfig {
   uint8_t elements = 1;
   uint8_t devKey[16] = {0};
   uint16_t kelvin = 5600;  // the colour temperature its white is made at, 2000-10000
+  // In a cluster: the node that sends to it (its ID, the Wi-Fi MAC), 0 = the leader. If that
+  // node is gone, the leader does.
+  uint64_t sentBy = 0;
 };
 
 // A named set of lights: selected together on the Live tab, and a target for the API
@@ -40,6 +43,9 @@ struct GroupConfig {
   std::vector<uint8_t> lights;
 };
 constexpr size_t kMaxGroups = 32;
+
+// Where the release workflow publishes the update feed: the project's GitHub Pages site (README.md)
+constexpr const char *kDefaultOtaFeed = "https://austinjbg.github.io/aethernode/ota/latest.json";
 
 struct NodeConfig {
   std::string name = "aethernode";  // mDNS host name and access-point name
@@ -65,6 +71,11 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
+  // Pull updates (see ota_feed.h): where the node looks for new firmware (https, "" = never), and
+  // whether it looks once a day by itself. The daily check only tells the page; it never
+  // installs. Shared across a cluster.
+  std::string otaFeed = kDefaultOtaFeed;
+  bool otaAutoCheck = false;
   // Security
   std::string adminPass;  // empty = no login needed for changes
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
@@ -80,6 +91,13 @@ struct NodeConfig {
   uint8_t sidusAppKey[16] = {0};
   uint32_t sidusIv = 0;
   uint16_t sidusAddr = 0x0001;
+  // Cluster (see cluster.h): an empty name means this node isn't in one. The key (a secret)
+  // seals the cluster link, the channel is the Wi-Fi channel the link runs on (every member's
+  // Wi-Fi must use it), and the lowest priority leads.
+  std::string clusterName;
+  uint8_t clusterKey[16] = {0};
+  uint8_t clusterChannel = 1;    // 1-13
+  uint8_t clusterPriority = 100;  // 0-255
   std::vector<FixtureConfig> fixtures;
   std::vector<GroupConfig> groups;
 };
@@ -95,6 +113,15 @@ std::string configToJson(const NodeConfig &cfg, bool includeSecrets);
 // in the page are blank unless you type a new value), except "wifiPass" when "wifiSsid" changes.
 // On any error `cfg` is left unchanged and `err` says what's wrong.
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
+
+// What a cluster's members share: the settings from configToJson(cfg, true) without this
+// node's own: its name, network, passwords, API token, Sidus address, cluster fields, and its
+// inputs, sources and clock (universe, start address, sACN/Art-Net/OSC, local priority, time zone).
+std::string sharedConfigJson(const NodeConfig &cfg);
+// Applies another member's sharedConfigJson. Any per-node field in it is ignored.
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
+// The fields sharedConfigJson leaves out (null-terminated list)
+extern const char *const kPerNodeFields[];
 
 // Checks every field; used by applyConfigJson.
 bool validateConfig(const NodeConfig &cfg, std::string &err);
@@ -124,8 +151,8 @@ uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, co
 // Builds the patch for the node's universe.
 void buildPatch(const NodeConfig &cfg, Patch &patch);
 
-// Resets the network settings and passwords to defaults (BOOT held 10 s). Keeps the name, mesh
-// key and lights, so the rig still works and nothing has to be re-paired.
+// Resets the network settings and passwords to defaults (BOOT held 10 s), and leaves the cluster.
+// Keeps the name, mesh key and lights, so the rig still works and nothing has to be re-paired.
 void resetNetwork(NodeConfig &cfg);
 
 const char *personalityName(Personality p);

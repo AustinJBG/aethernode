@@ -73,6 +73,8 @@ class Merger {
   void releaseAll(SourceKind kind);
 
   void setGrandMaster(uint8_t gm) { gm_ = gm; }
+  uint8_t grandMaster() const { return gm_; }
+  bool blackout() const { return blackout_; }
   // Submaster level per fixture (the group masters it's in, combined), after the merge like the
   // grand master. 255 = no change.
   void setSubmaster(size_t fixture, uint8_t level) {

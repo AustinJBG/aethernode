@@ -5,10 +5,16 @@
 // Playback (SPEC "API for Companion"); values as query args (?dim=255&fade=2) or a JSON body:
 //   POST /api/scene/{id}/go?fade=2      recall a scene (fade in seconds; default the scene's)
 //   POST /api/cue/go, /api/cue/back     cue list GO / BACK; /api/cue/{n}/go jumps to cue n (1-based)
-//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade
+//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade;
+//                                       kelvin (2000-10000, 0 = the light's own) or ct (0-255), gm (-10..10)
 //   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
 //   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
-//   POST /api/release                   playback and parks hand back to the network
+//   POST /api/release                   clear all: programmer, looks, cues, effects and parks
+//                                       hand back to the network
+//   POST /api/programmer/clear?fade=1&lights=1,2,g3   clear the programmer (all, or these lights)
+//   POST /api/scene/{id}/edit           the look goes into the programmer, live, to change
+//   POST /api/programmer/update         store the programmer in the look being edited
+//                                       (/api/scene/{id}/update: in that look); /cancel drops it
 //   POST /api/identify/{id}             flash for 5 s (ms=..., stop=1)
 //   POST /api/group/{id}/master?value=  group submaster 0-1
 //   POST /api/effect {type,target,period,size,spread}, POST /api/effect/{id|all}/stop
@@ -18,6 +24,15 @@
 //            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
 // Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
 //            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
+// Cluster:  POST /api/cluster/create {name}, GET /api/cluster/invite (admin, this page only),
+//            POST /api/cluster/join {name,key,channel} (from a member's page), POST /api/cluster/leave.
+//            Status "cluster": members, leader, version, synced. See cluster_link.h.
+//            POST /api/wifi/try {ssid,pass}: move to another Wi-Fi, back to the old one by itself
+//            if it isn't joined in 90 s (the page sends it to every member). Status "wifiTrial".
+// Updates:  POST /api/update (upload a .bin); GET /api/ota, POST /api/ota/check, /api/ota/install
+//            (pull one from the feed, see ota_pull.h).
+// Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
+//            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
 // With an admin password set, every POST needs it (basic auth, user "admin") or the API token
 // (?token=... or "Authorization: Bearer ...").
 #pragma once
@@ -29,6 +44,7 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/peers.h"
 #include "aether/playback.h"
 #include "net.h"
 #include "settings_store.h"
@@ -52,14 +68,21 @@ struct WebContext {
   std::function<uint32_t()> pairingSecondsLeft;
   std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving
   std::function<std::string()> startAputurePairing;  // "" once started, else what's wrong
+  const peers::Table *peers;              // the other nodes heard
+  std::function<peers::Info()> selfInfo;  // this node, as its heartbeat says
 };
 
 class Web {
  public:
   void begin(const WebContext &ctx);
   void loop();
-  // An OSC packet from the network (see aether/osc.h)
-  void onOsc(const uint8_t *buf, size_t len);
+  // An OSC packet from the network (see aether/osc.h). A cluster member passes it to the leader
+  // (fromMember: the leader running one a member passed on).
+  void onOsc(const uint8_t *buf, size_t len, bool fromMember = false);
+  // Leader: run a command a member passed on (see cluster_link::sendControl); an HTTP code
+  int runControl(const std::string &cmd);
+  // Taking over from the last leader
+  void setMaster(uint8_t level, bool blackout);
 };
 
 }  // namespace aether

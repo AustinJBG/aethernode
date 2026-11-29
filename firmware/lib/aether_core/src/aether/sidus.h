@@ -28,8 +28,10 @@ void hsi(uint8_t out[kPayload], uint16_t hue, uint8_t sat, uint16_t v);   // hue
 void power(uint8_t out[kPayload], bool on);
 
 // What an Aputure light shows for these values. Returns false for off (dim 0, or nothing lit).
-// White (no colour, or equal R, G and B) goes out as CCT at `kelvin`; a colour as HSI. W adds
-// white to a colour. A dim with no colour at all is white at full. rgbOnly: always HSI.
+// White goes out as CCT: W alone (its level is W), or equal R, G and B (plus W). Its colour
+// temperature and tint are the values' ct and gm, or `kelvin` and none where they're 0. A colour
+// goes out as HSI, with W paling it. rgbOnly: always HSI.
+// Like any RGBW light, dim with no colour and no white is dark (0.15 and before: full white).
 bool render(const FixtureValues &v, uint16_t kelvin, bool rgbOnly, uint8_t out[kPayload]);
 
 }  // namespace sidus
