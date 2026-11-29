@@ -144,6 +144,11 @@
           "type": "changed",
           "title": "Nodes list",
           "detail": "Nodes not in a cluster are marked standalone, and Open opens the node in a new tab."
+        },
+        {
+          "type": "added",
+          "title": "Web installer and release images",
+          "detail": "Flash a board from Chrome or Edge with no tools: the web installer on the project's GitHub Pages site picks the board (ESP32 DevKit or WT32-ETH01) and installs over USB. Each release also has the full image for flash.ps1 or flash.py (esptool) and the Wi-Fi update file for Setup > Firmware. A USB install erases the node's settings, so download a backup first."
         }
       ]
     },

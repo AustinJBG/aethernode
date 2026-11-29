@@ -12,6 +12,39 @@ share their lights and show. Next: one node running the show for the whole clust
 lights' built-in effects. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
 `changelog.json`).
 
+## Flashing
+
+No PlatformIO needed to put AetherNode on a board:
+
+- **Web installer:** open https://austinjbg.github.io/aethernode/ in Chrome or Edge on a computer,
+  pick the board (ESP32 DevKit or WT32-ETH01), click **Install** and pick the USB port. Then join
+  the node's own Wi-Fi (**aethernode-xxxx**, password **aethernode**) to set it up.
+- **Script:** download `aethernode-<version>-<board>.bin` and `flash.ps1` or `flash.py` from the
+  [releases](https://github.com/AustinJBG/aethernode/releases), then
+  `.\flash.ps1 aethernode-<version>-esp32dev.bin COM5` (or `python flash.py <file> <port>`).
+  Needs Python and `pip install "esptool>=4.7,<5"`.
+- **Update a running node over Wi-Fi** (keeps its settings): upload
+  `aethernode-<version>-<board>-ota.bin` on its **Setup > Firmware** page, or
+  `curl -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
+  (add `-u admin:<password>` once it has an admin password).
+
+A USB install erases the node's settings (Wi-Fi, passwords, lights, mesh key): download a backup
+first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restore a backup or type
+`newkey` on the USB console (Aputure lights don't need one). Details: `docs/standalone-setup.md`.
+
+### Releases
+
+Pushing a tag `v<version>` (matching `version.h`) runs `.github/workflows/release.yml`: it builds
+both boards, makes the merged images (`scripts/release_images.py`, offsets from the PlatformIO
+build), attaches them to a GitHub release and publishes the installer (`installer/index.html`) and
+images to GitHub Pages. One-time setup in the repo settings:
+
+1. **Settings > Pages > Build and deployment > Source: GitHub Actions.**
+2. **Settings > Environments > github-pages > Deployment branches and tags:** add the tag rule
+   `v*` (out of the box only the default branch may deploy to Pages).
+
+Pages on a private repository needs a paid GitHub plan, and the site is public either way.
+
 ## Quick start (firmware)
 
 1. Install [PlatformIO](https://platformio.org/install/cli).
