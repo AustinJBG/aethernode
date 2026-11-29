@@ -552,6 +552,7 @@ struct Tracked {
   std::string name;
   bool alive = false;
   uint32_t lostAtMs = 0;
+  uint32_t uptimeS = 0;  // its uptime when last heard: going back means it restarted
   cluster::Health health;
 };
 std::vector<Tracked> g_tracked;
@@ -583,27 +584,31 @@ void healthLoop(uint32_t now) {
     if (it == g_tracked.end()) {
       if (g_tracked.size() >= cluster::kMaxMembers * 2) g_tracked.erase(g_tracked.begin());
       Tracked t;
-      t.id = m.id, t.name = m.name, t.alive = true, t.health = m.health;
+      t.id = m.id, t.name = m.name, t.alive = true, t.health = m.health, t.uptimeS = m.uptimeS;
       g_tracked.push_back(t);
       if (up > 30000) addEvent(0, m.name + " joined the cluster link");  // not the ones found at start-up
       continue;
     }
     Tracked &t = *it;
     t.name = m.name;
+    // Why it restarted, from its Hello: ": power on (it lost power)", ": crash (...)", or ""
+    const int r = m.health.known ? m.health.resetReason : -1;
+    const std::string why = r < 0 ? "" : std::string(": ") + diag::reasonText(r) +
+                                             (r == 1 ? " (it lost power)" : diag::reasonIsCrash(r) ? " (see its page for the report)" : "");
+    const uint8_t whyLevel = r >= 0 && (r == 1 || diag::reasonIsCrash(r)) ? 2 : 1;
     if (!t.alive) {
       // Back: did it restart while it was gone, or was it just out of reach?
       const uint32_t goneMs = now - t.lostAtMs;
       t.alive = true;
-      if (m.uptimeS * 1000ull < goneMs + 15000ull) {
-        const int r = m.health.known ? m.health.resetReason : -1;
-        const std::string why = r < 0 ? "" : std::string(": ") + diag::reasonText(r) +
-                                                 (r == 1 ? " (it lost power)" : diag::reasonIsCrash(r) ? " (see its page for the report)" : "");
-        addEvent(r >= 0 && (r == 1 || diag::reasonIsCrash(r)) ? 2 : 1,
-                 m.name + " is back after " + ago(goneMs) + ". It restarted" + why);
-      } else {
+      if (m.uptimeS * 1000ull < goneMs + 15000ull)
+        addEvent(whyLevel, m.name + " is back after " + ago(goneMs) + ". It restarted" + why);
+      else
         addEvent(1, m.name + " is back after " + ago(goneMs) + ". It didn't restart: it was out of reach (range, or the radio was blocked)");
-      }
-    } else if (m.health.known && t.health.known) {
+    } else if (m.uptimeS + 5 < t.uptimeS) {
+      // Restarted faster than the member timeout (an update, a quick power blip): its uptime went back
+      addEvent(whyLevel, m.name + " restarted" + why);
+    } else if (m.health.known && t.health.known && m.uptimeS >= 30) {
+      // (not while it's still starting up: it joins its Wi-Fi a few seconds after it boots)
       if (t.health.link == cluster::Link::Wifi && m.health.link != cluster::Link::Wifi)
         addEvent(1, m.name + " lost the Wi-Fi (now on " + linkText(m.health.link) + "). It's still in the cluster over ESP-NOW");
       else if (t.health.link != cluster::Link::Wifi && m.health.link == cluster::Link::Wifi)
@@ -611,6 +616,7 @@ void healthLoop(uint32_t now) {
       if (m.health.crashes > t.health.crashes) addEvent(2, m.name + " crashed and restarted (see its page for the report)");
     }
     t.health = m.health;
+    t.uptimeS = m.uptimeS;
   }
   // Went quiet
   for (Tracked &t : g_tracked) {
