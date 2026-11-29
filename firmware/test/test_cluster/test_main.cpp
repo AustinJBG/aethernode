@@ -3,7 +3,9 @@
 #include <ArduinoJson.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -83,11 +85,13 @@ struct Node {
 struct Air {
   std::vector<Node *> nodes;
   int dropEvery = 0;  // lose every Nth frame (per receiver)
-  int count = 0;
+  // One count per receiver: with a shared one, a reply sent from inside a delivery (the leader's
+  // Ack) shifts the count so that every copy of it lands on a lost slot, which a real link doesn't do
+  std::map<const Node *, int> count;
   void deliver(Node *from, const uint8_t *f, size_t n) {
     for (Node *to : nodes) {
       if (to == from) continue;
-      if (dropEvery && ++count % dropEvery == 0) continue;
+      if (dropEvery && ++count[to] % dropEvery == 0) continue;
       to->core.onFrame(from->mac, f, n, -50);
     }
   }
@@ -468,8 +472,10 @@ static void test_control_once() {
   TEST_ASSERT_EQUAL(1, ran.size());
   TEST_ASSERT_EQUAL_STRING("/api/fixture/1?dim=255\n", ran[0].c_str());
   TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());  // answered
-  // a lossy link: each command still runs once
-  air.dropEvery = 2;
+  // a lossy link (a quarter of the frames lost, Acks included, so commands are sent again): each
+  // command still runs once. Not half: a try needs both the command and its Ack, so at 50% a
+  // command can fail all kControlTries, which a member reports as lost
+  air.dropEvery = 4;
   for (int i = 0; i < 10; i++) {
     TEST_ASSERT_TRUE(b.core.sendControl("/api/cue/go\n#" + std::to_string(i)));
     run(clock, air, 30);
@@ -479,7 +485,11 @@ static void test_control_once() {
   TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());
   TEST_ASSERT_EQUAL(0, b.core.controlsLost());
   TEST_ASSERT_EQUAL(11, ran.size());
-  for (int i = 0; i < 10; i++) TEST_ASSERT_EQUAL_STRING(("/api/cue/go\n#" + std::to_string(i)).c_str(), ran[1 + i].c_str());
+  // Each exactly once. Not necessarily in order: a lost one is sent again 80 ms later
+  // (kControlRetryMs), after the ones sent behind it
+  for (int i = 0; i < 10; i++)
+    TEST_ASSERT_EQUAL_MESSAGE(1, std::count(ran.begin() + 1, ran.end(), "/api/cue/go\n#" + std::to_string(i)),
+                              ("command #" + std::to_string(i)).c_str());
   TEST_ASSERT_EQUAL(0, atC);
   // the leader is gone: given up after the tries, not run anywhere
   air.nodes.erase(air.nodes.begin());

@@ -21,6 +21,7 @@
 #include "backup.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
+#include "ota_pull.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
 #include "diag.h"
@@ -1116,7 +1117,8 @@ void handleUpdateChunk() {
     g_updateAllowed = credentialsOk();
     if (!g_updateAllowed) return;
     g_ctx.drv->clearQueue();
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
+    if (ota_pull::busy()) g_updateError = "the node is installing a downloaded update";
+    else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
   } else if (u.status == UPLOAD_FILE_WRITE) {
     if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
       g_updateError = Update.errorString();
@@ -1427,6 +1429,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
+  ota_pull::addRoutes(g_server, [] { return adminOnly(); }, addCors);  // pull updates
   g_server.onNotFound(handleNotFound);
   g_server.begin();
   liveBegin();
