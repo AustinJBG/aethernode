@@ -30,6 +30,8 @@ struct FixtureConfig {
   uint8_t elements = 1;
   uint8_t devKey[16] = {0};
   uint16_t kelvin = 5600;  // the colour temperature its white is made at, 2000-10000
+  bool sidusRgb = false;   // colours as the light's native RGB; false = HSI (hue, saturation)
+  int8_t sidusCurve = -1;  // its dimming curve: -1 = the light's own, 0-3 linear, exp, log, S
   // In a cluster: the node that sends to it (its ID, the Wi-Fi MAC), 0 = the leader. If that
   // node is gone, the leader does.
   uint64_t sentBy = 0;

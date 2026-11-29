@@ -50,6 +50,11 @@ constexpr size_t kMaxLists = 8;
 constexpr size_t kOutputHead = 2;  // flags, count
 constexpr size_t kOutputEntry = 8;  // light ID, dim, r, g, b, w, ct, gm
 constexpr size_t kMaxOutputEntries = (kMaxBody - kOutputHead) / kOutputEntry;
+// Built-in effects (FixtureValues::fx, one byte each) follow the entries when a light has one (flag kOutputHasFx):
+// nodes before 0.19.0 read the entries and ignore them
+constexpr uint8_t kOutputHasFx = 0x02;
+constexpr size_t kOutputFxEntry = 1;
+constexpr size_t kMaxOutputFxEntries = (kMaxBody - kOutputHead) / (kOutputEntry + kOutputFxEntry);
 constexpr size_t kInputHead = 8;   // tag, kind, priority, offset (2), total (2), name length
 constexpr size_t kInputName = 24;
 constexpr size_t kControlHead = 8;  // to (6), sequence (2)

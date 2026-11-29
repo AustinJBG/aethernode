@@ -69,6 +69,24 @@ no tint. Looks, cues and fades keep them. From a console, pick **7 ch** in the l
 intensity, red, green, blue, white, colour temperature (1-255 = 2000-10000 K, 0 = the light's
 own) and green/magenta (128 = none). Companion: `/api/fixture/2?w=255&kelvin=3200&gm=-2`.
 
+**The light's own effects.** Live has an **Effect** row for Aputure lights: the light's 15
+built-in effects (Club lights, Paparazzi, Lightning, TV, Candle, Fire, Strobe, Explosion, Faulty
+bulb, Pulsing, Welding, Cop car, Colour chase, Party lights, Fireworks) and a rate (far left is
+the effect's own default). The light runs the effect itself, so it stays smooth however busy the
+radio is. Intensity sets its level; Paparazzi, Lightning, Faulty bulb and Pulsing take the white's
+colour temperature, and Faulty bulb and Pulsing a colour too. **None** stops it and the light goes
+back to the look. Looks and cues keep the effect; in a fade it starts (or stops) at the start.
+From a console, pick **9 ch**: the 7 channels, then the effect (0-9 none, then 16 values each:
+10-25 Club lights, 26-41 Paparazzi, ... 234-249 Fireworks) and its rate. Companion:
+`/api/fixture/2?dim=255&fx=5&fxRate=128` (fx 0 = none).
+
+Next to the K box, two settings per light:
+
+- **HSI / RGB**: how colours go to the light. HSI (hue and saturation, the default) or the
+  light's native RGB, which sends red, green and blue as they are. White always goes as CCT.
+- **Dimming curve**: Linear, Exponential, Logarithmic or S, set on the light itself. **Light's
+  own curve** leaves it as set on the light.
+
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
 it runs the same lights.

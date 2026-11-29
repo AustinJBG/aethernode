@@ -50,7 +50,8 @@ std::string showToJson(const Show &show) {
     for (const SceneLight &l : s.lights) {
       JsonArray a = ls.add<JsonArray>();
       a.add(l.lightId), a.add(l.v.dim), a.add(l.v.r), a.add(l.v.g), a.add(l.v.b), a.add(l.v.w);
-      if (l.v.ct || l.v.gm) a.add(l.v.ct), a.add(l.v.gm);  // only lights that use them
+      if (l.v.ct || l.v.gm || l.v.fx) a.add(l.v.ct), a.add(l.v.gm);  // only lights that use them
+      if (l.v.fx) a.add(l.v.fxEffect()), a.add(fxRateOfStep(l.v.fxStep()));
     }
   }
   static const char *const kDo[] = {"look", "go", "cue", "release"};
@@ -123,9 +124,9 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
         if (!ls.is<JsonArrayConst>()) return err = "scene lights must be a list", false;
         for (JsonVariantConst le : ls.as<JsonArrayConst>()) {
           JsonArrayConst a = le.as<JsonArrayConst>();
-          if (a.isNull() || (a.size() != 6 && a.size() != 8))
-            return err = "each scene light is [id, dim, r, g, b, w] or [id, dim, r, g, b, w, ct, gm]", false;
-          long v[8] = {0};
+          if (a.isNull() || (a.size() != 6 && a.size() != 8 && a.size() != 10))
+            return err = "each scene light is [id, dim, r, g, b, w], [... ct, gm] or [... ct, gm, fx, fxRate]", false;
+          long v[10] = {0};
           for (size_t i = 0; i < a.size(); i++) {
             if (!a[i].is<long>()) return err = "scene light values must be numbers", false;
             v[i] = a[i].as<long>();
@@ -138,6 +139,8 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
           l.v.dim = static_cast<uint8_t>(v[1]), l.v.r = static_cast<uint8_t>(v[2]), l.v.g = static_cast<uint8_t>(v[3]);
           l.v.b = static_cast<uint8_t>(v[4]), l.v.w = static_cast<uint8_t>(v[5]);
           l.v.ct = static_cast<uint8_t>(v[6]), l.v.gm = static_cast<uint8_t>(v[7]);
+          if (v[8] > kFxCount) return err = "a scene light's fx must be 0-15", false;
+          l.v.setFx(static_cast<uint8_t>(v[8]), fxStepOfRate(static_cast<uint8_t>(v[9])));
           s.lights.push_back(l);
         }
       }
@@ -293,8 +296,8 @@ void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve
   s.from = s.active ? s.cur : currentOutput(id);  // fade from what the light shows now
   s.to = v;
   s.start = clock_.millis();
-  s.dur = ms;
-  s.curve = c;
+  s.setDur(ms);
+  s.scurve = c == FadeCurve::SCurve;
   s.active = true;
   if (ms == 0) s.cur = v;
 }
@@ -307,8 +310,8 @@ void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
   s.from = s.active ? s.cur : st_[id].active ? st_[id].cur : currentOutput(id);
   s.to = v;
   s.start = clock_.millis();
-  s.dur = ms;
-  s.curve = FadeCurve::Linear;
+  s.setDur(ms);
+  s.scurve = 0;
   s.releasing = false;
   s.active = true;
   if (ms == 0) s.cur = v;
@@ -319,7 +322,7 @@ void Playback::progRelease(uint8_t id, uint32_t ms) {
   if (!s.active || s.releasing) return;
   s.from = s.cur;
   s.start = clock_.millis();
-  s.dur = ms;
+  s.setDur(ms);
   s.releasing = true;
   if (ms == 0) {
     s.active = s.releasing = false;
@@ -574,7 +577,7 @@ void Playback::tick() {
   auto step = [&](LightState &s, const FixtureValues &to) {
     if (s.dur && now - s.start < s.dur) {
       float t = static_cast<float>(now - s.start) / static_cast<float>(s.dur);
-      if (s.curve == FadeCurve::SCurve) t = t * t * (3.0f - 2.0f * t);
+      if (s.scurve) t = t * t * (3.0f - 2.0f * t);
       s.cur.dim = lerp8(s.from.dim, to.dim, t);
       s.cur.r = lerp8(s.from.r, to.r, t);
       s.cur.g = lerp8(s.from.g, to.g, t);
@@ -582,6 +585,7 @@ void Playback::tick() {
       s.cur.w = lerp8(s.from.w, to.w, t);
       s.cur.ct = fadeWhite(s.from.ct, to.ct, t);
       s.cur.gm = fadeWhite(s.from.gm, to.gm, t);
+      s.cur.fx = to.fx;  // an effect doesn't fade: it starts (or stops) with the fade
       return false;
     }
     s.cur = to;

@@ -216,6 +216,9 @@ FixtureValues valuesFrom(const Params &p, uint8_t lightId, FixtureValues v) {
   if (p.has("ct")) v.ct = clamp255(p.num("ct", 0));
   if (p.has("kelvin")) v.ct = kelvinCt(static_cast<uint32_t>(std::max(0.0, p.num("kelvin", 0))));
   if (p.has("gm")) v.gm = tintGm(static_cast<int>(std::lround(p.num("gm", 0))));
+  // The light's built-in effect (0 = none, 1-15) and its rate (0 = default, 1-255)
+  if (p.has("fx")) v.setFx(static_cast<uint8_t>(std::min<long>(kFxCount, clamp255(p.num("fx", 0)))), v.fxStep());
+  if (p.has("fxRate")) v.setFx(v.fxEffect(), fxStepOfRate(clamp255(p.num("fxRate", 0))));
   return v;
 }
 
@@ -234,9 +237,9 @@ const char *kindName(SourceKind k) {
 }
 
 void addValues(JsonObject o, const char *key, const FixtureValues &v) {
-  // [dim, r, g, b, w, ct, gm] (ct and gm 0 = the light's own)
+  // [dim, r, g, b, w, ct, gm, fx, fxRate] (ct and gm 0 = the light's own, fx 0 = no effect)
   JsonArray a = o[key].to<JsonArray>();
-  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w), a.add(v.ct), a.add(v.gm);
+  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w), a.add(v.ct), a.add(v.gm), a.add(v.fxEffect()), a.add(fxRateOfStep(v.fxStep()));
 }
 
 int pathLight() {
@@ -477,6 +480,9 @@ void buildStatus(JsonDocument &d) {
       o["type"] = "aputure";
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
+      o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+      static const char *const kCurve[] = {"linear", "exp", "log", "s"};
+      o["dimCurve"] = f.sidusCurve >= 0 && f.sidusCurve < 4 ? kCurve[f.sidusCurve] : "light";
     }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();

@@ -166,13 +166,17 @@ class Playback {
   bool deleteScene(uint16_t id);
 
  private:
-  struct LightState {  // 512 of these: the order packs it into 32 bytes
-    uint32_t start = 0, dur = 0;
+  struct LightState {  // 512 of these: 32 bytes, the fade's length and the flags share a word
+    uint32_t start = 0;
+    uint32_t dur : 24;       // the fade, ms (up to 4.6 h; fades stop at 600 s)
+    uint32_t active : 1;
+    uint32_t releasing : 1;  // programmer: fading back to what's under it
+    uint32_t scurve : 1;     // the fade's curve is S (else linear)
     FixtureValues from, to, cur;
-    bool active = false;
-    bool releasing = false;  // programmer: fading back to what's under it
-    FadeCurve curve = FadeCurve::Linear;
+    LightState() : dur(0), active(0), releasing(0), scurve(0) {}
+    void setDur(uint32_t ms) { dur = ms > 0xFFFFFF ? 0xFFFFFF : ms; }
   };
+  static_assert(sizeof(LightState) <= 32, "LightState: 512 of these");
   struct ListState {
     int cue = -1;
     int pending = -1;          // cue waiting for its delay

@@ -447,6 +447,36 @@ static void test_show_frames() {
 }
 
 // A member's command runs on the leader exactly once, even when frames are lost
+// Built-in effects ride after the entries: a full set of lights with one takes two frames, and
+// every light's fx and rate arrive (lights without one read 0)
+static void test_output_effects() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  int outs = 0;
+  LightValue got[256];
+  b.core.onOutput = [&](bool, bool, const LightValue *v, size_t n) {
+    outs++;
+    for (size_t i = 0; i < n; i++) got[v[i].lightId] = v[i];
+  };
+  LightValue v[kMaxOutputEntries];
+  for (size_t i = 0; i < kMaxOutputEntries; i++) v[i].lightId = static_cast<uint8_t>(i + 1), v[i].v.dim = 255;
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, kMaxOutputEntries));
+  TEST_ASSERT_EQUAL(1, outs);  // none: one frame, as before
+  v[4].v.setFx(9, 8);
+  v[kMaxOutputEntries - 1].v.setFx(15, 0);
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, kMaxOutputEntries));
+  TEST_ASSERT_EQUAL(3, outs);
+  TEST_ASSERT_EQUAL(9, got[5].v.fxEffect());
+  TEST_ASSERT_EQUAL(8, got[5].v.fxStep());
+  TEST_ASSERT_EQUAL(15, got[kMaxOutputEntries].v.fxEffect());
+  TEST_ASSERT_EQUAL(0, got[6].v.fx);
+  TEST_ASSERT_EQUAL(255, got[kMaxOutputEntries].v.dim);
+}
+
 static void test_control_once() {
   FakeClock clock;
   Air air;
@@ -533,6 +563,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_leader_up_longest);
   RUN_TEST(test_show_frames);
+  RUN_TEST(test_output_effects);
   RUN_TEST(test_control_once);
   RUN_TEST(test_members_and_leader);
   RUN_TEST(test_change_reaches_everyone);

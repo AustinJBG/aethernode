@@ -94,7 +94,7 @@ static uint32_t g_lastAsyncErrors = 0;
 static void configChanged() {
   std::vector<SidusLight> aputure;
   for (const FixtureConfig &f : g_cfg.fixtures)
-    if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb});
+    if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb, f.sidusRgb, f.sidusCurve});
   g_sidus.configure(aputure);
   sidus_mesh::setKeys(g_cfg);
   cluster_link::reconfigure();  // name, priority, cluster fields

@@ -162,15 +162,24 @@ const Member *Core::member(uint64_t id) const {
 
 bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
   if (!active_ || n > kMaxOutputEntries) return false;
+  bool fx = false;
+  for (size_t i = 0; i < n; i++) fx |= v[i].v.fx != 0;
+  // With effects each light takes kOutputFxEntry more: fewer fit, so it may take two frames
+  if (fx && n > kMaxOutputFxEntries)
+    return sendOutput(snapshot, v, kMaxOutputFxEntries) &&
+           sendOutput(snapshot, v + kMaxOutputFxEntries, n - kMaxOutputFxEntries);
   uint8_t b[kMaxBody];
-  b[0] = snapshot ? 1 : 0;
+  b[0] = (snapshot ? 1 : 0) | (fx ? kOutputHasFx : 0);
   b[1] = static_cast<uint8_t>(n);
   for (size_t i = 0; i < n; i++) {
     uint8_t *e = b + kOutputHead + i * kOutputEntry;
     e[0] = v[i].lightId, e[1] = v[i].v.dim, e[2] = v[i].v.r, e[3] = v[i].v.g, e[4] = v[i].v.b, e[5] = v[i].v.w;
     e[6] = v[i].v.ct, e[7] = v[i].v.gm;
   }
-  return sendFrame(Type::Output, b, kOutputHead + n * kOutputEntry);
+  size_t len = kOutputHead + n * kOutputEntry;
+  if (fx)
+    for (size_t i = 0; i < n; i++) b[len++] = v[i].v.fx;
+  return sendFrame(Type::Output, b, len);
 }
 
 // State: cues (2 each), master, flags (1 = blackout), programmer count, editing (2)
@@ -282,6 +291,9 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
           v[i].v.dim = e[1], v[i].v.r = e[2], v[i].v.g = e[3], v[i].v.b = e[4], v[i].v.w = e[5];
           v[i].v.ct = e[6], v[i].v.gm = e[7];
         }
+        const uint8_t *fx = body + kOutputHead + cnt * kOutputEntry;
+        if ((body[0] & kOutputHasFx) && bn >= kOutputHead + cnt * (kOutputEntry + kOutputFxEntry))
+          for (size_t i = 0; i < cnt; i++) v[i].v.fx = fx[i];
         onOutput(from == leader(), body[0] & 1, v, cnt);
       }
       break;

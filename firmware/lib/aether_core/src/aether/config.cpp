@@ -57,11 +57,25 @@ std::string toHex(const uint8_t *p, size_t n) {
   return s;
 }
 
+// An Aputure light's dimming curve: -1 = the light's own (not sent), else Sidus Link's 0-3
+const char *sidusCurveName(int8_t c) {
+  static const char *const kN[] = {"linear", "exp", "log", "s"};
+  return c >= 0 && c < 4 ? kN[c] : "light";
+}
+bool parseSidusCurve(const std::string &s, int8_t &c) {
+  if (s == "light") return c = -1, true;
+  static const char *const kN[] = {"linear", "exp", "log", "s"};
+  for (int8_t i = 0; i < 4; i++)
+    if (s == kN[i]) return c = i, true;
+  return false;
+}
+
 bool parsePersonality(const std::string &s, Personality &p) {
   if (s == "5ch") p = Personality::Ch5;
   else if (s == "4ch") p = Personality::Ch4;
   else if (s == "1ch") p = Personality::Ch1;
   else if (s == "7ch") p = Personality::Ch7;
+  else if (s == "9ch") p = Personality::Ch9;
   else return false;
   return true;
 }
@@ -113,6 +127,7 @@ const char *personalityName(Personality p) {
     case Personality::Ch4: return "4ch";
     case Personality::Ch1: return "1ch";
     case Personality::Ch7: return "7ch";
+    case Personality::Ch9: return "9ch";
     default: return "5ch";
   }
 }
@@ -179,6 +194,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
       o["meshAddr"] = f.meshAddr;
       o["elements"] = f.elements;
       o["kelvin"] = f.kelvin;
+      o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+      o["dimCurve"] = sidusCurveName(f.sidusCurve);
       if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
     }
   }
@@ -348,7 +365,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
       std::string pers = "5ch";
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
-      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch or 7ch", false;
+      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch, 7ch or 9ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
       // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
       // without them keeps them
@@ -358,6 +375,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
           if (old.aputure && type == "aputure") {
             f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
+            f.sidusRgb = old.sidusRgb, f.sidusCurve = old.sidusCurve;
             for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
           }
         }
@@ -366,6 +384,13 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
         if (!readUint(fo, "meshAddr", f.meshAddr, 1, 0x7FFF, err)) return false;
         if (!readUint(fo, "elements", f.elements, 1, 32, err)) return false;
         if (!readUint(fo, "kelvin", f.kelvin, 2000, 10000, err)) return false;
+        std::string colour = f.sidusRgb ? "rgb" : "hsi";
+        if (!readField<const char *>(fo, "colour", colour, err)) return false;
+        if (colour != "hsi" && colour != "rgb") return err = "an Aputure light's colour must be hsi or rgb", false;
+        f.sidusRgb = colour == "rgb";
+        std::string dc = sidusCurveName(f.sidusCurve);
+        if (!readField<const char *>(fo, "dimCurve", dc, err)) return false;
+        if (!parseSidusCurve(dc, f.sidusCurve)) return err = "an Aputure light's dimCurve must be light, linear, exp, log or s", false;
         std::string dk;
         if (!readField<const char *>(fo, "devKey", dk, err)) return false;
         if (!dk.empty() && !parseHex(dk, f.devKey, 16)) return err = "device key must be 32 hex characters", false;

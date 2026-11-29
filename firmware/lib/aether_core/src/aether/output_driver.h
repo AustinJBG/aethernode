@@ -13,11 +13,27 @@ struct FixtureValues {
   // 0 = the light's own setting; ct 1-255 spans kCtMinK-kCtMaxK, gm 1-255 spans -10..+10
   // (128 = none). See ctKelvin and gmTint.
   uint8_t ct = 0, gm = 0;
+  // The light's own built-in effect, for lights that have them (Aputure). One byte, as there are
+  // hundreds of these: the effect in the low 4 bits (0 = none, 1-15, see sidus::effectName), its
+  // rate step in the high 4 (0 = the effect's default, 1-11 slowest to fastest: the light has 11).
+  // The look's dim sets its intensity, and its colour or white the effect's where it takes one.
+  uint8_t fx = 0;
+  uint8_t fxEffect() const { return fx & 0x0F; }
+  uint8_t fxStep() const { return fx >> 4; }
+  void setFx(uint8_t effect, uint8_t step) {
+    fx = static_cast<uint8_t>((effect > 15 ? 0 : effect) | (step > 11 ? 11 : step) << 4);
+  }
   bool operator==(const FixtureValues &o) const {
-    return dim == o.dim && r == o.r && g == o.g && b == o.b && w == o.w && ct == o.ct && gm == o.gm;
+    return dim == o.dim && r == o.r && g == o.g && b == o.b && w == o.w && ct == o.ct && gm == o.gm && fx == o.fx;
   }
   bool operator!=(const FixtureValues &o) const { return !(*this == o); }
 };
+
+// An effect's rate as a channel (0 = the effect's default, 1-255 slowest to fastest) and its step
+inline uint8_t fxStepOfRate(uint8_t rate) { return rate ? static_cast<uint8_t>(1 + ((rate - 1) * 10 + 127) / 254) : 0; }
+inline uint8_t fxRateOfStep(uint8_t step) {
+  return step ? static_cast<uint8_t>(1 + ((step > 11 ? 10 : step - 1) * 254 + 5) / 10) : 0;
+}
 
 constexpr uint16_t kCtMinK = 2000, kCtMaxK = 10000;
 // 0 = none (the light's own)

@@ -15,11 +15,17 @@ enum class Personality : uint8_t {
   Ch4,  // R, G, B, W; level comes from the colour values
   Ch1,  // Dim only, colour fixed in the patch
   Ch7,  // Dim, R, G, B, W, colour temperature, green/magenta (Aputure: see FixtureValues)
+  Ch9,  // Ch7, then the light's built-in effect and its rate (Aputure)
 };
 
 enum class DimmerCurve : uint8_t { Linear, Square, SCurve };
 
 uint8_t footprint(Personality p);
+
+// The effect channel (Ch9): its DMX value to FixtureValues::fx. 0-9 is none, then a band of 16
+// values per effect, in sidus::effectName's order (10-25 the first, 234-249 the last).
+constexpr uint8_t kFxCount = 15;
+uint8_t fxFromDmx(uint8_t v);
 
 // Applies a dimmer curve, then the minimum level (any non-zero input gives at least minLevel, so
 // the bottom of a fade doesn't cut out early). 0 stays 0.

@@ -186,6 +186,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="box editbar" id="progEdit" style="display:none"><div class="row"><span class="grow">Editing <b id="progEditN"></b>: changes are live</span><button class="btn sm pri" onclick="updateLook()" title="Store the programmer in this look">Update</button><button class="btn sm" onclick="cancelEdit()" title="Drop the changes: the programmer is cleared">Cancel</button></div></div>
 <div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
+<div class="enc fx" id="fxRow" style="display:none;grid-template-columns:74px 1fr 1fr"><span class="l">Effect</span><select id="fxSel" title="The light's own built-in effect (Aputure). Intensity sets its level; the colour or white its colour where it takes one"></select><input type="range" id="fxRate" min="0" max="255" title="Rate: far left = the effect's own default, then slowest to fastest"></div>
 <div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
 <div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
@@ -338,7 +339,9 @@ function lookColour(v){if(!v)return '#000';let[d,r,g,b,w]=v;if(!r&&!g&&!b){r=g=b
  const k=Math.max(.06,d/255);return 'rgb('+[r,g,b].map(x=>Math.round(x*k)).join(',')+')'}
 // ---- programmer ----
 const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White'],['ct','Colour temp'],['gm','Green / magenta']],IX={dim:0,r:1,g:2,b:3,w:4,ct:5,gm:6};
-let prog=[0,0,0,0,0,0,0];
+let prog=[0,0,0,0,0,0,0,0,0];
+// The Aputure lights' built-in effects, in the firmware's order (fx 1-15)
+const FX=['Club lights','Paparazzi','Lightning','TV','Candle','Fire','Strobe','Explosion','Faulty bulb','Pulsing','Welding','Cop car','Colour chase','Party lights','Fireworks'];
 // Colour temperature and tint (Aputure): 0 = the light's own setting. ct 1-255 is 2000-10000 K,
 // gm 1-255 is -10..+10 (128 = none), as in the node's values.
 const ctK=v=>v?Math.round(2000+(v-1)*8000/254):0,kCt=k=>k?1+Math.round((Math.max(2000,Math.min(10000,k))-2000)*254/8000):0;
@@ -350,7 +353,8 @@ function chFrom(c,x){return c=='ct'?(x?kCt(x):0):c=='gm'?(x===''||x==null?0:tGm(
 function chStep(c,v,d,coarse){if(c=='ct'){const k=(v?ctK(v):5600)+d*(coarse?1000:100);return kCt(k)}
  if(c=='gm')return tGm((v?gmT(v):0)+d);const p=Math.max(0,Math.min(100,Math.round(v/2.55)+d*(coarse?10:1)));return Math.round(p*2.55)}
 $('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number"'+(isWhiteCh(c)?' placeholder="own" title="'+(c=='ct'?'Kelvin, 2000-10000. Blank: the light\'s own setting':'-10 (magenta) to +10 (green). Blank: none')+'"':' min="0"')+'><span class="pm"><button class="btn sm" data-d="-1">&minus;</button><button class="btn sm" data-d="1">+</button></span></div>').join('');
-function showProg(){Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c,v=prog[IX[c]]||0;e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');if(c=='ct'){n.min=2000;n.max=10000;n.step=100}else if(c=='gm'){n.min=-10;n.max=10}else n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=chText(c,v)});
+function showFx(){if(document.activeElement!==$('fxSel'))$('fxSel').value=prog[7]||0;if(document.activeElement!==$('fxRate'))$('fxRate').value=prog[8]||0}
+function showProg(){showFx();Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c,v=prog[IX[c]]||0;e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');if(c=='ct'){n.min=2000;n.max=10000;n.step=100}else if(c=='gm'){n.min=-10;n.max=10}else n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=chText(c,v)});
  $('picker').value=hex([prog[1],prog[2],prog[3]])}
 function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel(c=='ct'?{kelvin:ctK(v)}:c=='gm'?(v?{gm:gmT(v)}:{gm:0}):{[c]:v},0.1)}
 // One wheel rule for every fader (programmer, master, submasters): one tick is 1%, Shift+wheel
@@ -374,6 +378,9 @@ Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
  e.querySelector('[type=number]').onchange=ev=>setCh(c,chFrom(c,ev.target.value===''?'':+ev.target.value));
  e.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>setCh(c,isWhiteCh(c)?chStep(c,prog[IX[c]],+b.dataset.d,false):units=='dmx'?prog[IX[c]]+(+b.dataset.d):(pct(prog[IX[c]])+(+b.dataset.d))*2.55));
  onWheel(e,ev=>{const d=wheelDir(ev);if(!d)return;setCh(c,chStep(c,prog[IX[c]]||0,d,ev.shiftKey))})});
+$('fxSel').innerHTML='<option value="0">None</option>'+FX.map((n,i)=>'<option value="'+(i+1)+'">'+n+'</option>').join('');
+$('fxSel').onchange=e=>{prog[7]=+e.target.value;if(prog[7]&&!prog[0])prog[0]=255;showProg();setSel(prog[7]?{fx:prog[7],dim:prog[0]}:{fx:0},0)};
+$('fxRate').oninput=e=>{prog[8]=+e.target.value;setSel({fxRate:prog[8]},0)};
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');
@@ -433,8 +440,8 @@ function loadProg(force){if(!st||(!force&&busy()))return;const ids=[...sel].filt
  Q('#prog input,#prog .enc button,#prog .sw button').forEach(e=>e.disabled=!ids.length);
  const all=ids.length&&ids.every(i=>lightById(i).parked);$('parkBtn').textContent=all?'Unpark':'Park';$('parkBtn').classList.toggle('on',ids.some(i=>lightById(i).parked));
  // colour temperature and tint only for lights that have them
- const white=ids.some(i=>lightById(i).type=='aputure');Q('.enc.ct,.enc.gm').forEach(e=>e.style.display=white?'':'none');
- if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0,0,0]).slice();while(prog.length<7)prog.push(0);showProg()}}
+ const white=ids.some(i=>lightById(i).type=='aputure');Q('.enc.ct,.enc.gm').forEach(e=>e.style.display=white?'':'none');$('fxRow').style.display=white?'grid':'none';
+ if(l){prog=(l.parked?l.look:l.local||l.look||[0,0,0,0,0,0,0,0,0]).slice();while(prog.length<9)prog.push(0);showProg()}}
 // ---- fixture tiles ----
 let cardIds='';
 const STN={console:'console',local:'local',park:'parked',identify:'identify'};
@@ -626,12 +633,14 @@ function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'
  $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
  $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
  const cl=st.cluster,nodes=cl?[{id:cl.self,name:st.name}].concat(cl.members.map(m=>({id:m.id,name:m.name}))):[];
- const key=JSON.stringify([st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin,l.sentBy,l.personality]),nodes,cfg&&cfg.fixtures.map(f=>f.sentBy)]);if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const key=JSON.stringify([st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin,l.sentBy,l.personality,l.colour,l.dimCurve]),nodes,cfg&&cfg.fixtures.map(f=>f.sentBy)]);if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
  const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='aputure').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
-  '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span><select title="DMX channels: 5 = intensity, red, green, blue, white; 4 = no intensity; 1 = intensity only; 7 = 5 plus colour temperature and green/magenta" onchange="editLight('+l.id+',{personality:this.value})">'+[['5ch','5 ch'],['4ch','4 ch'],['1ch','1 ch'],['7ch','7 ch +CT G/M']].map(([v,t])=>'<option value="'+v+'"'+((l.personality||'5ch')==v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></td>'+
+  '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span><select title="DMX channels: 5 = intensity, red, green, blue, white; 4 = no intensity; 1 = intensity only; 7 = 5 plus colour temperature and green/magenta; 9 = 7 plus the light\'s own effect and its rate (Aputure)" onchange="editLight('+l.id+',{personality:this.value})">'+[['5ch','5 ch'],['4ch','4 ch'],['1ch','1 ch'],['7ch','7 ch +CT G/M'],['9ch','9 ch +CT G/M FX']].map(([v,t])=>'<option value="'+v+'"'+((l.personality||'5ch')==v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select>'+
-   (l.type=='aputure'?'<input type="number" min="2000" max="10000" step="100" style="width:84px" title="Colour temperature for white (K)" value="'+l.kelvin+'" onchange="editLight('+l.id+',{kelvin:+this.value})"><span class="faint small">K</span>':'')+'</div></td>'+
+   (l.type=='aputure'?'<input type="number" min="2000" max="10000" step="100" style="width:84px" title="Colour temperature for white (K)" value="'+l.kelvin+'" onchange="editLight('+l.id+',{kelvin:+this.value})"><span class="faint small">K</span>'+
+    '<select title="How colours go to the light: HSI (hue and saturation) or its native RGB" onchange="editLight('+l.id+',{colour:this.value})">'+[['hsi','HSI'],['rgb','RGB']].map(([v,t])=>'<option value="'+v+'"'+((l.colour||'hsi')==v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
+    '<select title="The light\'s dimming curve. Light\'s own: AetherNode leaves it as set on the light" onchange="editLight('+l.id+',{dimCurve:this.value})">'+[['light','Light\'s own curve'],['linear','Linear'],['exp','Exponential'],['log','Logarithmic'],['s','S curve']].map(([v,t])=>'<option value="'+v+'"'+((l.dimCurve||'light')==v?' selected':'')+'>'+t+'</option>').join('')+'</select>':'')+'</div></td>'+
   '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+(cl?sentBySel(l,nodes):'')+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs, or add an Aputure light.</td></tr>'}

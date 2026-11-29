@@ -4,7 +4,9 @@
 //
 // Sidus lights are Bluetooth SIG Mesh nodes. They take a vendor message, opcode 0x26, with a
 // 10-byte payload: p[0] is the sum of p[1..9], p[9] the command, the rest a bit field (bit k is
-// bit k%8 of p[k/8]). Proven on an MC Pro.
+// bit k%8 of p[k/8]). Proven on an MC Pro. Native RGB, the built-in effects and the dimming curve
+// follow Sidus Link's own packing as published by neyako/amaran-hacs (MIT) and OpenClapper
+// (Apache-2.0), whose test vectors the unit tests check against.
 #pragma once
 
 #include <cstddef>
@@ -26,13 +28,37 @@ void intensity(uint8_t out[kPayload], uint16_t v);
 void cct(uint8_t out[kPayload], uint16_t kelvin, uint16_t v, int gm = 0);  // gm -10..10
 void hsi(uint8_t out[kPayload], uint16_t hue, uint8_t sat, uint16_t v);   // hue 0-360, sat 0-100
 void power(uint8_t out[kPayload], bool on);
+// Native RGB: each channel 0-1000, intensity v
+void rgb(uint8_t out[kPayload], uint16_t r, uint16_t g, uint16_t b, uint16_t v);
+// The light's dimming curve: 0 linear, 1 exponential, 2 logarithmic, 3 S
+void curve(uint8_t out[kPayload], uint8_t c);
+
+// Built-in effects (the first generation, which the MC has): code 0-14, as named here
+constexpr uint8_t kEffects = 15;
+const char *effectName(uint8_t code);  // "" past the end
+// The highest frequency step an effect takes (10 or 11; 11 is random on some)
+uint8_t effectMaxFrequency(uint8_t code);
+// What an effect is lit with, for the effects that take it: white at kelvin, or a colour for
+// Faulty bulb and Pulsing. The other effects' settings are Sidus Link's defaults.
+struct EffectLook {
+  uint16_t kelvin = 5600;
+  bool colour = false;
+  uint16_t hue = 0;
+  uint8_t sat = 100;
+};
+// Runs effect `code` at intensity v and frequency step freq (0 = Sidus Link's default, 5)
+void effect(uint8_t out[kPayload], uint8_t code, uint16_t v, uint8_t freq, const EffectLook &look);
+// Stops the running effect: the light goes back to plain white
+void effectOff(uint8_t out[kPayload]);
 
 // What an Aputure light shows for these values. Returns false for off (dim 0, or nothing lit).
 // White goes out as CCT: W alone (its level is W), or equal R, G and B (plus W). Its colour
 // temperature and tint are the values' ct and gm, or `kelvin` and none where they're 0. A colour
 // goes out as HSI, with W paling it. rgbOnly: always HSI.
 // Like any RGBW light, dim with no colour and no white is dark (0.15 and before: full white).
-bool render(const FixtureValues &v, uint16_t kelvin, bool rgbOnly, uint8_t out[kPayload]);
+// rgb: colours as native RGB instead of HSI (white stays CCT). An effect (v.fx) runs at dim, with
+// the colour or the white temperature where the effect takes one.
+bool render(const FixtureValues &v, uint16_t kelvin, bool rgbOnly, uint8_t out[kPayload], bool rgb = false);
 
 }  // namespace sidus
 
@@ -49,6 +75,8 @@ struct SidusLight {
   uint16_t addr = 0;  // the light's unicast address
   uint16_t kelvin = 5600;
   bool rgbOnly = false;
+  bool rgb = false;    // colours as native RGB (else HSI)
+  int8_t curve = -1;   // dimming curve to set on it: -1 = leave the light's own
 };
 
 struct SidusTunables {
@@ -81,7 +109,7 @@ class SidusDriver : public OutputDriver {
   SidusTunables &tunables() { return tun_; }
 
  private:
-  enum class Item : uint8_t { None, Off, On, State };
+  enum class Item : uint8_t { None, Off, On, Curve, FxStop, State };
   struct Light {
     SidusLight cfg;
     bool wantOn = false, set = false;
@@ -90,6 +118,8 @@ class SidusDriver : public OutputDriver {
     int8_t power = -1;  // last sent: -1 unknown, 0 off, 1 on
     bool haveState = false;
     uint8_t have[sidus::kPayload] = {0};
+    int8_t curveHave = -1;   // the curve last set on it (-1 = not yet)
+    bool fxHave = false;     // the last state sent was an effect: stop it before plain light
     Item last = Item::None;
     uint8_t copiesLeft = 0;
     bool refreshDue = false;

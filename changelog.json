@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "0.19.0",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Aputure lights' own effects",
+          "detail": "An Effect row on Live runs the light's 15 built-in effects (Club lights to Fireworks) at a rate, lit at the look's intensity and, where the effect takes one, its white or colour. The light runs it itself, so it stays smooth however busy the radio is. Looks, cues, the cluster and the new 9-channel DMX mode (7 ch plus effect and rate) carry it. Not yet tried on an MC Pro."
+        },
+        {
+          "type": "added",
+          "title": "Native RGB for Aputure lights",
+          "detail": "A light can take colours as its native RGB instead of HSI (hue and saturation), red, green and blue as they are. HSI stays the default; white still goes as CCT."
+        },
+        {
+          "type": "added",
+          "title": "Aputure dimming curve",
+          "detail": "Linear, exponential, logarithmic or S, set on the light itself from its row on Lights. The default leaves the light's own."
+        },
+        {
+          "type": "fixed",
+          "title": "White above 10 000 K on Aputure lights",
+          "detail": "Above 10 000 K the colour temperature went out wrong (the light's extended range takes the tens over 1000). The colour temperature channels stop at 10 000 K, so no look used it yet; the effects can."
+        }
+      ]
+    },
+    {
       "version": "0.18.8",
       "stage": "InDev",
       "date": "2026-11-29",
