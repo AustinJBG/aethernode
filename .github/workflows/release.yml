@@ -1,11 +1,17 @@
-# Pushing a v* tag (v0.14.0, matching version.h) builds both boards, makes the flashable images,
-# attaches them to a GitHub release and publishes the web installer (installer/index.html plus the
-# images) to GitHub Pages. Run it by hand (Actions > Release > Run workflow) to republish the
-# installer from a branch without making a release.
+# Pushing a v* tag (v0.17.0, matching version.h) builds both boards and publishes:
+#   - a GitHub release with the full USB images, the Wi-Fi update files and the flash scripts
+#   - the GitHub Pages site (https://austinjbg.github.io/aethernode/): the web installer
+#     (installer/index.html) with its images, and the update feed nodes check (ota/latest.json
+#     plus each board's update file, see scripts/ota_feed.py and firmware/src/ota_pull.h)
+#
+# Run by hand (Actions > Release > Run workflow) on a branch, it builds everything and keeps it as
+# the run's artifacts without publishing: nodes only ever see firmware from a tag. Run it on a tag
+# to publish that tag again.
 #
 # One-time setup (README.md > Releases): Settings > Pages > Source: GitHub Actions, and in
 # Settings > Environments > github-pages allow the tag pattern v* (out of the box only the default
-# branch may deploy there). Runs on AG's self-hosted Unraid runner, like firmware.yml.
+# branch may deploy there). Only AG pushes tags, so this runs on AG's self-hosted Unraid runner,
+# like firmware.yml's own pushes.
 name: Release
 
 on:
@@ -27,6 +33,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # create the release
+    env:
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,11 +52,8 @@ jobs:
       # Builds both boards, then makes the merged full images (offsets from the build), Wi-Fi
       # update files and ESP Web Tools manifests. On a tag it first checks the tag is v<version.h>.
       # CI has no config/lights.local.json, so the images carry no mesh key and no lights (as
-      # intended: they're for anyone's node).
+      # intended: they're for anyone's node, and a node keeps its own key through an update).
       - name: Build and make images
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           set -- esp32dev wt32-eth01
           if [ "$REF_TYPE" = "tag" ]; then set -- --tag "$REF_NAME" "$@"; fi
@@ -55,7 +61,15 @@ jobs:
           mv site/release release
           cp installer/index.html docs/logo.svg scripts/flash.py scripts/flash.ps1 site/
           cp scripts/flash.py scripts/flash.ps1 release/
-          ls -l site site/firmware/* release
+
+      # The update feed, from the same build: latest.json and the update files side by side
+      - name: Update feed
+        run: |
+          set -- esp32dev wt32-eth01
+          if [ "$REF_TYPE" = "tag" ]; then set -- --tag "$REF_NAME" "$@"; fi
+          python scripts/ota_feed.py --out site/ota "$@"
+          cat site/ota/latest.json
+          ls -l site site/firmware/* site/ota release
 
       - name: Release notes
         id: notes
@@ -69,9 +83,10 @@ jobs:
               lines.append("- **%s:** %s" % (label.get(e["type"], e["type"]), e["title"]))
               if e.get("detail"):
                   lines.append("  " + e["detail"])
-          lines += ["", "**Install:** the web installer on this repo's GitHub Pages site (Chrome or Edge), or "
-                    "`flash.ps1` / `flash.py` with `aethernode-<version>-<board>.bin`. **Update a running node:** "
-                    "upload `aethernode-<version>-<board>-ota.bin` on its Setup > Firmware page."]
+          lines += ["", "**Update a running node:** Setup > System > Updates > Check for updates, then Install "
+                    "(or upload `aethernode-<version>-<board>-ota.bin` on Setup > System > Firmware). "
+                    "**Install on a new board:** the web installer at https://austinjbg.github.io/aethernode/ "
+                    "(Chrome or Edge), or `flash.ps1` / `flash.py` with `aethernode-<version>-<board>.bin`."]
           open("release-notes.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("title=%s%s\n" % (top["version"], " " + top["stage"] if top.get("stage") else ""))
@@ -88,12 +103,21 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
 
-      - uses: actions/upload-pages-artifact@v3
+      # A branch run: keep what it built, publish nothing
+      - if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/
+
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
   pages:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: [self-hosted, unraid]
     timeout-minutes: 10
     permissions:

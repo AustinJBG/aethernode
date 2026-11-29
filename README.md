@@ -23,8 +23,10 @@ No PlatformIO needed to put AetherNode on a board:
   [releases](https://github.com/AustinJBG/aethernode/releases), then
   `.\flash.ps1 aethernode-<version>-esp32dev.bin COM5` (or `python flash.py <file> <port>`).
   Needs Python and `pip install "esptool>=4.7,<5"`.
-- **Update a running node over Wi-Fi** (keeps its settings): upload
-  `aethernode-<version>-<board>-ota.bin` on its **Setup > Firmware** page, or
+- **Update a running node** (keeps its settings): **Setup > System > Updates > Check for
+  updates**, then **Install**: the node downloads the new firmware itself (in a cluster, **Install
+  on every member** on the leader does them all). Or upload
+  `aethernode-<version>-<board>-ota.bin` on its **Setup > System > Firmware** page, or
   `curl -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
   (add `-u admin:<password>` once it has an admin password).
 
@@ -37,13 +39,23 @@ first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restor
 Pushing a tag `v<version>` (matching `version.h`) runs `.github/workflows/release.yml`: it builds
 both boards, makes the merged images (`scripts/release_images.py`, offsets from the PlatformIO
 build), attaches them to a GitHub release and publishes the installer (`installer/index.html`) and
-images to GitHub Pages. One-time setup in the repo settings:
+images to GitHub Pages, along with the update feed nodes check (`scripts/ota_feed.py`). Running it
+by hand on a branch builds everything without publishing anything. One-time setup in the repo
+settings:
 
 1. **Settings > Pages > Build and deployment > Source: GitHub Actions.**
 2. **Settings > Environments > github-pages > Deployment branches and tags:** add the tag rule
    `v*` (out of the box only the default branch may deploy to Pages).
 
-Pages on a private repository needs a paid GitHub plan, and the site is public either way.
+3. **Settings > Actions > General > Fork pull request workflows:** require approval for all
+   external contributors. (Fork PRs run on GitHub's own runners, never on the Unraid one.)
+
+**The update feed.** `https://austinjbg.github.io/aethernode/ota/latest.json` lists the newest
+version, its notes and, for each board, its update file's URL, size and sha256. A node downloads
+the file over HTTPS (checked against the public CA roots), checks the size and sha256, and restarts
+into it on trial, going back by itself if it doesn't come up healthy. The feed address is the
+`otaFeed` setting (Setup > System > Updates), shared by a cluster; point it somewhere else to use
+your own host (https with a publicly trusted certificate). Nothing on a node needs a token.
 
 ## Quick start (firmware)
 
@@ -56,32 +68,6 @@ Tests without hardware: `pio test -e native` (runs in CI).
 
 Layout: `firmware/lib/aether_core` is the hardware-free logic (FastCon encoder, BR Mesh driver and
 scheduler, channel map, console, throughput tests); `firmware/src` is the ESP32 glue.
-
-## Updates (publishing a release)
-
-Nodes update themselves from a feed (Setup > System > Updates): `latest.json` lists the newest
-version, its notes and, for each board, a bin's URL, size and sha256. The node downloads the bin
-over HTTPS (public CA roots), checks both, and restarts into it on trial, rolling back by itself if
-it doesn't come up healthy. Its feed URL is the `otaFeed` setting, shared by a cluster; the default
-is `https://github.com/AustinJBG/aethernode-releases/releases/latest/download/latest.json`.
-
-Pushing a `v*` tag that matches `version.h` (e.g. `git tag v0.17.0 && git push origin v0.17.0`) runs
-`.github/workflows/ota-release.yml`: it builds both boards, writes the feed with
-`scripts/ota_feed.py` and publishes it. This repo is private, so the feed goes somewhere public
-(no token ever goes on a node). Set one or both, in Settings > Secrets and variables > Actions:
-
-- **A public releases-only repo** (matches the nodes' default feed). Create an empty public repo
-  `AustinJBG/aethernode-releases`. Make a fine-grained personal access token with access to that
-  repo only and *Contents: Read and write*; save it here as the secret `OTA_RELEASES_TOKEN`, and
-  add the variable `OTA_RELEASES_REPO` = `AustinJBG/aethernode-releases`. Each tag becomes a
-  release there holding `latest.json` and the bins.
-- **A folder on the Unraid runner**, served by a web server with a real certificate (nodes accept
-  only https with a publicly trusted certificate, so a self-signed one won't do): mount a share
-  into the runner container and add the variable `OTA_PUBLISH_DIR` = that path inside the
-  container. Then set each node's feed to `https://<your host>/<path>/latest.json`.
-
-With neither set, the feed is only kept as the run's `ota-feed` artifact. To try it without a
-board: `python scripts/ota_feed.py --out ota esp32dev wt32-eth01` after building both envs.
 
 ## Licence
 

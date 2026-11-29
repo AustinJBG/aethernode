@@ -3,12 +3,12 @@
 
 Run after `pio run -e esp32dev -e wt32-eth01` (from the repo root):
 
-    python scripts/ota_feed.py --out ota esp32dev wt32-eth01
-    python scripts/ota_feed.py --out ota --tag v0.17.0 --base-url https://github.com/o/r/releases/download/v0.17.0/ esp32dev
+    python scripts/ota_feed.py --out site/ota --tag v0.17.0 esp32dev wt32-eth01
 
 Each bin is the app image (firmware/.pio/build/<env>/firmware.bin), the same file the setup page
-uploads, copied as aethernode-<version>-<env>.bin. latest.json lists it with its size and sha256
-(the node checks both before it switches to it) and the newest changelog.json entry as the notes.
+uploads, copied as aethernode-<version>-<env>-ota.bin (the release's Wi-Fi update file).
+latest.json lists it with its size and sha256 (the node checks both before it switches to it) and
+the newest changelog.json entry as the notes. The release workflow puts it all on the Pages site.
 Without --base-url the bins are named relative to latest.json, so they must sit next to it.
 The format is read by firmware/lib/aether_core/src/aether/ota_feed.h.
 """
@@ -64,7 +64,7 @@ def main():
             data = f.read()
         if not data or data[0] != 0xE9 or len(data) > MAX_IMAGE:
             sys.exit("%s doesn't look like an ESP32 app image" % src)
-        name = "aethernode-%s-%s.bin" % (version, env)
+        name = "aethernode-%s-%s-ota.bin" % (version, env)
         shutil.copyfile(src, os.path.join(a.out, name))
         boards[env] = {"url": base + name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         print("%s: %d bytes, sha256 %s" % (name, len(data), boards[env]["sha256"]))

@@ -1,10 +1,11 @@
 // Pull updates: the firmware feed a node checks (latest.json) and how versions compare. Pure C++.
 //
-// The feed is written by CI on a v* tag (.github/workflows/release.yml, scripts/ota_feed.py):
+// The feed is written by CI on a v* tag (.github/workflows/release.yml, scripts/ota_feed.py) and
+// served from the project's GitHub Pages site:
 //
 //   {"aethernode": 1, "version": "0.17.0", "stage": "InDev", "date": "2026-11-28",
 //    "notes": ["Added: pull updates", ...],
-//    "boards": {"esp32dev":   {"url": "aethernode-0.17.0-esp32dev.bin", "size": 1234567, "sha256": "<64 hex>"},
+//    "boards": {"esp32dev":   {"url": "aethernode-0.17.0-esp32dev-ota.bin", "size": 1234567, "sha256": "<64 hex>"},
 //               "wt32-eth01": {...}}}
 //
 // A bin's url may be absolute (https://...) or relative to the feed's own URL. Only https is

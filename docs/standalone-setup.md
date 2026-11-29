@@ -34,17 +34,19 @@ GitHub release, install Python and esptool (`py -m pip install "esptool>=4.7,<5"
 (Windows: Device Manager > Ports), then:
 
 ```powershell
-.\flash.ps1 .\aethernode-0.14.0-esp32dev.bin COM5
+.\flash.ps1 .\aethernode-0.17.0-esp32dev.bin COM5
 ```
 
-or `python flash.py aethernode-0.14.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
+or `python flash.py aethernode-0.17.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
 (`--erase`) wipes the whole flash first, looks and cues included. Both refuse the `-ota` file.
 
-**Over Wi-Fi:** on the node's page, **Setup > Firmware**, choose the `-ota.bin` file and tap
-**Update** (or **Update all nodes**, section 5). From a terminal or script:
+**Over Wi-Fi:** easiest is **Setup > System > Updates > Check for updates**, then **Install**:
+the node downloads the newest release itself (section 5). Or, on **Setup > System > Firmware**,
+choose the `-ota.bin` file and tap **Update** (or **Update all nodes**, section 5). From a
+terminal or script:
 
 ```powershell
-curl.exe -F firmware=@aethernode-0.14.0-esp32dev-ota.bin http://<node-ip>/api/update
+curl.exe -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
 ```
 
 Add `-u admin:<password>` once the node has an admin password. A file built for the other board

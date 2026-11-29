@@ -44,9 +44,8 @@ struct GroupConfig {
 };
 constexpr size_t kMaxGroups = 32;
 
-// Where the release workflow publishes by default (a public, releases-only repo; see README.md)
-constexpr const char *kDefaultOtaFeed =
-    "https://github.com/AustinJBG/aethernode-releases/releases/latest/download/latest.json";
+// Where the release workflow publishes the update feed: the project's GitHub Pages site (README.md)
+constexpr const char *kDefaultOtaFeed = "https://austinjbg.github.io/aethernode/ota/latest.json";
 
 struct NodeConfig {
   std::string name = "aethernode";  // mDNS host name and access-point name

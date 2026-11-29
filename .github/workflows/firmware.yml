@@ -1,10 +1,11 @@
 # Builds the firmware and runs the native (no-hardware) tests on every push and pull request,
 # and scans for committed secrets. Runs on AG's self-hosted Unraid runner, so nothing runs on the
-# dev PC.
+# dev PC, except pull requests from forks: the repo is public, and a stranger's code must never
+# run on AG's server, so those go to GitHub's hosted runners (free for public repos).
 #
 # NOTE: runners are registered per repository on a personal account. Until a runner with the
 # "unraid" label is registered for THIS repo (Settings -> Actions -> Runners), jobs wait in the
-# queue. To use GitHub's hosted runners instead, change runs-on to ubuntu-latest.
+# queue. To use GitHub's hosted runners for everything, change runs-on to ubuntu-latest.
 name: Firmware
 
 on:
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   firmware:
-    runs-on: [self-hosted, unraid]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","unraid"]') }}
     timeout-minutes: 30
     defaults:
       run:
@@ -54,12 +55,12 @@ jobs:
         working-directory: .
         run: python scripts/release_images.py --out "$RUNNER_TEMP/images" esp32dev wt32-eth01
 
-      # The pull-update feed a release would publish (ota-release.yml), not published here
+      # The update feed a release would publish (release.yml), not published here
       - name: Update feed
         run: python ../scripts/ota_feed.py --out "$RUNNER_TEMP/ota" esp32dev wt32-eth01
 
   changelog:
-    runs-on: [self-hosted, unraid]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","unraid"]') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +71,7 @@ jobs:
       - run: node scripts/changelog-md.mjs --check
 
   secrets:
-    runs-on: [self-hosted, unraid]
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","unraid"]') }}
     timeout-minutes: 10
     # gitleaks-action lists the PR's commits to know what to scan
     permissions:
