@@ -48,7 +48,7 @@ settings:
    `v*` (out of the box only the default branch may deploy to Pages).
 
 3. **Settings > Actions > General > Fork pull request workflows:** require approval for all
-   external contributors. (Fork PRs run on GitHub's own runners, never on the Unraid one.)
+   external contributors. (CI runs on GitHub's own runners, never on a self-hosted one.)
 
 **The update feed.** `https://austinjbg.github.io/aethernode/ota/latest.json` lists the newest
 version, its notes and, for each board, its update file's URL, size and sha256. A node downloads
