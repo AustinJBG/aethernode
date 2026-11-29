@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.7",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Aputure lights stay on at 0",
+          "detail": "At 0 an Aputure light was powered down, and coming back up from off it jumped and stalled while it woke. Now 0 is dark but still on, so a fader up from 0 is as smooth as anywhere else."
+        },
+        {
+          "type": "added",
+          "title": "Sleep for Aputure lights",
+          "detail": "A Sleep button in the Effect row powers an Aputure light down when you want it: it dims to 0 first, and any level wakes it. In a cluster it reaches whichever node sends to the light. Companion: /api/sleep/2."
+        },
+        {
+          "type": "added",
+          "title": "A dimming speed for Aputure lights",
+          "detail": "An Aputure light takes about 15 messages a second, so a fast fader reached it as a few big jumps. Each one now has a speed (Lights, %/s, 15 by default): the node follows the fader in 1% steps at that speed, so a quick 0 to full glides up. Higher is quicker in bigger steps; 0 sends each level as it's set. Effects aren't stepped."
+        }
+      ]
+    },
+    {
       "version": "0.19.6",
       "stage": "InDev",
       "date": "2026-11-29",

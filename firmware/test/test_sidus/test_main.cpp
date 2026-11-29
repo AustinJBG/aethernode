@@ -206,18 +206,57 @@ static void test_driver_off_and_round_robin() {
   TEST_ASSERT_EQUAL(8, r.enc.sent.size());
   TEST_ASSERT_NOT_EQUAL(r.enc.sent[0].first, r.enc.sent[1].first);
   const size_t n = r.enc.sent.size();
+  // 0: it stays on, dark (powered down it jumps when it comes back), twice
   r.drv.setFixture(11, fv(0, 0, 0, 0, 0));
   r.run(1000);
-  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());  // off, twice
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
   TEST_ASSERT_EQUAL_HEX16(0x0101, r.enc.sent[n].first);
-  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n));
-  TEST_ASSERT_EQUAL(0, r.enc.byte8(n));
-  // and back on: power first
+  uint8_t dark[10];
+  sidus::cct(dark, 3200, 0);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(dark, r.enc.sent[n].second.data(), 10);
+  for (size_t i = 0; i < r.enc.sent.size(); i++) TEST_ASSERT_FALSE(r.enc.type(i) == 0x8C && r.enc.byte8(i) == 0);
+  // and back up: the level, no power message
   r.drv.setFixture(11, fv(128, 0, 0, 0, 255));
   r.run(1000);
+  TEST_ASSERT_EQUAL(n + 4, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(n + 2));
+}
+
+// Sleep: it goes dark, then powers down (twice); 0 keeps it asleep, a level wakes it (on first)
+static void test_driver_sleep() {
+  Rig r;
+  r.drv.setFixture(11, fv(128, 0, 0, 0, 255));
+  r.run(1000);
+  size_t n = r.enc.sent.size();
+  r.drv.sleep(11);
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 4, r.enc.sent.size());
+  uint8_t dark[10];
+  sidus::cct(dark, 3200, 0);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(dark, r.enc.sent[n].second.data(), 10);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(dark, r.enc.sent[n + 1].second.data(), 10);
   TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n + 2));
-  TEST_ASSERT_EQUAL(1, r.enc.byte8(n + 2));
-  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(r.enc.sent.size() - 1));
+  TEST_ASSERT_EQUAL(0, r.enc.byte8(n + 2));
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n + 3));
+  r.drv.setFixture(11, fv(0, 0, 0, 0, 255));  // 0: still asleep
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 4, r.enc.sent.size());
+  r.drv.fire(11);  // asleep: nothing
+  r.run(500);
+  TEST_ASSERT_EQUAL(n + 4, r.enc.sent.size());
+  r.drv.setFixture(11, fv(200, 0, 0, 0, 255));  // a level wakes it
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 8, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n + 4));
+  TEST_ASSERT_EQUAL(1, r.enc.byte8(n + 4));
+  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(n + 6));
+  // a light never set, put to sleep: powered down, nothing else
+  Rig q;
+  q.drv.sleep(10);
+  q.run(1000);
+  TEST_ASSERT_EQUAL(2, q.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, q.enc.type(0));
+  TEST_ASSERT_EQUAL(0, q.enc.byte8(0));
 }
 
 static void test_driver_refresh_and_no_keys() {
@@ -663,6 +702,59 @@ static void test_driver_fire() {
   TEST_ASSERT_FALSE(fxOneShot(5));
 }
 
+// A speed: a jump is followed in 1% steps at that speed, each step once, the last twice; down
+// to 0 too. With effects it isn't stepped.
+static void test_driver_speed() {
+  Rig r;
+  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});  // 10%/s: a step each 100 ms
+  r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  r.run(12000);
+  // on twice, then about 100 levels
+  std::vector<uint32_t> lv;
+  for (size_t i = 0; i < r.enc.sent.size(); i++)
+    if (r.enc.type(i) == 0x82) lv.push_back(getBits(r.enc.sent[i].second.data(), 62, 10));
+  TEST_ASSERT_TRUE(lv.size() >= 95 && lv.size() <= 103);
+  for (size_t i = 1; i < lv.size(); i++) {
+    TEST_ASSERT_TRUE(lv[i] >= lv[i - 1]);
+    TEST_ASSERT_TRUE(lv[i] - lv[i - 1] <= 15);  // 1% (2 or 3 of the 255 dim: 8 or 12 of 1000)
+  }
+  TEST_ASSERT_EQUAL(1000, lv.back());
+  TEST_ASSERT_EQUAL(1000, lv[lv.size() - 2]);  // the last twice
+  TEST_ASSERT_TRUE(lv[lv.size() - 3] < 1000);  // steps once each
+  TEST_ASSERT_TRUE(lv[0] <= 30);
+  // halfway after 5 s
+  Rig h;
+  h.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});
+  h.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  h.run(5000);
+  const uint32_t mid = getBits(h.enc.sent.back().second.data(), 62, 10);
+  TEST_ASSERT_TRUE(mid >= 440 && mid <= 560);
+  // down to 0 the same way, still on
+  size_t n = r.enc.sent.size();
+  r.drv.setFixture(10, fv(0, 0, 0, 0, 0));
+  r.run(3000);
+  const uint32_t part = getBits(r.enc.sent.back().second.data(), 62, 10);
+  TEST_ASSERT_TRUE(part >= 650 && part <= 750);
+  r.run(9000);
+  TEST_ASSERT_EQUAL(0, getBits(r.enc.sent.back().second.data(), 62, 10));
+  for (size_t i = n; i < r.enc.sent.size(); i++) TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(i));
+  // asleep from there: off at once (it's dark)
+  n = r.enc.sent.size();
+  r.drv.sleep(10);
+  r.run(500);
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n));
+  // an effect goes at once
+  Rig e;
+  e.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 10}});
+  FixtureValues v = fv(255, 0, 0, 0, 255);
+  v.setFx(4, 0);
+  e.drv.setFixture(10, v);
+  e.run(1000);
+  TEST_ASSERT_EQUAL(4, e.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x87, e.enc.type(2));
+}
+
 static void test_fx_dmx_channel_and_config() {
   TEST_ASSERT_EQUAL(0, fxFromDmx(0));
   TEST_ASSERT_EQUAL(0, fxFromDmx(9));
@@ -725,6 +817,8 @@ int main() {
   RUN_TEST(test_driver_effect_then_white);
   RUN_TEST(test_driver_fire);
   RUN_TEST(test_fx_dmx_channel_and_config);
+  RUN_TEST(test_driver_sleep);
+  RUN_TEST(test_driver_speed);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }

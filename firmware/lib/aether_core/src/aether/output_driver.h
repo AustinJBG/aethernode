@@ -91,6 +91,9 @@ class OutputDriver {
   // Sends the light's effect again, so a one-shot one (Explosion) fires once more. Lights without
   // built-in effects ignore it.
   virtual void fire(uint16_t id) { (void)id; }
+  // Puts the light to sleep (powered down), for lights that have it (Aputure): it dims to 0
+  // first. A level wakes it. Others ignore it (they're off at 0).
+  virtual void sleep(uint16_t id) { (void)id; }
 };
 
 }  // namespace aether

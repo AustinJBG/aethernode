@@ -215,6 +215,14 @@ void setBit(uint32_t *b, uint8_t i, bool on) {
 void NodeCore::fire(uint8_t lightId) {
   if (!lightId) return;
   setBit(fireAsked_, lightId, true);
+  setBit(sleepAsked_, lightId, false);
+  fireAny_ = true;
+}
+
+void NodeCore::sleep(uint8_t lightId) {
+  if (!lightId) return;
+  setBit(fireAsked_, lightId, true);
+  setBit(sleepAsked_, lightId, true);
   fireAny_ = true;
 }
 
@@ -231,6 +239,7 @@ void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
   if (count == fireSeen_[lightId]) return;
   fireSeen_[lightId] = count;
   setBit(fireDue_, lightId, true);
+  setBit(sleepDue_, lightId, (count & 0x80) != 0);
   fireAny_ = true;
 }
 
@@ -363,12 +372,14 @@ void NodeCore::tick() {
     const uint8_t lid = static_cast<uint8_t>(l);
     if (bitOf(fireAsked_, lid)) {
       setBit(fireAsked_, lid, false);
-      fireCount_[lid] = fireCount_[lid] == 255 ? 1 : fireCount_[lid] + 1;  // 0 stays "never"
-      if (!remote_ && !noSend_[lid]) drv_.fire(lid);
+      const bool sl = bitOf(sleepAsked_, lid);
+      // 1-127 (0 stays "never"), and whether it's a sleep
+      fireCount_[lid] = static_cast<uint8_t>(((fireCount_[lid] & 0x7F) % 127 + 1) | (sl ? 0x80 : 0));
+      if (!remote_ && !noSend_[lid]) sl ? drv_.sleep(lid) : drv_.fire(lid);
     }
     if (bitOf(fireDue_, lid)) {
       setBit(fireDue_, lid, false);
-      if (remote_ && !noSend_[lid]) drv_.fire(lid);
+      if (remote_ && !noSend_[lid]) bitOf(sleepDue_, lid) ? drv_.sleep(lid) : drv_.fire(lid);
     }
   }
 }

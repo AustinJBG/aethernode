@@ -134,10 +134,19 @@ From a console, pick **9 ch**: the 7 channels, then the effect (0-9 none, then 1
 10-25 Club lights, 26-41 Paparazzi, ... 234-249 Fireworks) and its rate. Companion:
 `/api/fixture/2?dim=255&fx=5&fxRate=128` (fx 0 = none), and `/api/fire/2` to fire Explosion again.
 
+**0 and Sleep.** At 0 an Aputure light stays on, dark: coming back from off it would jump, so
+it's never powered down by a fader. **Sleep** in the Effect row powers it down: it dims to 0
+first, and any level wakes it. Companion: `/api/sleep/2`.
+
 Next to the K box, one setting per light:
 
 - **HSI / RGB**: how colours go to the light. HSI (hue and saturation, the default) or the
   light's native RGB, which sends red, green and blue as they are. White always goes as CCT.
+- **%/s**: the fastest it dims, in steps of 1%. A fader moved faster is followed at this speed,
+  so a quick 0 to full glides up instead of jumping in a few big steps (the light takes about 15
+  messages a second). 15 (the default) is 1% a message, 0 to full in about 7 seconds; higher is
+  quicker in bigger steps; 0 sends each level as it's set. It limits cue fades too: a fade
+  shorter than the speed allows takes as long as the speed needs.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and

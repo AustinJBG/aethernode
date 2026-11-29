@@ -89,7 +89,11 @@ class NodeCore {
   // tick, after the values: the light's fire count goes up (a cluster's leader sends it) and,
   // if this node sends to the light, its driver fires.
   void fire(uint8_t lightId);
-  uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }  // 0 = never fired
+  // Put a light to sleep (Aputure: powered down, after dimming to 0). It goes as a fire does: the
+  // count's top bit says it's a sleep.
+  void sleep(uint8_t lightId);
+  // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep
+  uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }
   // Member: the leader's fire count for a light (0 = it never fired it). The first one heard is
   // only noted, so joining doesn't fire an old one; a change fires the light (if this node sends
   // to it). The leader's first fire (0, then 1) fires. forgetFires: a new leader, whose counts are its own.
@@ -151,6 +155,7 @@ class NodeCore {
   uint8_t fireCount_[256] = {0};  // this node's (leader or alone)
   uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
   uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
+  uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
   bool fireAny_ = false;
 
   artnet::NodeInfo info_{};

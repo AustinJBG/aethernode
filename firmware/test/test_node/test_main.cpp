@@ -226,6 +226,8 @@ struct FakeDriver : OutputDriver {
   bool begin() override { return true; }
   void setFixture(uint16_t id, const FixtureValues &v) override { sets.push_back({id, v}); }
   void fire(uint16_t id) override { fires.push_back(id); }
+  std::vector<uint16_t> sleeps;
+  void sleep(uint16_t id) override { sleeps.push_back(id); }
   void tick() override {}
   DriverStatus status() const override { return DriverStatus(); }
   const FixtureValues *last(uint16_t id) const {
@@ -582,8 +584,8 @@ static void test_fire_counts() {
   TEST_ASSERT_EQUAL(0, node.fireCount(2));
   node.tick();
   TEST_ASSERT_EQUAL(1, drv.fires.size());  // once
-  for (int k = 0; k < 254; k++) node.fire(1), node.tick();
-  TEST_ASSERT_EQUAL(255, node.fireCount(1));
+  for (int k = 0; k < 126; k++) node.fire(1), node.tick();
+  TEST_ASSERT_EQUAL(127, node.fireCount(1));
   node.fire(1), node.tick();
   TEST_ASSERT_EQUAL(1, node.fireCount(1));  // wraps past 0
   // Another node sends to it: the count still goes up, nothing fires here
@@ -617,6 +619,31 @@ static void test_fire_counts() {
   TEST_ASSERT_EQUAL(f + 3, drv.fires.size());
 }
 
+// Sleep goes as a fire does, its count's top bit set: here the driver sleeps; a member sleeps
+// on a count with it, fires on one without
+static void test_sleep_counts() {
+  FakeClock clock;
+  FakeDriver drv;
+  NodeCore node(drv, clock);
+  NodeConfig cfg;
+  addLight(cfg, 1);
+  node.applyConfig(cfg);
+  node.sleep(1), node.tick();
+  TEST_ASSERT_EQUAL(1, drv.sleeps.size());
+  TEST_ASSERT_EQUAL(0, drv.fires.size());
+  TEST_ASSERT_EQUAL_HEX8(0x81, node.fireCount(1));
+  node.fire(1), node.tick();
+  TEST_ASSERT_EQUAL(1, drv.fires.size());
+  TEST_ASSERT_EQUAL_HEX8(0x02, node.fireCount(1));
+  node.setRemote(true);
+  node.setRemoteFire(1, 0x05), node.tick();  // noted
+  node.setRemoteFire(1, 0x86), node.tick();
+  TEST_ASSERT_EQUAL(2, drv.sleeps.size());
+  node.setRemoteFire(1, 0x07), node.tick();
+  TEST_ASSERT_EQUAL(2, drv.fires.size());
+  TEST_ASSERT_EQUAL(2, drv.sleeps.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
@@ -642,5 +669,6 @@ int main(int, char **) {
   RUN_TEST(test_groups_round_trip_and_follow_lights);
   RUN_TEST(test_group_masters_scale_their_lights);
   RUN_TEST(test_fire_counts);
+  RUN_TEST(test_sleep_counts);
   return UNITY_END();
 }

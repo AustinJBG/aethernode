@@ -490,6 +490,7 @@ void buildStatus(JsonDocument &d) {
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+      o["speed"] = f.speed;
     }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();
@@ -722,6 +723,16 @@ void handleFire() {
   const char *err = "";
   if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
   for (uint8_t id : ids) g_ctx.node->fire(id);
+  sendOk();
+}
+
+// Puts Aputure lights to sleep (they dim to 0, then power down); a level wakes them
+void handleSleep() {
+  if (!authorised()) return;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->sleep(id);
   sendOk();
 }
 
@@ -1419,6 +1430,7 @@ const ControlRoute kControlRoutes[] = {
     {"/api/list/{}/cue/{}/go", handleListGoTo},
     {"/api/fixture/{}", handleFixture},
     {"/api/fire/{}", handleFire},
+    {"/api/sleep/{}", handleSleep},
     {"/api/master", handleMaster},
     {"/api/blackout", handleBlackout},
     {"/api/park/{}", handlePark},

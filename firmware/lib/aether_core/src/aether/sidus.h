@@ -74,6 +74,9 @@ struct SidusLight {
   uint16_t kelvin = 5600;
   bool rgbOnly = false;
   bool rgb = false;    // colours as native RGB (else HSI)
+  // The fastest it dims, in % a second, in steps of 1%: a fader moved faster than that is
+  // followed at this speed (the light takes about 15 messages a second). 0 = as set.
+  uint8_t speed = 0;
 };
 
 struct SidusTunables {
@@ -107,6 +110,7 @@ class SidusDriver : public OutputDriver {
   void tick() override;  // ends a message's air time
   DriverStatus status() const override;
   void fire(uint16_t id) override;  // its effect again (twice, as a new state), if it's on one
+  void sleep(uint16_t id) override; // dims to 0, then powers down; a new level wakes it
 
   bool onAir() const { return onAir_; }
   bool wants() const;  // a message is waiting
@@ -119,8 +123,14 @@ class SidusDriver : public OutputDriver {
   enum class Item : uint8_t { None, Off, On, FxStop, State };
   struct Light {
     SidusLight cfg;
-    bool wantOn = false, set = false;
+    bool set = false;
+    // At 0 the light stays on, dark (waking from off it jumps): it's only powered down asleep
+    bool asleep = false;
     FixtureValues vals;  // the last values set, to re-render on a settings change
+    FixtureValues look;  // the last lit values: what it dims down with
+    uint8_t target = 0;  // the level it's going to, % (0 = dark)
+    uint8_t shown = 0;   // the level it's at, %, stepping toward target at the light's speed
+    uint32_t rampMs = 0; // when its last step was due
     uint8_t want[sidus::kPayload] = {0};
     int8_t power = -1;  // last sent: -1 unknown, 0 off, 1 on
     bool haveState = false;
@@ -135,6 +145,9 @@ class SidusDriver : public OutputDriver {
   const Light *find(uint16_t id) const;
   Item next(const Light &l) const;
   bool due(const Light &l, uint32_t now) const;
+  void update(Light &l, uint32_t now);  // new values or settings: its target, then its state
+  void step(Light &l, uint32_t now);    // shown toward target, at its speed
+  void show(Light &l);                  // its state at the level shown
 
   Advertiser &adv_;
   const Clock &clock_;
@@ -167,6 +180,9 @@ class RoutingDriver : public OutputDriver {
   DriverStatus status() const override { return mesh_.status(); }
   void fire(uint16_t id) override {
     if (sidus_.handles(id)) sidus_.fire(id);
+  }
+  void sleep(uint16_t id) override {
+    if (sidus_.handles(id)) sidus_.sleep(id);
   }
   const SidusDriver &sidus() const { return sidus_; }
 
