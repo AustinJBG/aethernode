@@ -26,6 +26,7 @@ static peers::Info node(const char *id, const char *name) {
 static void test_heartbeat_round_trip() {
   peers::Info a = node("aethernode-aa34", "booth");
   a.trial = true;
+  a.heapKB = 52, a.heapMinKB = 35, a.restart = "crash", a.crashes = 2;
   const std::string hb = peers::heartbeat(a);
   peers::Info b;
   TEST_ASSERT_TRUE(peers::parse(hb.data(), hb.size(), b));
@@ -37,6 +38,10 @@ static void test_heartbeat_round_trip() {
   TEST_ASSERT_EQUAL(3600, b.uptimeS);
   TEST_ASSERT_EQUAL(7, b.lights);
   TEST_ASSERT_TRUE(b.trial);
+  TEST_ASSERT_EQUAL(52, b.heapKB);
+  TEST_ASSERT_EQUAL(35, b.heapMinKB);
+  TEST_ASSERT_EQUAL_STRING("crash", b.restart.c_str());
+  TEST_ASSERT_EQUAL(2, b.crashes);
   // it's small enough for one UDP packet, and carries no secrets
   TEST_ASSERT_TRUE(hb.size() < 300);
 }

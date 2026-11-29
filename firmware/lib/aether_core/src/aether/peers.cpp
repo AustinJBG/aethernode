@@ -20,6 +20,9 @@ std::string heartbeat(const Info &s) {
   d["lights"] = s.lights;
   if (s.trial) d["trial"] = true;
   if (!s.cluster.empty()) d["cluster"] = s.cluster;
+  if (s.heapKB) d["heap"] = s.heapKB, d["heapMin"] = s.heapMinKB;
+  if (!s.restart.empty()) d["restart"] = s.restart;
+  if (s.crashes) d["crashes"] = s.crashes;
   std::string out;
   serializeJson(d, out);
   return out;
@@ -46,6 +49,11 @@ bool parse(const char *buf, size_t len, Info &o) {
   o.cluster = d["cluster"] | "";
   if (o.cluster.size() > 32) o.cluster.resize(32);
   o.trial = d["trial"].is<bool>() && d["trial"].as<bool>();
+  auto u16 = [&](const char *k) { return d[k].is<unsigned>() ? static_cast<uint16_t>(std::min(d[k].as<unsigned>(), 65535u)) : 0; };
+  o.heapKB = u16("heap");
+  o.heapMinKB = u16("heapMin");
+  o.crashes = u16("crashes");
+  o.restart = str("restart", 24);
   return true;
 }
 

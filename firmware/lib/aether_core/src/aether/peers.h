@@ -29,6 +29,10 @@ struct Info {
   uint32_t uptimeS = 0;
   uint16_t lights = 0;
   bool trial = false;  // running new firmware on trial
+  // Health: free memory and the lowest since boot (KB), why it last restarted, crashes so far
+  uint16_t heapKB = 0, heapMinKB = 0;
+  std::string restart;  // "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
+  uint16_t crashes = 0;
   std::string cluster;  // the cluster it belongs to ("" = none)
   uint32_t lastSeenMs = 0;
 };

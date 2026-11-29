@@ -26,6 +26,7 @@
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "cluster_link.h"
+#include "diag.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
 #include "sidus_mesh.h"
@@ -444,6 +445,10 @@ static peers::Info selfInfo() {
   i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
   i.trial = ota_guard::onTrial();
   i.cluster = g_cfg.clusterName;
+  i.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+  i.heapMinKB = static_cast<uint16_t>(ESP.getMinFreeHeap() / 1024);
+  i.restart = diag::restart();
+  i.crashes = static_cast<uint16_t>(diag::crashCount());
   return i;
 }
 
@@ -473,11 +478,13 @@ static void peersLoop(uint32_t now) {
 
 void setup() {
   Serial.begin(115200);
+  diag::begin();        // why it restarted; after a crash, what happened
   ota_guard::onBoot();  // after a failed update: back to the previous firmware
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
-  g_log.printf("\nAetherNode %s, reset reason %d\n", AETHER_FW_LABEL, (int)esp_reset_reason());
+  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), (int)esp_reset_reason());
+  if (diag::crashed()) g_log.printf("WARN %s\n", diag::lastCrash().c_str());
 
   const bool ok = g_driver.begin();
   if (ok) sidus_mesh::begin(g_adv);
@@ -561,6 +568,7 @@ void setup() {
 
 void loop() {
   ota_guard::loop(millis());
+  diag::loop(millis());
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {

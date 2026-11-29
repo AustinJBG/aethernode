@@ -7,6 +7,7 @@
 #include <esp_task_wdt.h>
 #include <time.h>
 #include <esp_mac.h>
+#include <lwip/sockets.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
 #include <uri/UriBraces.h>
@@ -22,6 +23,7 @@
 #include "ota_guard.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
+#include "diag.h"
 #include "web_page.gen.h"  // web/index.html, gzipped at build time
 
 namespace aether {
@@ -269,6 +271,13 @@ void buildStatus(JsonDocument &d) {
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
   d["resetReason"] = static_cast<int>(esp_reset_reason());  // 6/7 = watchdog
+  d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
+  if (diag::memoryLow()) d["memoryLow"] = true;
+  if (diag::allocFails()) d["allocFails"] = diag::allocFails();
+  d["restart"] = diag::restart();
+  if (diag::crashed()) d["crashed"] = true;  // this boot followed a crash
+  if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
+  if (diag::crashCount()) d["crashes"] = diag::crashCount();
   if (ota_guard::onTrial()) d["updateTrial"] = true;
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
@@ -778,6 +787,9 @@ void nodeJson(JsonObject o, const peers::Info &n) {
   o["lights"] = n.lights;
   if (n.trial) o["trial"] = true;
   if (!n.cluster.empty()) o["cluster"] = n.cluster;
+  if (n.heapKB) o["heapKB"] = n.heapKB, o["heapMinKB"] = n.heapMinKB;
+  if (!n.restart.empty()) o["restart"] = n.restart;
+  if (n.crashes) o["crashes"] = n.crashes;
 }
 
 void handleNodes() {
@@ -1452,6 +1464,9 @@ void Web::loop() {
 // Open pages connect to ws://<node>:81/ and get the status JSON (as GET /api/status) whenever it
 // changes, up to 4 times a second, and at least every 2 s. Server to page only: anything a page
 // sends is ignored, except a close. Pages fall back to polling if it can't connect.
+// Nothing here waits on a page: a page that stops reading (a phone asleep, a weak link) is
+// dropped as soon as its update doesn't fit, and it reconnects when it wakes. (0.16.0 and before
+// waited up to 10 s per write, which stalled the whole node and used up its memory.)
 namespace {
 
 constexpr uint16_t kLivePort = 81;
@@ -1464,7 +1479,8 @@ uint32_t g_liveAt = 0, g_liveFullAt = 0;
 bool wsHandshake(WiFiClient &c) {
   c.setTimeout(400);
   String key;
-  for (int n = 0; n < 40; n++) {
+  const uint32_t start = millis();
+  for (int n = 0; n < 40 && millis() - start < 600; n++) {  // at most 0.6 s for a slow or silent one
     String line = c.readStringUntil('\n');
     line.trim();
     if (line.isEmpty()) break;
@@ -1484,18 +1500,27 @@ bool wsHandshake(WiFiClient &c) {
   return true;
 }
 
-void wsSend(WiFiClient &c, const String &msg) {
-  uint8_t h[4] = {0x81, 0, 0, 0};  // FIN + text
-  size_t hl = 2;
+// One frame in one go, without waiting. False if it didn't all go: the page isn't keeping up
+// (half a frame would garble the rest anyway), so the caller drops it.
+bool wsSend(WiFiClient &c, const String &msg) {
   const size_t n = msg.length();
+  if (n > 0xFFFF) return false;
+  const size_t hl = n < 126 ? 2 : 4;
+  std::string f;
+  f.reserve(hl + n);
+  f += static_cast<char>(0x81);  // FIN + text
   if (n < 126) {
-    h[1] = static_cast<uint8_t>(n);
+    f += static_cast<char>(n);
   } else {
-    h[1] = 126, h[2] = static_cast<uint8_t>(n >> 8), h[3] = static_cast<uint8_t>(n);
-    hl = 4;
+    f += static_cast<char>(126);
+    f += static_cast<char>(n >> 8);
+    f += static_cast<char>(n & 0xFF);
   }
-  c.write(h, hl);
-  c.write(reinterpret_cast<const uint8_t *>(msg.c_str()), n);
+  f.append(msg.c_str(), n);
+  const int fd = c.fd();
+  if (fd < 0) return false;
+  const int sent = lwip_send(fd, f.data(), f.size(), MSG_DONTWAIT);
+  return sent == static_cast<int>(f.size());
 }
 
 void liveBegin() { g_live.begin(); }
@@ -1545,7 +1570,7 @@ void liveLoop() {
   g_liveLast = out;
   g_liveFullAt = now;
   for (WiFiClient &c : g_liveC)
-    if (c && c.connected()) wsSend(c, out);
+    if (c && c.connected() && !wsSend(c, out)) c.stop();
 }
 
 }  // namespace

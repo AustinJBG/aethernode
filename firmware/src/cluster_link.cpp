@@ -96,8 +96,8 @@ bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
 uint32_t g_snapAt = 0, g_leaderOutAt = 0, g_stateAt = 0;
 cluster::ShowState g_state;
 // Leader: what went to the members last
-FixtureValues g_sent[256], g_sentLook[256];
-bool g_sentValid[256] = {false}, g_sentLookValid[256] = {false};
+FixtureValues g_sent[256];
+bool g_sentValid[256] = {false};
 uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
 uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses
 
@@ -190,9 +190,10 @@ void leaderSend(uint32_t now) {
     const int i = patch.indexOfLight(f.lightId);
     if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
     const FixtureValues &v = m.merged(static_cast<size_t>(i));
-    if (!full && g_sentLookValid[f.lightId] && v == g_sentLook[f.lightId]) continue;
-    g_sentLook[f.lightId] = v;
-    g_sentLookValid[f.lightId] = true;
+    // what was sent last: the leader keeps it where a member keeps the leader's (g_snap)
+    if (!full && g_hasSnap[f.lightId] && v == g_snap[f.lightId]) continue;
+    g_snap[f.lightId] = v;
+    g_hasSnap[f.lightId] = true;
     batch[bn++] = cluster::LightValue{f.lightId, v};
     if (bn == cluster::kMaxOutputEntries) flush(true);
   }
@@ -258,7 +259,10 @@ void showLoop(uint32_t now) {
     else if (r == Role::Member) s = owner(f) == g_selfId && leaderFresh && g_hasLive[f.lightId];
     node.setSends(f.lightId, s);
   }
-  if (r == Role::Leader && !g_wasLeader) takeOver(now);
+  if (r == Role::Leader && !g_wasLeader) {
+    g_lastSnapMs = now - kSnapshotEveryMs;  // a new leader sends every look at once
+    takeOver(now);
+  }
   static Role last = Role::Alone;
   if (r != last) {
     static const char *const kName[] = {"left the cluster", "joining", "leading", "following"};
@@ -269,7 +273,6 @@ void showLoop(uint32_t now) {
   }
   if (r != Role::Leader) {
     for (bool &v : g_sentValid) v = false;
-    for (bool &v : g_sentLookValid) v = false;
     g_in.clear();
   }
   if (r != Role::Member) g_fwd.clear();

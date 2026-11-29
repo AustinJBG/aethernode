@@ -166,12 +166,12 @@ class Playback {
   bool deleteScene(uint16_t id);
 
  private:
-  struct LightState {
-    bool active = false;
-    FixtureValues from, to, cur;
+  struct LightState {  // 512 of these: the order packs it into 32 bytes
     uint32_t start = 0, dur = 0;
-    FadeCurve curve = FadeCurve::Linear;
+    FixtureValues from, to, cur;
+    bool active = false;
     bool releasing = false;  // programmer: fading back to what's under it
+    FadeCurve curve = FadeCurve::Linear;
   };
   struct ListState {
     int cue = -1;

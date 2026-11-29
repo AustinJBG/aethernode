@@ -1,0 +1,35 @@
+// Why the node last restarted, and what went wrong if it crashed.
+//
+// At boot it reads the reset reason and, after a crash, the crash dump the chip saved to flash
+// (the task, where it stopped and the call chain). A failed memory allocation is noted in memory
+// that survives the restart, so a crash from running out of memory says so, with the sizes. The
+// last crash's report is kept in the settings store until the next one replaces it.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace diag {
+
+// First thing in setup()
+void begin();
+// Every loop: keeps the uptime for the next report and warns once when memory runs low
+void loop(uint32_t nowMs);
+
+// This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
+const char *restart();
+// The restart came from a crash or a watchdog
+bool crashed();
+// The last crash's report (kept across restarts), "" if there's none
+const std::string &lastCrash();
+uint32_t crashCount();
+// Allocations that failed since boot (some are handled, a crash from one isn't)
+uint32_t allocFails();
+// The biggest block that can be allocated now
+size_t largestBlock();
+// Memory is low: less than this is free, or the biggest block is small
+constexpr size_t kLowFree = 20 * 1024, kLowBlock = 8 * 1024;
+bool memoryLow();
+
+}  // namespace diag
