@@ -538,6 +538,14 @@ void setup() {
     if (on) g_adv.stop();
     Esp32Advertiser::paused = on;
     cluster_link::updating(on);
+    // Nothing reads the inputs meanwhile, and what arrives piles up in memory until it runs out
+    // (the node froze partway through updates): closed now, opened again if the update fails
+    if (on) {
+      g_sacnUdp.stop(), g_artUdp.stop(), g_oscUdp.stop(), g_peerUdp.stop();
+      g_sacnOpen = g_artOpen = g_oscOpen = g_peerOpen = false;
+    } else {
+      restartUdp();
+    }
   };
   ctx.locate = [](uint32_t ms) {
     g_locateUntil = ms ? (millis() + ms) | 1 : 0;

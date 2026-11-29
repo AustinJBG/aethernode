@@ -1210,6 +1210,8 @@ void handleEffectStop() {
 bool g_updateAllowed = false;
 std::string g_updateError;
 
+void liveUpdating(bool on);  // the live-update server, below
+
 void handleUpdateChunk() {
   HTTPUpload &u = g_server.upload();
   esp_task_wdt_reset(), diag::beat();  // the whole upload runs inside one handleClient() call
@@ -1220,6 +1222,7 @@ void handleUpdateChunk() {
     if (!g_updateAllowed) return;
     g_ctx.drv->clearQueue();
     g_ctx.updating(true);
+    liveUpdating(true);
     logged = 0;
     Serial.printf("UPDATE receiving new firmware (free memory %u KB)\n", (unsigned)(ESP.getFreeHeap() / 1024));
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
@@ -1238,7 +1241,7 @@ void handleUpdateChunk() {
     Update.abort();
     g_updateError = "upload interrupted";
     Serial.printf("UPDATE interrupted after %u KB: keeping the current firmware\n", (unsigned)(u.totalSize / 1024));
-    if (g_updateAllowed) g_ctx.updating(false);
+    if (g_updateAllowed) g_ctx.updating(false), liveUpdating(false);
   }
 }
 
@@ -1248,6 +1251,7 @@ void handleUpdateDone() {
   if (!g_updateError.empty()) {
     Update.abort();
     g_ctx.updating(false);
+    liveUpdating(false);
     return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
   }
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
@@ -1624,25 +1628,38 @@ bool wsHandshake(WiFiClient &c) {
 bool wsSend(WiFiClient &c, const String &msg) {
   const size_t n = msg.length();
   if (n > 0xFFFF) return false;
-  const size_t hl = n < 126 ? 2 : 4;
-  std::string f;
-  f.reserve(hl + n);
-  f += static_cast<char>(0x81);  // FIN + text
+  // The frame header and the message go out in one call, straight from the message: no copy
+  // (a 3 KB copy per page is what ran out of memory on a busy leader)
+  uint8_t h[4] = {0x81, 0, 0, 0};  // FIN + text
+  size_t hl = 2;
   if (n < 126) {
-    f += static_cast<char>(n);
+    h[1] = static_cast<uint8_t>(n);
   } else {
-    f += static_cast<char>(126);
-    f += static_cast<char>(n >> 8);
-    f += static_cast<char>(n & 0xFF);
+    h[1] = 126, h[2] = static_cast<uint8_t>(n >> 8), h[3] = static_cast<uint8_t>(n & 0xFF), hl = 4;
   }
-  f.append(msg.c_str(), n);
   const int fd = c.fd();
   if (fd < 0) return false;
-  const int sent = lwip_send(fd, f.data(), f.size(), MSG_DONTWAIT);
-  return sent == static_cast<int>(f.size());
+  struct iovec iov[2];
+  iov[0].iov_base = h, iov[0].iov_len = hl;
+  iov[1].iov_base = const_cast<char *>(msg.c_str()), iov[1].iov_len = n;
+  struct msghdr m = {};
+  m.msg_iov = iov, m.msg_iovlen = 2;
+  const int sent = lwip_sendmsg(fd, &m, MSG_DONTWAIT);
+  return sent == static_cast<int>(hl + n);
 }
 
 void liveBegin() { g_live.begin(); }
+
+// An update is coming in: the open pages are dropped and the live server closed, so nothing
+// piles up in memory while the loop is busy writing flash (the pages reconnect afterwards)
+void liveUpdating(bool on) {
+  if (on) {
+    for (WiFiClient &c : g_liveC) c.stop();
+    g_live.end();
+  } else {
+    g_live.begin();
+  }
+}
 
 void liveLoop() {
   // New connections

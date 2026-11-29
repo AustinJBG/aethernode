@@ -90,8 +90,9 @@ std::string report(esp_reset_reason_t why) {
   char b[160];
   // Out of memory: an allocation failed within a few seconds of the crash
   if (g_keptValid && g_atBoot.fails && g_atBoot.upS - g_atBoot.failUpS <= 5) {
-    snprintf(b, sizeof(b), ": out of memory (needed %u bytes; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
-             (unsigned)g_atBoot.failFree, (unsigned)g_atBoot.failBlock);
+    snprintf(b, sizeof(b), ": out of memory (needed %u bytes%s%.*s; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
+             g_atBoot.failFn[0] ? " in " : "", (int)sizeof(g_atBoot.failFn), g_atBoot.failFn, (unsigned)g_atBoot.failFree,
+             (unsigned)g_atBoot.failBlock);
     r += b;
   }
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
