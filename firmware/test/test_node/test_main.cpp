@@ -603,12 +603,18 @@ static void test_fire_counts() {
   TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
   node.setRemoteFire(1, 0), node.tick();  // never fired there
   TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  // The leader's first fire: 0 (never) heard, then 1, fires
+  node.forgetFires();
+  node.setRemoteFire(2, 0), node.tick();
+  node.setRemoteFire(2, 1), node.tick();
+  TEST_ASSERT_EQUAL(f + 2, drv.fires.size());
+  TEST_ASSERT_EQUAL(2, drv.fires.back());
   // A new leader: its counts are noted first
   node.forgetFires();
   node.setRemoteFire(1, 2), node.tick();
   TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
   node.setRemoteFire(1, 3), node.tick();
-  TEST_ASSERT_EQUAL(f + 2, drv.fires.size());
+  TEST_ASSERT_EQUAL(f + 3, drv.fires.size());
 }
 
 int main(int, char **) {

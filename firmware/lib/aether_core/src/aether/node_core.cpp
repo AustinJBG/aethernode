@@ -219,7 +219,10 @@ void NodeCore::fire(uint8_t lightId) {
 }
 
 void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
-  if (!count) return;  // the leader never fired it
+  if (!count) {  // the leader never fired it: heard as such, so its first fire fires
+    if (!bitOf(fireSeenSet_, lightId)) setBit(fireSeenSet_, lightId, true), fireSeen_[lightId] = 0;
+    return;
+  }
   if (!bitOf(fireSeenSet_, lightId)) {
     setBit(fireSeenSet_, lightId, true);
     fireSeen_[lightId] = count;

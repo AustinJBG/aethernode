@@ -90,8 +90,9 @@ class NodeCore {
   // if this node sends to the light, its driver fires.
   void fire(uint8_t lightId);
   uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }  // 0 = never fired
-  // Member: the leader's fire count for a light. The first one heard is only noted; a change
-  // fires the light (if this node sends to it). forgetFires: a new leader, whose counts are its own.
+  // Member: the leader's fire count for a light (0 = it never fired it). The first one heard is
+  // only noted, so joining doesn't fire an old one; a change fires the light (if this node sends
+  // to it). The leader's first fire (0, then 1) fires. forgetFires: a new leader, whose counts are its own.
   void setRemoteFire(uint8_t lightId, uint8_t count);
   void forgetFires();
   // Whether this node sends to a light (in a cluster, one node does). A light that starts being

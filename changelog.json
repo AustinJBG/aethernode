@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.4",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Fire on a cluster member",
+          "detail": "In a cluster, the first Fire (or Go) of an Explosion didn't reach a light another node sends to: that node took the leader's first fire count for an old one and only noted it. A light the leader never fired now counts as heard, so its first fire fires."
+        }
+      ]
+    },
+    {
       "version": "0.19.3",
       "stage": "InDev",
       "date": "2026-11-29",
