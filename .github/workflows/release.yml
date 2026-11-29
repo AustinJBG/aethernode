@@ -10,8 +10,7 @@
 #
 # One-time setup (README.md > Releases): Settings > Pages > Source: GitHub Actions, and in
 # Settings > Environments > github-pages allow the tag pattern v* (out of the box only the default
-# branch may deploy there). Only AG pushes tags, so this runs on AG's self-hosted Unraid runner,
-# like firmware.yml's own pushes.
+# branch may deploy there). Runs on GitHub's hosted runners, like firmware.yml.
 name: Release
 
 on:
@@ -29,7 +28,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: [self-hosted, unraid]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write # create the release
@@ -42,6 +41,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+          restore-keys: platformio-${{ runner.os }}-
 
       - run: pip install --upgrade platformio "esptool>=4.7,<5"
 
@@ -118,7 +123,7 @@ jobs:
   pages:
     needs: build
     if: github.ref_type == 'tag'
-    runs-on: [self-hosted, unraid]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       pages: write
