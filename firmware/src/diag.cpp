@@ -18,7 +18,7 @@
 namespace diag {
 namespace {
 
-constexpr uint32_t kMagic = 0xAE7D1A60;
+constexpr uint32_t kMagic = 0xAE7D1A61;
 
 // Survives a crash or a watchdog restart (not a power cut)
 struct Kept {
@@ -31,12 +31,15 @@ struct Kept {
   uint32_t fails;
   char failFn[24];
   uint32_t stuck;  // the watchdog below made it crash: the loop hadn't run for kStuckMs
+  uint32_t netStuck;  // netStuck() restarted it: nothing could be sent for this many s
+  uint32_t netFree, netBlock;  // memory then
 };
 RTC_NOINIT_ATTR Kept g_kept;
 
 Kept g_atBoot;  // what was kept when this boot started
 bool g_keptValid = false;
 const char *g_restart = "power on";
+int g_code = 0;  // esp_reset_reason, or kNetStuckReason
 bool g_crashed = false;
 std::string g_lastCrash;
 uint32_t g_crashes = 0;
@@ -47,8 +50,9 @@ volatile uint32_t g_beatMs = 0;
 void watchTask(void *) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(1000));
-    const uint32_t quiet = millis() - g_beatMs;
-    if (quiet < kStuckMs) continue;
+    const uint32_t beat = g_beatMs;  // first: a beat after millis() made it wrap (a false "stuck")
+    const int32_t quiet = static_cast<int32_t>(millis() - beat);
+    if (quiet < static_cast<int32_t>(kStuckMs)) continue;
     g_kept.stuck = quiet / 1000;
     ets_printf("\nSTUCK: the main loop hasn't run for %u s: crashing on purpose to save where it is\n", (unsigned)(quiet / 1000));
     abort();
@@ -81,7 +85,16 @@ std::string duration(uint32_t s) {
 }
 
 // The crash report: what happened, where, and the call chain to decode against the build
-std::string report(esp_reset_reason_t why) {
+std::string report(int why) {
+  if (why == kNetStuckReason) {
+    char n[160];
+    snprintf(n, sizeof(n),
+             "Network stuck: it was on the Wi-Fi but couldn't send anything for %u s (%u KB free, biggest block %u KB), so the "
+             "node restarted itself after %s. Firmware %s",
+             (unsigned)g_atBoot.netStuck, (unsigned)(g_atBoot.netFree / 1024), (unsigned)(g_atBoot.netBlock / 1024),
+             duration(g_atBoot.upS).c_str(), AETHER_FW_LABEL);
+    return n;
+  }
   std::string r = why != ESP_RST_PANIC ? "Stuck, restarted by the watchdog"
                   : g_keptValid && g_atBoot.stuck
                       ? "Stuck: the main loop stopped for " + std::to_string(g_atBoot.stuck) + " s, so the node restarted itself"
@@ -96,7 +109,7 @@ std::string report(esp_reset_reason_t why) {
     r += b;
   }
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
-  if (esp_core_dump_image_check() == ESP_OK) {
+  if (why != ESP_RST_WDT && esp_core_dump_image_check() == ESP_OK) {
     esp_core_dump_summary_t *s = static_cast<esp_core_dump_summary_t *>(calloc(1, sizeof(esp_core_dump_summary_t)));
     if (s && esp_core_dump_get_summary(s) == ESP_OK) {
       char task[17];
@@ -127,7 +140,7 @@ std::string report(esp_reset_reason_t why) {
 }  // namespace
 
 const char *reasonText(int r) {
-  switch (static_cast<esp_reset_reason_t>(r)) {
+  switch (r) {
     case ESP_RST_POWERON: return "power on";
     case ESP_RST_EXT: return "reset button";
     case ESP_RST_SW: return "restart";
@@ -137,20 +150,22 @@ const char *reasonText(int r) {
     case ESP_RST_WDT: return "stuck (watchdog)";
     case ESP_RST_BROWNOUT: return "power dip";
     case ESP_RST_DEEPSLEEP: return "wake";
+    case kNetStuckReason: return "network stuck";
     default: return "unknown";
   }
 }
 
 bool reasonIsCrash(int r) {
-  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == kNetStuckReason;
 }
 
 void begin() {
   g_keptValid = g_kept.magic == kMagic;
   if (g_keptValid) g_atBoot = g_kept;
   const esp_reset_reason_t why = esp_reset_reason();
-  g_restart = reasonText(why);
-  g_crashed = reasonIsCrash(why);
+  g_code = g_keptValid && g_atBoot.netStuck && why == ESP_RST_SW ? kNetStuckReason : static_cast<int>(why);
+  g_restart = reasonText(g_code);
+  g_crashed = reasonIsCrash(g_code);
   memset(&g_kept, 0, sizeof(g_kept));
   g_kept.magic = kMagic;
   heap_caps_register_failed_alloc_callback(onAllocFailed);
@@ -161,7 +176,7 @@ void begin() {
   if (p.begin("diag", false)) {
     g_crashes = p.getUInt("n", 0);
     if (g_crashed) {
-      g_lastCrash = report(why);
+      g_lastCrash = report(g_code);
       g_crashes++;
       p.putUInt("n", g_crashes);
       p.putString("last", g_lastCrash.c_str());
@@ -174,12 +189,27 @@ void begin() {
 
 void beat() { g_beatMs = millis(); }
 
+void netStuck(uint32_t seconds) {
+  g_kept.netStuck = seconds ? seconds : 1;
+  g_kept.netFree = ESP.getFreeHeap();
+  g_kept.netBlock = static_cast<uint32_t>(largestBlock());
+  Serial.printf("\nSTUCK: on the Wi-Fi but nothing could be sent for %u s (%u KB free, biggest block %u KB): restarting\n",
+                (unsigned)seconds, (unsigned)(g_kept.netFree / 1024), (unsigned)(g_kept.netBlock / 1024));
+  Serial.flush();
+  esp_restart();
+}
+
+int resetCode() { return g_code; }
+
 void loop(uint32_t nowMs) {
   g_beatMs = nowMs;
   static uint32_t at = 0;
   if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
   at = nowMs;
   g_kept.upS = nowMs / 1000;
+  if (g_kept.upS % 600 == 0)
+    Serial.printf("MEM %u KB free, lowest %u KB, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),
+                  (unsigned)(ESP.getMinFreeHeap() / 1024), (unsigned)(largestBlock() / 1024));
   if (memoryLow()) {
     if (!g_lowSaid)
       Serial.printf("WARN memory low: %u KB free, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),

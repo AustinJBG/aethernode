@@ -466,12 +466,21 @@ static void peersLoop(uint32_t now) {
   static std::string selfId;
   if (selfId.empty()) selfId = selfInfo().id;
   if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
+    const uint32_t prevBeat = lastBeat;
     lastBeat = now ? now : 1;
     const std::string hb = peers::heartbeat(selfInfo());
+    // The heartbeat is also the check that the node can still send: if none has gone out for
+    // kNetStuckS while it's on the Wi-Fi, it can't recover by itself (see diag::netStuck)
+    static uint32_t lastSent = 0;
+    bool sent = false;
     if (g_peerUdp.beginPacket(IPAddress(255, 255, 255, 255), peers::kPort)) {
       g_peerUdp.write(reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
-      g_peerUdp.endPacket();
+      sent = g_peerUdp.endPacket() == 1;
     }
+    if (now - prevBeat > 3 * peers::kIntervalMs) lastSent = 0;  // the loop was paused (an update): start over
+    const bool onWifi = g_net.mode() == Net::Mode::Wifi && WiFi.status() == WL_CONNECTED;
+    if (sent || !onWifi || !lastSent) lastSent = now ? now : 1;
+    else if (now - lastSent >= diag::kNetStuckS * 1000) diag::netStuck((now - lastSent) / 1000);
     g_peers.expire(now);
   }
   static char buf[513];
@@ -490,7 +499,7 @@ void setup() {
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
-  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), (int)esp_reset_reason());
+  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), diag::resetCode());
   if (diag::crashed()) g_log.printf("WARN %s\n", diag::lastCrash().c_str());
 
   const bool ok = g_driver.begin();
@@ -623,7 +632,7 @@ void setup() {
                                         : cluster::Link::None;
     h.wifiRssi = static_cast<int8_t>(m == Net::Mode::Wifi ? g_net.rssi() : 0);
     h.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
-    h.resetReason = static_cast<uint8_t>(esp_reset_reason());
+    h.resetReason = static_cast<uint8_t>(diag::resetCode());
     h.crashes = static_cast<uint16_t>(diag::crashCount());
     return h;
   };

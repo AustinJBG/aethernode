@@ -271,7 +271,7 @@ void buildStatus(JsonDocument &d) {
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
-  d["resetReason"] = static_cast<int>(esp_reset_reason());  // 6/7 = watchdog
+  d["resetReason"] = diag::resetCode();  // 6/7 = watchdog, 32 = network stuck
   d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
   if (diag::memoryLow()) d["memoryLow"] = true;
   if (diag::allocFails()) d["allocFails"] = diag::allocFails();

@@ -22,6 +22,15 @@ void loop(uint32_t nowMs);
 void beat();
 constexpr uint32_t kStuckMs = 20000;
 
+// On the Wi-Fi but nothing could be sent for this long (seen once: every send failed for lack of
+// memory, the page and the cluster went quiet and only a restart fixed it): the node restarts
+// itself, and the report says so with the memory then. It never returns.
+constexpr uint32_t kNetStuckS = 60;
+[[noreturn]] void netStuck(uint32_t seconds);
+// The reset reason other nodes see: esp_reset_reason(), or this after netStuck()
+constexpr int kNetStuckReason = 32;
+int resetCode();
+
 // This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
 const char *restart();
 // The same for any node's reset reason (esp_reset_reason), e.g. from its cluster Hello

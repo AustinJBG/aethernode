@@ -721,7 +721,7 @@ async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose
 function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</span>';if(n.mode!='wifi')return '<span class="faint small">'+esc(n.mode)+'</span>';
  const r=n.rssi;return '<span class="chip '+(r>=-60?'ok':r>=-72?'warn':'bad')+'">'+r+' dBm</span>'}
 // Memory and the last restart: a crash or a stuck node is flagged (its own page has the report)
-const BADRESTART={'crash':1,'stuck (watchdog)':1,'power dip':1};
+const BADRESTART={'crash':1,'stuck (watchdog)':1,'power dip':1,'network stuck':1};
 function nodeHealth(n){if(!n.heapKB)return '<span class="faint small">-</span>';const low=n.heapMinKB<20||n.heapKB<20;
  return '<span class="chip '+(n.heapKB<20?'bad':low?'warn':'ok')+'" title="Free memory now · lowest since it started">'+n.heapKB+' KB · low '+n.heapMinKB+'</span>'+
   (n.restart?'<div class="small '+(BADRESTART[n.restart]?'bad':'faint')+'">'+(BADRESTART[n.restart]?'restarted: ':'')+esc(n.restart)+(n.crashes?' · '+n.crashes+' crash'+(n.crashes==1?'':'es'):'')+'</div>':'')}

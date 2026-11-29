@@ -240,8 +240,9 @@ last restart. **Lately** lists what happened and the likely cause:
 
 - a member that went quiet: still on the Wi-Fi (its radio isn't reaching this node), offline on
   both (lost power, crashed or out of range), or it had no Wi-Fi already;
-- a member that came back: whether it restarted, and why (power on, power dip, crash, stuck), or
-  didn't restart and was just out of reach;
+- a member that came back: whether it restarted, and why (power on, power dip, crash, stuck, or
+  network stuck: on the Wi-Fi but unable to send for a minute), or didn't restart and was just out
+  of reach;
 - a member or this node losing or joining the Wi-Fi, and a crash (the report is on that node's
   page).
 
