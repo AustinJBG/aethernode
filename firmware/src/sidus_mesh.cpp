@@ -1406,6 +1406,8 @@ bool command(const std::string &line) {
   return true;
 }
 
+bool keysLoaded() { return g_net.have; }
+
 std::string output() {
   std::string s;
   if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(100)) == pdTRUE) {

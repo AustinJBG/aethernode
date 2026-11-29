@@ -21,6 +21,7 @@
 #include "backup.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
+#include "esp32_advertiser.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
 #include "diag.h"
@@ -465,6 +466,13 @@ void buildStatus(JsonDocument &d) {
     }
     JsonObject ap = d["aputure"].to<JsonObject>();
     ap["state"] = state;
+    // The Aputure sender: what it put on air, what it couldn't and why
+    const SidusStats ss = g_ctx.sidus->stats();
+    ap["sends"] = ss.sends;
+    ap["encodeFails"] = ss.encodeFails;
+    ap["radioFails"] = ss.radioFails;
+    ap["keys"] = sidus_mesh::keysLoaded();
+    ap["radioError"] = Esp32Advertiser::lastError;
     if (!msg.empty()) ap["msg"] = msg;
   }
 

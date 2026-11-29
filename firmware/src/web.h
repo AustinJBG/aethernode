@@ -42,6 +42,7 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/sidus.h"
 #include "aether/peers.h"
 #include "aether/playback.h"
 #include "net.h"
@@ -55,6 +56,7 @@ struct WebContext {
   SettingsStore *store;
   NodeCore *node;
   BrMeshDriver *drv;
+  const SidusDriver *sidus;  // the Aputure lights' sender, for its counts
   Pairing *pairing;
   Net *net;
   Playback *playback;

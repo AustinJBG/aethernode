@@ -15,6 +15,9 @@ class Esp32Advertiser : public Advertiser {
 
   // Commands the controller answered with an error status
   static volatile uint32_t asyncErrors;
+  // Why the last start() failed: the step (1 parameters, 2 data, 3 enable, 4 paused) times
+  // 0x10000 plus the HCI result; 0 = none yet
+  static volatile uint32_t lastError;
   // While an update is written to flash: nothing starts advertising
   static volatile bool paused;
 

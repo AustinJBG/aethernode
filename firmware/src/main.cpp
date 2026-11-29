@@ -532,6 +532,7 @@ void setup() {
   ctx.store = &g_store;
   ctx.node = &g_node;
   ctx.drv = &g_driver;
+  ctx.sidus = &g_sidus;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;
   ctx.playback = &g_playback;

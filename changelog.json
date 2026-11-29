@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.19.1",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Bluetooth stuck when an Aputure light can't be sent to",
+          "detail": "When an Aputure light's message couldn't go out, the node kept trying it and held every Bluetooth light, bulbs included, waiting for it: nothing was sent until it restarted. Now it waits a quarter of a second and lets the bulbs go."
+        },
+        {
+          "type": "added",
+          "title": "Aputure send counts on the status page",
+          "detail": "The status shows what the node sent to Aputure lights, what it couldn't and why (no Sidus keys loaded, or the radio refused it, with its error), so a light that doesn't answer can be told from one that isn't being sent to."
+        }
+      ]
+    },
+    {
       "version": "0.19.0",
       "stage": "InDev",
       "date": "2026-11-29",

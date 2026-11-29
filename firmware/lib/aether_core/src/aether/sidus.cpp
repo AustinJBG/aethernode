@@ -270,6 +270,7 @@ bool SidusDriver::due(const Light &l, uint32_t now) const {
 
 bool SidusDriver::wants() const {
   const uint32_t now = clock_.millis();
+  if (holding_ && now - holdStart_ < tun_.retryMs) return false;
   for (const Light &l : lights_)
     if (due(l, now)) return true;
   return false;
@@ -278,6 +279,8 @@ bool SidusDriver::wants() const {
 bool SidusDriver::startNext() {
   if (onAir_ || lights_.empty()) return false;
   const uint32_t now = clock_.millis();
+  if (holding_ && now - holdStart_ < tun_.retryMs) return false;
+  holding_ = false;
   for (size_t k = 0; k < lights_.size(); k++) {
     Light &l = lights_[(cursor_ + k) % lights_.size()];
     if (!due(l, now)) continue;
@@ -297,6 +300,10 @@ bool SidusDriver::startNext() {
     prm.intervalMin = prm.intervalMax = 0x20;
     if (!n || !adv_.start(adv, n, prm)) {
       errors_++;
+      if (!n) encodeFails_++;
+      else radioFails_++;
+      holding_ = true;
+      holdStart_ = now;
       return false;
     }
     sends_++;

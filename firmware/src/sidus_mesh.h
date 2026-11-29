@@ -46,5 +46,8 @@ void clearLegacy();
 bool command(const std::string &line);
 std::string output();
 
+// The Sidus keys are loaded, so the lights' messages can be built
+bool keysLoaded();
+
 }  // namespace sidus_mesh
 }  // namespace aether

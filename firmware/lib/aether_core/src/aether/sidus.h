@@ -83,6 +83,14 @@ struct SidusTunables {
   uint16_t airMs = 60;       // each message is on air this long (about 3 advertising events)
   uint8_t copies = 2;        // each new state goes out this many times (fresh sequence numbers)
   uint16_t refreshMs = 1500; // and once more this long after it settles
+  uint16_t retryMs = 250;    // after a message couldn't go out: wait this long (the radio is the bulbs')
+};
+
+// What the Aputure side did, for the status page
+struct SidusStats {
+  uint32_t sends = 0;        // messages put on air
+  uint32_t encodeFails = 0;  // couldn't build one (no Sidus keys loaded)
+  uint32_t radioFails = 0;   // the radio didn't take one
 };
 
 // Schedules the lights' commands: newest state wins, lights served in turn, one message on air
@@ -107,6 +115,7 @@ class SidusDriver : public OutputDriver {
   bool startNext();    // puts the next message on air; false if none (or it couldn't)
 
   SidusTunables &tunables() { return tun_; }
+  SidusStats stats() const { return SidusStats{sends_, encodeFails_, radioFails_}; }
 
  private:
   enum class Item : uint8_t { None, Off, On, Curve, FxStop, State };
@@ -138,7 +147,11 @@ class SidusDriver : public OutputDriver {
   size_t cursor_ = 0;
   bool onAir_ = false;
   uint32_t airStart_ = 0;
-  uint32_t sends_ = 0, values_ = 0, errors_ = 0;
+  uint32_t sends_ = 0, values_ = 0, errors_ = 0, encodeFails_ = 0, radioFails_ = 0;
+  // After a failed message nothing is due until then, so a light that can't be sent to
+  // doesn't hold the radio from the bulbs (it once held it for good)
+  bool holding_ = false;
+  uint32_t holdStart_ = 0;
 };
 
 // Sends each light to its driver (Aputure lights to Sidus, the rest to BR Mesh) and shares the
@@ -155,6 +168,7 @@ class RoutingDriver : public OutputDriver {
   }
   void tick() override;
   DriverStatus status() const override { return mesh_.status(); }
+  const SidusDriver &sidus() const { return sidus_; }
 
  private:
   BrMeshDriver &mesh_;
