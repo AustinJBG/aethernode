@@ -76,11 +76,6 @@ void rgb(uint8_t o[kPayload], uint16_t r, uint16_t g, uint16_t b, uint16_t v) {
   finish(o, 0x84);
 }
 
-void curve(uint8_t o[kPayload], uint8_t c) {
-  memset(o, 0, kPayload);
-  o[8] = c > 3 ? 0 : c;
-  finish(o, 0x88);
-}
 
 namespace {
 const char *const kEffectNames[kEffects] = {"Club lights", "Paparazzi", "Lightning", "TV", "Candle",
@@ -111,8 +106,13 @@ void effect(uint8_t o[kPayload], uint8_t code, uint16_t v, uint8_t freq, const E
       putWhite(o, look.kelvin, 24, 33, 40);
       setBits(o, 27, 4, 5), setBits(o, 31, 2, 2);
       break;
-    case 6: setBits(o, 28, 2, 2), setBits(o, 30, 7, 100), setBits(o, 60, 4, 1); break;  // Strobe
-    case 7: setBits(o, 28, 2, 1), setBits(o, 30, 7, 100), setBits(o, 60, 4, 1); break;  // Explosion
+    case 6:  // Strobe and Explosion: colour mode (1) as their presets, in the look's colour (Faulty
+    case 7:  // bulb's colour fields: saturation at 30, hue at 37); a white look flashes white
+      setBits(o, 28, 2, code == 6 ? 2 : 1);
+      setBits(o, 30, 7, look.colour ? (look.sat > 100 ? 100 : look.sat) : 0);
+      if (look.colour) setBits(o, 37, 9, look.hue % 361);
+      setBits(o, 60, 4, 1);
+      break;
     case 8:  // Faulty bulb and Pulsing: white (mode 0) or a colour (mode 1), speed 5, automatic
     case 9:
       if (look.colour) {
@@ -256,7 +256,6 @@ SidusDriver::Item SidusDriver::next(const Light &l) const {
     return Item::None;
   }
   if (l.power != 1 || (l.last == Item::On && l.copiesLeft)) return Item::On;
-  if (l.cfg.curve >= 0 && (l.curveHave != l.cfg.curve || (l.last == Item::Curve && l.copiesLeft))) return Item::Curve;
   // Leaving an effect: stop it first (the light goes back to white), then the new state
   if ((l.fxHave && l.want[9] != 0x87) || (l.last == Item::FxStop && l.copiesLeft)) return Item::FxStop;
   if (!l.haveState || memcmp(l.have, l.want, sidus::kPayload) || (l.last == Item::State && l.copiesLeft))
@@ -291,7 +290,6 @@ bool SidusDriver::startNext() {
     uint8_t p[sidus::kPayload];
     if (it == Item::Off) sidus::power(p, false);
     else if (it == Item::On) sidus::power(p, true);
-    else if (it == Item::Curve) sidus::curve(p, static_cast<uint8_t>(l.cfg.curve));
     else if (it == Item::FxStop) sidus::effectOff(p);
     else memcpy(p, l.want, sidus::kPayload);
     uint8_t adv[31];
@@ -325,8 +323,6 @@ bool SidusDriver::startNext() {
       l.power = 0;
     } else if (it == Item::On) {
       l.power = 1;
-    } else if (it == Item::Curve) {
-      l.curveHave = l.cfg.curve;
     } else if (it == Item::FxStop) {
       l.fxHave = false;
       l.haveState = false;  // it's back on white: the state goes again

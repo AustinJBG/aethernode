@@ -4,7 +4,7 @@
 //
 // Sidus lights are Bluetooth SIG Mesh nodes. They take a vendor message, opcode 0x26, with a
 // 10-byte payload: p[0] is the sum of p[1..9], p[9] the command, the rest a bit field (bit k is
-// bit k%8 of p[k/8]). Proven on an MC Pro. Native RGB, the built-in effects and the dimming curve
+// bit k%8 of p[k/8]). Proven on an MC Pro. Native RGB and the built-in effects
 // follow Sidus Link's own packing as published by neyako/amaran-hacs (MIT) and OpenClapper
 // (Apache-2.0), whose test vectors the unit tests check against.
 #pragma once
@@ -30,8 +30,6 @@ void hsi(uint8_t out[kPayload], uint16_t hue, uint8_t sat, uint16_t v);   // hue
 void power(uint8_t out[kPayload], bool on);
 // Native RGB: each channel 0-1000, intensity v
 void rgb(uint8_t out[kPayload], uint16_t r, uint16_t g, uint16_t b, uint16_t v);
-// The light's dimming curve: 0 linear, 1 exponential, 2 logarithmic, 3 S
-void curve(uint8_t out[kPayload], uint8_t c);
 
 // Built-in effects (the first generation, which the MC has): code 0-14, as named here
 constexpr uint8_t kEffects = 15;
@@ -76,7 +74,6 @@ struct SidusLight {
   uint16_t kelvin = 5600;
   bool rgbOnly = false;
   bool rgb = false;    // colours as native RGB (else HSI)
-  int8_t curve = -1;   // dimming curve to set on it: -1 = leave the light's own
 };
 
 struct SidusTunables {
@@ -118,7 +115,7 @@ class SidusDriver : public OutputDriver {
   SidusStats stats() const { return SidusStats{sends_, encodeFails_, radioFails_}; }
 
  private:
-  enum class Item : uint8_t { None, Off, On, Curve, FxStop, State };
+  enum class Item : uint8_t { None, Off, On, FxStop, State };
   struct Light {
     SidusLight cfg;
     bool wantOn = false, set = false;
@@ -127,7 +124,6 @@ class SidusDriver : public OutputDriver {
     int8_t power = -1;  // last sent: -1 unknown, 0 off, 1 on
     bool haveState = false;
     uint8_t have[sidus::kPayload] = {0};
-    int8_t curveHave = -1;   // the curve last set on it (-1 = not yet)
     bool fxHave = false;     // the last state sent was an effect: stop it before plain light
     Item last = Item::None;
     uint8_t copiesLeft = 0;

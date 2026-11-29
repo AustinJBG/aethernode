@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.19.2",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Strobe and Explosion in the look's colour",
+          "detail": "Aputure's Strobe and Explosion flashed red whatever the look. They now flash its colour, or white for a white look, the way Faulty bulb and Pulsing already did."
+        },
+        {
+          "type": "removed",
+          "title": "Aputure dimming curve",
+          "detail": "The per-light dimming curve made no difference on an MC Pro, alone or with the intensity sent again after it, so the setting is gone. Lights keep their own curve."
+        }
+      ]
+    },
+    {
       "version": "0.19.1",
       "stage": "InDev",
       "date": "2026-11-29",

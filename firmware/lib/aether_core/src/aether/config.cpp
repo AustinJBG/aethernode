@@ -57,19 +57,6 @@ std::string toHex(const uint8_t *p, size_t n) {
   return s;
 }
 
-// An Aputure light's dimming curve: -1 = the light's own (not sent), else Sidus Link's 0-3
-const char *sidusCurveName(int8_t c) {
-  static const char *const kN[] = {"linear", "exp", "log", "s"};
-  return c >= 0 && c < 4 ? kN[c] : "light";
-}
-bool parseSidusCurve(const std::string &s, int8_t &c) {
-  if (s == "light") return c = -1, true;
-  static const char *const kN[] = {"linear", "exp", "log", "s"};
-  for (int8_t i = 0; i < 4; i++)
-    if (s == kN[i]) return c = i, true;
-  return false;
-}
-
 bool parsePersonality(const std::string &s, Personality &p) {
   if (s == "5ch") p = Personality::Ch5;
   else if (s == "4ch") p = Personality::Ch4;
@@ -195,7 +182,6 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
       o["elements"] = f.elements;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
-      o["dimCurve"] = sidusCurveName(f.sidusCurve);
       if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
     }
   }
@@ -375,7 +361,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
           if (old.aputure && type == "aputure") {
             f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
-            f.sidusRgb = old.sidusRgb, f.sidusCurve = old.sidusCurve;
+            f.sidusRgb = old.sidusRgb;
             for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
           }
         }
@@ -388,9 +374,6 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
         if (!readField<const char *>(fo, "colour", colour, err)) return false;
         if (colour != "hsi" && colour != "rgb") return err = "an Aputure light's colour must be hsi or rgb", false;
         f.sidusRgb = colour == "rgb";
-        std::string dc = sidusCurveName(f.sidusCurve);
-        if (!readField<const char *>(fo, "dimCurve", dc, err)) return false;
-        if (!parseSidusCurve(dc, f.sidusCurve)) return err = "an Aputure light's dimCurve must be light, linear, exp, log or s", false;
         std::string dk;
         if (!readField<const char *>(fo, "devKey", dk, err)) return false;
         if (!dk.empty() && !parseHex(dk, f.devKey, 16)) return err = "device key must be 32 hex characters", false;

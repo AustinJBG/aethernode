@@ -489,8 +489,6 @@ void buildStatus(JsonDocument &d) {
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
-      static const char *const kCurve[] = {"linear", "exp", "log", "s"};
-      o["dimCurve"] = f.sidusCurve >= 0 && f.sidusCurve < 4 ? kCurve[f.sidusCurve] : "light";
     }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();

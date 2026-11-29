@@ -374,7 +374,7 @@ static void test_config_aputure_lights() {
   (void)keep;
 }
 
-// ---- 0.19.0: native RGB, built-in effects, the dimming curve ------------------------------------
+// ---- 0.19.0: native RGB and built-in effects ------------------------------------------------------
 
 static uint32_t getBits(const uint8_t *p, int pos, int width) {
   uint32_t v = 0;
@@ -404,15 +404,7 @@ static void test_openclapper_vectors() {
   expectPayload("7600000000800c1e4b81", p);
   sidus::hsi(p, 359, 1, 1);
   expectPayload("0d0000000040e06c0081", p);
-  // The dimming curve, as Sidus Link 2.0.42 sends it; stopping an effect
-  sidus::curve(p, 0);
-  expectPayload("88000000000000000088", p);
-  sidus::curve(p, 1);
-  expectPayload("89000000000000000188", p);
-  sidus::curve(p, 2);
-  expectPayload("8a000000000000000288", p);
-  sidus::curve(p, 3);
-  expectPayload("8b000000000000000388", p);
+  // Stopping an effect
   sidus::effectOff(p);
   expectPayload("96000000000000000f87", p);
 }
@@ -476,9 +468,10 @@ static void test_effects_match_reference_table() {
       uint8_t sum = 0;
       for (int k = 1; k < 10; k++) sum = static_cast<uint8_t>(sum + want[k]);
       want[0] = sum;
-      // Faulty bulb and Pulsing's preset is the colour form, red at full saturation
+      // Strobe, Explosion, Faulty bulb and Pulsing's presets are the colour form, red at full
+      // saturation
       sidus::EffectLook look;
-      look.colour = r.code == 8 || r.code == 9;
+      look.colour = r.code >= 6 && r.code <= 9;
       uint8_t p[10];
       sidus::effect(p, r.code, v, 0, look);
       TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(want, p, 10, sidus::effectName(r.code));
@@ -519,6 +512,18 @@ static void test_effect_settings() {
   TEST_ASSERT_EQUAL(200, getBits(p, 37, 9));
   TEST_ASSERT_EQUAL(60, getBits(p, 30, 7));
   TEST_ASSERT_EQUAL(11, getBits(p, 56, 4));
+  // Strobe and Explosion flash the look's colour, or white (saturation 0), in colour mode
+  sidus::effect(p, 6, 1000, 0, look);
+  TEST_ASSERT_EQUAL(1, getBits(p, 60, 4));
+  TEST_ASSERT_EQUAL(2, getBits(p, 28, 2));
+  TEST_ASSERT_EQUAL(200, getBits(p, 37, 9));
+  TEST_ASSERT_EQUAL(60, getBits(p, 30, 7));
+  look.colour = false;
+  sidus::effect(p, 7, 1000, 0, look);
+  TEST_ASSERT_EQUAL(1, getBits(p, 60, 4));
+  TEST_ASSERT_EQUAL(1, getBits(p, 28, 2));
+  TEST_ASSERT_EQUAL(0, getBits(p, 30, 7));
+  TEST_ASSERT_EQUAL(0, getBits(p, 37, 9));
   // A rate (0-255) to a step and back: 0 = the default, then 1 to 11, and every step survives
   TEST_ASSERT_EQUAL(0, fxStepOfRate(0));
   TEST_ASSERT_EQUAL(1, fxStepOfRate(1));
@@ -585,45 +590,34 @@ static void test_render_effect() {
   TEST_ASSERT_EQUAL_HEX8(0x82, p[9]);
 }
 
-static void test_driver_effect_then_white_and_curve() {
+static void test_driver_effect_then_white() {
   Rig r;
-  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 2}});
+  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false}});
   FixtureValues v = fv(255, 0, 0, 0, 255);
   v.setFx(4, 0);  // TV
   r.drv.setFixture(10, v);
   r.run(1000);
-  // on (twice), the curve (twice), the effect (twice)
-  TEST_ASSERT_EQUAL(6, r.enc.sent.size());
+  // on (twice), the effect (twice)
+  TEST_ASSERT_EQUAL(4, r.enc.sent.size());
   TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(1));
-  TEST_ASSERT_EQUAL_HEX8(0x88, r.enc.type(2));
-  TEST_ASSERT_EQUAL(2, r.enc.byte8(2));
-  TEST_ASSERT_EQUAL_HEX8(0x88, r.enc.type(3));
-  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(4));
-  TEST_ASSERT_EQUAL(3, r.enc.byte8(4));
-  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(5));
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(2));
+  TEST_ASSERT_EQUAL(3, r.enc.byte8(2));
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(3));
   // An effect isn't refreshed (sent again it could start over); plain light would be
   r.drv.tunables().refreshMs = 200;
   r.run(2000);
-  TEST_ASSERT_EQUAL(6, r.enc.sent.size());
+  TEST_ASSERT_EQUAL(4, r.enc.sent.size());
   // Back to white: the effect is stopped first, then the white
   r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
   r.run(1000);
-  TEST_ASSERT_TRUE(r.enc.sent.size() >= 10);
-  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(6));
-  TEST_ASSERT_EQUAL(15, r.enc.byte8(6));
-  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(7));
-  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(8));
-  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(9));
-  // A new curve goes out on its own; the light's own (-1) sends none
-  const size_t n = r.enc.sent.size();
-  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false, 0}});
-  r.run(200);
-  TEST_ASSERT_EQUAL_HEX8(0x88, r.enc.type(n));
-  TEST_ASSERT_EQUAL(0, r.enc.byte8(n));
-  Rig q;
-  q.drv.setFixture(10, fv(255, 0, 0, 0, 255));
-  q.run(1000);
-  for (size_t i = 0; i < q.enc.sent.size(); i++) TEST_ASSERT_NOT_EQUAL(0x88, q.enc.type(i));
+  TEST_ASSERT_TRUE(r.enc.sent.size() >= 8);
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(4));
+  TEST_ASSERT_EQUAL(15, r.enc.byte8(4));
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(5));
+  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(6));
+  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(7));
+  // Nothing sends a dimming curve (0x88)
+  for (size_t i = 0; i < r.enc.sent.size(); i++) TEST_ASSERT_NOT_EQUAL(0x88, r.enc.type(i));
 }
 
 static void test_fx_dmx_channel_and_config() {
@@ -644,28 +638,24 @@ static void test_fx_dmx_channel_and_config() {
   TEST_ASSERT_TRUE(pt.decode(0, dmx, 9, v));
   TEST_ASSERT_EQUAL(5, v.fxEffect());
   TEST_ASSERT_EQUAL(fxStepOfRate(200), v.fxStep());
-  // An Aputure light's colour and dimming curve: stored, sent back, checked
+  // An Aputure light's colour: stored, sent back, checked
   NodeConfig c;
   c.hasSidusKeys = true;
   const uint8_t dk[16] = {1};
   addAputureLight(c, 0x0100, 1, dk, "3035");
   std::string err;
   TEST_ASSERT_FALSE(c.fixtures[0].sidusRgb);
-  TEST_ASSERT_EQUAL(-1, c.fixtures[0].sidusCurve);
   TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"address\":1,\"personality\":\"9ch\",\"type\":\"aputure\","
-                                           "\"meshAddr\":256,\"colour\":\"rgb\",\"dimCurve\":\"exp\"}]}",
+                                           "\"meshAddr\":256,\"colour\":\"rgb\"}]}",
                                            c, err),
                            err.c_str());
   TEST_ASSERT_TRUE(c.fixtures[0].sidusRgb);
-  TEST_ASSERT_EQUAL(1, c.fixtures[0].sidusCurve);
   NodeConfig back;
   back.hasSidusKeys = true;
   TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c, true), back, err), err.c_str());
   TEST_ASSERT_TRUE(back.fixtures[0].sidusRgb);
-  TEST_ASSERT_EQUAL(1, back.fixtures[0].sidusCurve);
   TEST_ASSERT_TRUE(back.fixtures[0].personality == Personality::Ch9);
   TEST_ASSERT_FALSE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"type\":\"aputure\",\"meshAddr\":256,\"colour\":\"xy\"}]}", c, err));
-  TEST_ASSERT_FALSE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"type\":\"aputure\",\"meshAddr\":256,\"dimCurve\":\"cubic\"}]}", c, err));
   TEST_ASSERT_TRUE(c.fixtures[0].sidusRgb);
 }
 
@@ -689,7 +679,7 @@ int main() {
   RUN_TEST(test_effect_settings);
   RUN_TEST(test_native_rgb);
   RUN_TEST(test_render_effect);
-  RUN_TEST(test_driver_effect_then_white_and_curve);
+  RUN_TEST(test_driver_effect_then_white);
   RUN_TEST(test_fx_dmx_channel_and_config);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
