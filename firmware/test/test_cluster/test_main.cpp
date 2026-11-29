@@ -471,8 +471,10 @@ static void test_control_once() {
   TEST_ASSERT_EQUAL(1, ran.size());
   TEST_ASSERT_EQUAL_STRING("/api/fixture/1?dim=255\n", ran[0].c_str());
   TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());  // answered
-  // a lossy link: each command still runs once
-  air.dropEvery = 2;
+  // a lossy link (a quarter of the frames lost, Acks included, so commands are sent again): each
+  // command still runs once. Not half: a try needs both the command and its Ack, so at 50% a
+  // command can fail all kControlTries, which a member reports as lost
+  air.dropEvery = 4;
   for (int i = 0; i < 10; i++) {
     TEST_ASSERT_TRUE(b.core.sendControl("/api/cue/go\n#" + std::to_string(i)));
     run(clock, air, 30);
