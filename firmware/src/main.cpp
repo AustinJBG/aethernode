@@ -532,6 +532,13 @@ void setup() {
   ctx.setPairingMode = setPairingMode;
   ctx.pairingMode = [] { return g_pairingMode; };
   ctx.pairingSecondsLeft = pairingSecondsLeft;
+  ctx.updating = [](bool on) {
+    // Writing flash: no Bluetooth (bulbs, Sidus) and no cluster frames to handle meanwhile, and
+    // the cluster told first so it says "updating" instead of "out of reach"
+    if (on) g_adv.stop();
+    Esp32Advertiser::paused = on;
+    cluster_link::updating(on);
+  };
   ctx.locate = [](uint32_t ms) {
     g_locateUntil = ms ? (millis() + ms) | 1 : 0;
     g_log.printf(ms ? "Locate: status LED on for %u s\n" : "Locate: off\n", (unsigned)(ms / 1000));

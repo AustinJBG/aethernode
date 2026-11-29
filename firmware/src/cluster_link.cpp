@@ -426,8 +426,10 @@ void onInput(const cluster::InputMsg &m) {
   g_h.node->injectUniverse(s->id, static_cast<SourceKind>(m.kind), s->name.c_str(), m.priority, s->slots, m.total);
 }
 
+volatile bool g_updating = false;
+
 void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
-  if (!g_rx || len < 4 || len > static_cast<int>(cluster::kMaxFrame) || data[0] != cluster::kMagic0 ||
+  if (!g_rx || g_updating || len < 4 || len > static_cast<int>(cluster::kMaxFrame) || data[0] != cluster::kMagic0 ||
       (data[1] != cluster::kMagic1 && data[1] != adopt::kMagic1))
     return;
   RxFrame f;
@@ -553,9 +555,11 @@ struct Tracked {
   bool alive = false;
   uint32_t lostAtMs = 0;
   uint32_t uptimeS = 0;  // its uptime when last heard: going back means it restarted
+  bool pending = false;  // gone: why is decided a little later (is it still on the Wi-Fi?)
   cluster::Health health;
 };
 std::vector<Tracked> g_tracked;
+constexpr uint32_t kDecideMs = 15000;  // a node's Wi-Fi heartbeat comes every 5 s
 cluster::Link g_selfLink = cluster::Link::None;
 bool g_selfLinkKnown = false;
 
@@ -599,14 +603,21 @@ void healthLoop(uint32_t now) {
     if (!t.alive) {
       // Back: did it restart while it was gone, or was it just out of reach?
       const uint32_t goneMs = now - t.lostAtMs;
+      const bool restarted = m.uptimeS * 1000ull < goneMs + 15000ull;
       t.alive = true;
-      if (m.uptimeS * 1000ull < goneMs + 15000ull)
+      t.pending = false;
+      if (t.health.updating)
+        addEvent(restarted ? 0 : 1, restarted ? m.name + " is back after " + ago(goneMs) + ", on its new firmware"
+                                              : m.name + " is back after " + ago(goneMs) + ". Its update didn't finish: it kept its old firmware");
+      else if (restarted)
         addEvent(whyLevel, m.name + " is back after " + ago(goneMs) + ". It restarted" + why);
       else
         addEvent(1, m.name + " is back after " + ago(goneMs) + ". It didn't restart: it was out of reach (range, or the radio was blocked)");
     } else if (m.uptimeS + 5 < t.uptimeS) {
       // Restarted faster than the member timeout (an update, a quick power blip): its uptime went back
-      addEvent(whyLevel, m.name + " restarted" + why);
+      addEvent(t.health.updating ? 0 : whyLevel, t.health.updating ? m.name + " restarted onto its new firmware" : m.name + " restarted" + why);
+    } else if (m.health.updating && !t.health.updating) {
+      addEvent(0, m.name + " is installing new firmware: it goes quiet for up to a minute, then restarts");
     } else if (m.health.known && t.health.known && m.uptimeS >= 30) {
       // (not while it's still starting up: it joins its Wi-Fi a few seconds after it boots)
       if (t.health.link == cluster::Link::Wifi && m.health.link != cluster::Link::Wifi)
@@ -623,13 +634,20 @@ void healthLoop(uint32_t now) {
     if (!t.alive || std::as_const(*g_core).member(t.id)) continue;
     t.alive = false;
     t.lostAtMs = now;
+    // Updating: it said so. Otherwise wait a little: is it still heard on the Wi-Fi after it went?
+    t.pending = !t.health.updating;
+  }
+  for (Tracked &t : g_tracked) {
+    if (t.alive || !t.pending || now - t.lostAtMs < kDecideMs) continue;
+    t.pending = false;
     const int wifi = g_h.wifiAgeS ? g_h.wifiAgeS(t.name) : -1;
-    if (wifi >= 0 && wifi < 12)
+    const uint32_t goneS = (now - t.lostAtMs) / 1000;
+    if (wifi >= 0 && static_cast<uint32_t>(wifi) + 2 < goneS)
       addEvent(1, t.name + " dropped off the cluster link, but it's still on the Wi-Fi: its ESP-NOW radio isn't reaching this node (range, interference, or another channel)");
     else if (t.health.known && t.health.link != cluster::Link::Wifi && t.health.link != cluster::Link::Ethernet)
-      addEvent(2, t.name + " went offline. It had no Wi-Fi already, so: it lost power, crashed, or is out of range");
+      addEvent(2, t.name + " went offline. It had no Wi-Fi already, so: it lost power, crashed, is stuck, or is out of range");
     else
-      addEvent(2, t.name + " went offline on both the Wi-Fi and the cluster link: it lost power, crashed, or is out of range");
+      addEvent(2, t.name + " went offline on both the Wi-Fi and the cluster link: it lost power, crashed, is stuck, or is out of range");
   }
 }
 
@@ -766,11 +784,30 @@ void loop() {
   static uint32_t lastNet = 0;
   if (now - lastNet >= 2000) {  // our address may change
     lastNet = now;
-    if (g_h.health) g_core->setHealth(g_h.health());
+    if (g_h.health) {
+      cluster::Health h = g_h.health();
+      h.updating = g_updating;
+      g_core->setHealth(h);
+    }
     g_core->setNet(g_h.ip ? g_h.ip() : 0, g_h.cfg->osc ? g_h.cfg->oscPort : 0);
   }
   g_core->tick();
   if (g_core->counter() + 64 >= g_counterMark) saveCounter();
+}
+
+void updating(bool on) {
+  g_updating = on;
+  if (!g_core || !g_h.health) return;
+  cluster::Health h = g_h.health();
+  h.updating = on;
+  g_core->setHealth(h);
+  if (!on) return;
+  // Said three times: broadcasts can be lost, and nothing else goes out until it restarts
+  for (int i = 0; i < 3; i++) {
+    g_core->helloNow();
+    delay(4);
+  }
+  g_h.log->printf("Cluster: told the others this node is updating\n");
 }
 
 const std::vector<Event> &events() { return g_events; }

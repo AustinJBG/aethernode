@@ -13,8 +13,10 @@ bool Esp32Advertiser::begin() { return hci::begin(); }
 
 // Advertising is always off here (stop() runs between commands), so the parameters can be set
 // every time, as Bluedroid did.
+volatile bool Esp32Advertiser::paused = false;
+
 bool Esp32Advertiser::start(const uint8_t *advData, size_t len, const AdvParams &params) {
-  if (len > 31) return false;
+  if (len > 31 || paused) return false;
   if (advertising_) stop();
   const uint8_t p[15] = {
       static_cast<uint8_t>(params.intervalMin), static_cast<uint8_t>(params.intervalMin >> 8),

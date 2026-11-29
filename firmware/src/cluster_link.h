@@ -92,6 +92,9 @@ bool liveState(cluster::ShowState &out);
 bool liveLook(uint8_t lightId, FixtureValues &out);
 uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
 
+// An update started (true) or failed (false): tells the cluster at once, ignores its frames meanwhile
+void updating(bool on);
+
 // The last few events, oldest first
 const std::vector<Event> &events();
 

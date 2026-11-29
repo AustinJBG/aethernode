@@ -118,6 +118,7 @@ struct Health {
   uint16_t heapKB = 0;    // free memory
   uint8_t resetReason = 0;  // why it last started (esp_reset_reason)
   uint16_t crashes = 0;
+  bool updating = false;  // receiving new firmware: it goes quiet, then restarts
 };
 constexpr size_t kHealthBytes = 7;
 
@@ -151,6 +152,10 @@ class Core {
   void setNet(uint32_t ip, uint16_t oscPort) { self_.ip = ip, self_.oscPort = oscPort; }
   // How this node is doing, sent in each Hello
   void setHealth(const Health &h) { self_.health = h, self_.health.known = true; }
+  // Say hello now (e.g. the health just changed and the node is about to go quiet)
+  void helloNow() {
+    if (active_) sendHello();
+  }
   uint64_t selfId() const { return self_.id; }
   void setCounter(uint32_t c) { counter_ = c, ctlSeq_ = static_cast<uint16_t>(c); }  // a restart never reuses a sequence
   uint32_t counter() const { return counter_; }

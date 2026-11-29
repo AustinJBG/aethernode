@@ -71,6 +71,8 @@ struct WebContext {
   // Locate: the blue status LED on solid for this long (0 = stop), and the seconds left
   std::function<void(uint32_t ms)> locate;
   std::function<uint32_t()> locateSecondsLeft;
+  // An update started (true: quiet the radios, tell the cluster) or failed (false: back to normal)
+  std::function<void(bool)> updating;
 };
 
 class Web {

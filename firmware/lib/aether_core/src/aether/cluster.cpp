@@ -140,7 +140,7 @@ void Core::sendHello() {
   // Health, after the name
   uint8_t *h = b + kHelloHead + nl;
   const Health &s = self_.health;
-  h[0] = static_cast<uint8_t>(s.link);
+  h[0] = static_cast<uint8_t>(static_cast<uint8_t>(s.link) | (s.updating ? 0x80 : 0));
   h[1] = static_cast<uint8_t>(s.wifiRssi);
   put16(h + 2, s.heapKB);
   h[4] = s.resetReason;
@@ -342,7 +342,9 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
   if (n >= kHelloHead + b[29] + kHealthBytes) {
     const uint8_t *h = b + kHelloHead + b[29];
     m->health.known = true;
-    m->health.link = h[0] <= 3 ? static_cast<Link>(h[0]) : Link::None;
+    const uint8_t link = h[0] & 0x7F;  // the top bit: updating (0.18.3)
+    m->health.link = link <= 3 ? static_cast<Link>(link) : Link::None;
+    m->health.updating = (h[0] & 0x80) != 0;
     m->health.wifiRssi = static_cast<int8_t>(h[1]);
     m->health.heapKB = get16(h + 2);
     m->health.resetReason = h[4];

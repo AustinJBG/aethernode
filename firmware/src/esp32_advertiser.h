@@ -15,6 +15,8 @@ class Esp32Advertiser : public Advertiser {
 
   // Commands the controller answered with an error status
   static volatile uint32_t asyncErrors;
+  // While an update is written to flash: nothing starts advertising
+  static volatile bool paused;
 
  private:
   bool advertising_ = false;

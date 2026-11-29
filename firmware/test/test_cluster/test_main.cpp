@@ -513,7 +513,16 @@ static void test_health_in_hello() {
   TEST_ASSERT_EQUAL(52, m->health.heapKB);
   TEST_ASSERT_EQUAL(4, m->health.resetReason);
   TEST_ASSERT_EQUAL(2, m->health.crashes);
+  TEST_ASSERT_FALSE(m->health.updating);
   TEST_ASSERT_EQUAL_STRING("a", m->name.c_str());
+  // Updating: said at once, and the link still reads right
+  h.updating = true;
+  a.core.setHealth(h);
+  a.core.helloNow();
+  run(clock, air, 50);
+  m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_TRUE(m->health.updating);
+  TEST_ASSERT_TRUE(m->health.link == Link::Wifi);
   // b sends none (like an older node): still a member, health unknown
   const Member *mb = std::as_const(a.core).member(b.id());
   TEST_ASSERT_NOT_NULL(mb);

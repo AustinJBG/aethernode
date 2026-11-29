@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.18.3",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Quieter radios during an update",
+          "detail": "While new firmware is written to flash, the node stops Bluetooth (bulbs and Sidus lights) and ignores cluster frames, and goes back to normal if the update fails. Two nodes froze partway through an update; this takes load off the chip while it writes. The log shows how far an update got (every 128 KB), and whether it was interrupted."
+        },
+        {
+          "type": "changed",
+          "title": "The cluster knows a node is updating",
+          "detail": "A node that starts an update tells the others first, so Lately says it's installing new firmware and then that it's back on it (or that the update didn't finish and it kept its old firmware), instead of 'out of reach'."
+        },
+        {
+          "type": "fixed",
+          "title": "Gone, but still on the Wi-Fi? Checked properly",
+          "detail": "A member that dropped off the cluster link was said to be 'still on the Wi-Fi' if its last Wi-Fi hello was recent, even when it had just frozen. The node now waits 15 seconds and says so only if it heard that member on the Wi-Fi after it went quiet."
+        }
+      ]
+    },
+    {
       "version": "0.18.2",
       "stage": "InDev",
       "date": "2026-11-28",

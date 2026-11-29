@@ -1213,20 +1213,31 @@ std::string g_updateError;
 void handleUpdateChunk() {
   HTTPUpload &u = g_server.upload();
   esp_task_wdt_reset();  // the whole upload runs inside one handleClient() call
+  static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
     g_updateAllowed = credentialsOk();
     if (!g_updateAllowed) return;
     g_ctx.drv->clearQueue();
+    g_ctx.updating(true);
+    logged = 0;
+    Serial.printf("UPDATE receiving new firmware (free memory %u KB)\n", (unsigned)(ESP.getFreeHeap() / 1024));
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
   } else if (u.status == UPLOAD_FILE_WRITE) {
     if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
       g_updateError = Update.errorString();
+    if (u.totalSize - logged >= 128 * 1024) {  // where it got to, if it ever stops
+      logged = u.totalSize;
+      Serial.printf("UPDATE %u KB\n", (unsigned)(u.totalSize / 1024));
+    }
   } else if (u.status == UPLOAD_FILE_END) {
     if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+    if (g_updateAllowed) Serial.printf("UPDATE received %u KB%s%s\n", (unsigned)(u.totalSize / 1024), g_updateError.empty() ? "" : ": ", g_updateError.c_str());
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
     g_updateError = "upload interrupted";
+    Serial.printf("UPDATE interrupted after %u KB: keeping the current firmware\n", (unsigned)(u.totalSize / 1024));
+    if (g_updateAllowed) g_ctx.updating(false);
   }
 }
 
@@ -1235,6 +1246,7 @@ void handleUpdateDone() {
   if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
   if (!g_updateError.empty()) {
     Update.abort();
+    g_ctx.updating(false);
     return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
   }
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
