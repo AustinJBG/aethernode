@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <string>
@@ -484,7 +485,11 @@ static void test_control_once() {
   TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());
   TEST_ASSERT_EQUAL(0, b.core.controlsLost());
   TEST_ASSERT_EQUAL(11, ran.size());
-  for (int i = 0; i < 10; i++) TEST_ASSERT_EQUAL_STRING(("/api/cue/go\n#" + std::to_string(i)).c_str(), ran[1 + i].c_str());
+  // Each exactly once. Not necessarily in order: a lost one is sent again 80 ms later
+  // (kControlRetryMs), after the ones sent behind it
+  for (int i = 0; i < 10; i++)
+    TEST_ASSERT_EQUAL_MESSAGE(1, std::count(ran.begin() + 1, ran.end(), "/api/cue/go\n#" + std::to_string(i)),
+                              ("command #" + std::to_string(i)).c_str());
   TEST_ASSERT_EQUAL(0, atC);
   // the leader is gone: given up after the tries, not run anywhere
   air.nodes.erase(air.nodes.begin());
