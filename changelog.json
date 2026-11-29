@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.16.1",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Live on a cluster member edits the real look",
+          "detail": "On a member's page, the faders came back at 0 after every change, because they showed that node's own (empty) look instead of the leader's, and the next change went out with intensity 0. The leader now sends each light's look as it changes, and a member's page edits from it."
+        }
+      ]
+    },
+    {
       "version": "0.16.0",
       "stage": "InDev",
       "date": "2026-11-28",

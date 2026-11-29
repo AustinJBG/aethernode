@@ -96,8 +96,8 @@ bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
 uint32_t g_snapAt = 0, g_leaderOutAt = 0, g_stateAt = 0;
 cluster::ShowState g_state;
 // Leader: what went to the members last
-FixtureValues g_sent[256];
-bool g_sentValid[256] = {false};
+FixtureValues g_sent[256], g_sentLook[256];
+bool g_sentValid[256] = {false}, g_sentLookValid[256] = {false};
 uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
 uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses
 
@@ -184,16 +184,21 @@ void leaderSend(uint32_t now) {
     if (bn == cluster::kMaxOutputEntries) flush(false);
   }
   flush(false);
-  if (!full) return;
-  g_lastSnapMs = now;
-  // Every light's look (before the masters), for whoever leads next
+  // Every light's look (before the masters): the members' pages edit from it, and whoever leads
+  // next carries on with it. Changes, and all of them once a second.
   for (const FixtureConfig &f : g_h.cfg->fixtures) {
     const int i = patch.indexOfLight(f.lightId);
     if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
-    batch[bn++] = cluster::LightValue{f.lightId, m.merged(static_cast<size_t>(i))};
+    const FixtureValues &v = m.merged(static_cast<size_t>(i));
+    if (!full && g_sentLookValid[f.lightId] && v == g_sentLook[f.lightId]) continue;
+    g_sentLook[f.lightId] = v;
+    g_sentLookValid[f.lightId] = true;
+    batch[bn++] = cluster::LightValue{f.lightId, v};
     if (bn == cluster::kMaxOutputEntries) flush(true);
   }
   flush(true);
+  if (!full) return;
+  g_lastSnapMs = now;
   cluster::ShowState s;
   for (uint8_t l = 0; l < cluster::kMaxLists; l++) s.cues[l] = static_cast<int16_t>(g_h.playback->currentCue(l + 1));
   s.master = m.grandMaster();
@@ -264,6 +269,7 @@ void showLoop(uint32_t now) {
   }
   if (r != Role::Leader) {
     for (bool &v : g_sentValid) v = false;
+    for (bool &v : g_sentLookValid) v = false;
     g_in.clear();
   }
   if (r != Role::Member) g_fwd.clear();
@@ -571,6 +577,12 @@ uint64_t ownerOf(uint8_t lightId) {
 bool liveValue(uint8_t lightId, FixtureValues &out) {
   if (!forwardControl() || !g_hasLive[lightId]) return false;
   out = g_live[lightId];
+  return true;
+}
+
+bool liveLook(uint8_t lightId, FixtureValues &out) {
+  if (!forwardControl() || !g_hasSnap[lightId]) return false;
+  out = g_snap[lightId];
   return true;
 }
 

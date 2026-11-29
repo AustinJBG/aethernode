@@ -65,6 +65,8 @@ uint64_t ownerOf(uint8_t lightId);
 // isn't in a cluster, or hasn't heard the leader yet.
 bool liveValue(uint8_t lightId, FixtureValues &out);
 bool liveState(cluster::ShowState &out);
+// Member: the leader's look for a light (before the masters), what the page edits from
+bool liveLook(uint8_t lightId, FixtureValues &out);
 uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
 
 }  // namespace cluster_link

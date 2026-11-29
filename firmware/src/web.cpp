@@ -458,9 +458,15 @@ void buildStatus(JsonDocument &d) {
         snprintf(oid, sizeof(oid), "%012llx", (unsigned long long)ow);
         o["sentBy"] = oid;  // the node that sends to it now
       }
-      addValues(o, "look", m.merged(k));   // before master
       FixtureValues lv;
-      if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
+      if (cluster_link::liveLook(f.lightId, lv)) {
+        // the show runs on the leader: its look is what Live edits here
+        addValues(o, "look", lv);
+        addValues(o, "local", lv);
+      } else {
+        addValues(o, "look", m.merged(k));  // before master
+        if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
+      }
       if (g_ctx.playback->inProgrammer(f.lightId)) o["prog"] = true;
     }
   }
