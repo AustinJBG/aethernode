@@ -37,7 +37,7 @@ jobs:
 
       # The runner keeps ~/.platformio (toolchains, ~400 MB) on an Unraid volume, so it's
       # downloaded once rather than on every run.
-      - run: pip install --upgrade platformio
+      - run: pip install --upgrade platformio "esptool>=4.7,<5"
 
       # The native tests compile with the host's g++
       - name: Check host compiler
@@ -46,12 +46,13 @@ jobs:
       - name: Native tests
         run: pio test -e native
 
-      # CI has no config/lights.local.json, so this builds with no mesh key (as intended)
-      - name: Build esp32dev
-        run: pio run -e esp32dev
-
-      - name: Build wt32-eth01
-        run: pio run -e wt32-eth01
+      # CI has no config/lights.local.json, so this builds with no mesh key (as intended).
+      # scripts/release_images.py builds both boards (pio run) and makes the same images the
+      # Release workflow publishes, so a change that breaks them shows here first (output thrown
+      # away). It reads the build metadata before building, as that empties the build folder.
+      - name: Build esp32dev and wt32-eth01, make release images
+        working-directory: .
+        run: python scripts/release_images.py --out "$RUNNER_TEMP/images" esp32dev wt32-eth01
 
   changelog:
     runs-on: [self-hosted, unraid]

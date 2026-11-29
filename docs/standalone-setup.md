@@ -4,6 +4,56 @@ How to set up an AetherNode, pair lights and drive them from Onyx with no comput
 the node. Built ahead of Phase 1's results (branch `standalone-node`): own-key pairing still has
 to be proven on a real bulb.
 
+## 0. Flashing a board
+
+Each release comes in two files per board (`esp32dev` is the USB ESP32 DevKit, `wt32-eth01` the
+Ethernet board):
+
+| File | For |
+| --- | --- |
+| `aethernode-<version>-<board>.bin` | A new or reused board, over USB. The full image, flashed at 0x0 |
+| `aethernode-<version>-<board>-ota.bin` | Updating a node that's already running, over Wi-Fi |
+
+A USB install starts the node fresh: its Wi-Fi, passwords, lights and mesh key are erased. To move
+a node's setup onto the new firmware, download a backup first (section 5) and restore it after, or
+update over Wi-Fi instead, which keeps everything.
+
+**Web installer** (Chrome or Edge on a computer): open https://austinjbg.github.io/aethernode/.
+
+1. Pick the board.
+2. Plug it in over USB. A WT32-ETH01 has no USB: wire a 3.3 V USB-serial adapter (TX to RX, RX to
+   TX, GND, power) and connect IO0 to GND before powering it. If no port appears, install the USB
+   driver for the board's chip (CP210x or CH340).
+3. Click **Install**, pick the port, then **Install AetherNode**. About a minute. If it can't
+   connect, hold **BOOT** while you click Install.
+4. Unplug it (WT32-ETH01: take IO0 off GND) and power it up: it starts its own Wi-Fi, so carry on
+   with section 1.
+
+**Script** (no Chrome, or offline): download the full image and `flash.ps1` or `flash.py` from the
+GitHub release, install Python and esptool (`py -m pip install "esptool>=4.7,<5"`), find the port
+(Windows: Device Manager > Ports), then:
+
+```powershell
+.\flash.ps1 .\aethernode-0.14.0-esp32dev.bin COM5
+```
+
+or `python flash.py aethernode-0.14.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
+(`--erase`) wipes the whole flash first, looks and cues included. Both refuse the `-ota` file.
+
+**Over Wi-Fi:** on the node's page, **Setup > Firmware**, choose the `-ota.bin` file and tap
+**Update** (or **Update all nodes**, section 5). From a terminal or script:
+
+```powershell
+curl.exe -F firmware=@aethernode-0.14.0-esp32dev-ota.bin http://<node-ip>/api/update
+```
+
+Add `-u admin:<password>` once the node has an admin password. A file built for the other board
+is the wrong one: pick the file for the node's board.
+
+**Mesh key.** Release images carry no mesh key. Aputure lights don't need one; for BR Mesh bulbs,
+restore a backup from a node that has the key, or type `newkey` on the USB console (115200 baud)
+to make one.
+
 ## 1. First power-up
 
 A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight away.

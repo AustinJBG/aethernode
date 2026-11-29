@@ -1,0 +1,107 @@
+# Pushing a v* tag (v0.14.0, matching version.h) builds both boards, makes the flashable images,
+# attaches them to a GitHub release and publishes the web installer (installer/index.html plus the
+# images) to GitHub Pages. Run it by hand (Actions > Release > Run workflow) to republish the
+# installer from a branch without making a release.
+#
+# One-time setup (README.md > Releases): Settings > Pages > Source: GitHub Actions, and in
+# Settings > Environments > github-pages allow the tag pattern v* (out of the box only the default
+# branch may deploy there). Runs on AG's self-hosted Unraid runner, like firmware.yml.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; never cancel one halfway through publishing
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --upgrade platformio "esptool>=4.7,<5"
+
+      - name: Native tests
+        working-directory: firmware
+        run: pio test -e native
+
+      # Builds both boards, then makes the merged full images (offsets from the build), Wi-Fi
+      # update files and ESP Web Tools manifests. On a tag it first checks the tag is v<version.h>.
+      # CI has no config/lights.local.json, so the images carry no mesh key and no lights (as
+      # intended: they're for anyone's node).
+      - name: Build and make images
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -- esp32dev wt32-eth01
+          if [ "$REF_TYPE" = "tag" ]; then set -- --tag "$REF_NAME" "$@"; fi
+          python scripts/release_images.py --out site "$@"
+          mv site/release release
+          cp installer/index.html docs/logo.svg scripts/flash.py scripts/flash.ps1 site/
+          cp scripts/flash.py scripts/flash.ps1 release/
+          ls -l site site/firmware/* release
+
+      - name: Release notes
+        id: notes
+        run: |
+          python - <<'EOF'
+          import json, os
+          top = json.load(open("changelog.json", encoding="utf-8"))["releases"][0]
+          label = {"added": "Added", "changed": "Changed", "fixed": "Fixed", "removed": "Removed"}
+          lines = []
+          for e in top["entries"]:
+              lines.append("- **%s:** %s" % (label.get(e["type"], e["type"]), e["title"]))
+              if e.get("detail"):
+                  lines.append("  " + e["detail"])
+          lines += ["", "**Install:** the web installer on this repo's GitHub Pages site (Chrome or Edge), or "
+                    "`flash.ps1` / `flash.py` with `aethernode-<version>-<board>.bin`. **Update a running node:** "
+                    "upload `aethernode-<version>-<board>-ota.bin` on its Setup > Firmware page."]
+          open("release-notes.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("title=%s%s\n" % (top["version"], " " + top["stage"] if top.get("stage") else ""))
+              f.write("prerelease=%s\n" % ("true" if top.get("stage") else "false"))
+          EOF
+
+      - name: GitHub release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.notes.outputs.title }}
+          body_path: release-notes.md
+          prerelease: ${{ steps.notes.outputs.prerelease }}
+          files: release/*
+          fail_on_unmatched_files: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  pages:
+    needs: build
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
