@@ -2,6 +2,7 @@
 
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <mbedtls/sha256.h>
 #ifdef AETHER_ETH
 #include <ETH.h>
 #endif
@@ -43,11 +44,31 @@ void Net::begin(const NodeConfig &cfg) {
   }
 }
 
+std::string Net::clusterApSsid(const NodeConfig &c) {
+  std::string s = "AetherNode " + c.clusterName;
+  if (s.size() > 32) s.resize(32);
+  return s;
+}
+
+std::string Net::clusterApPass(const NodeConfig &c) {
+  // 12 characters from the cluster key: the same on every member, and nothing to type in twice
+  uint8_t in[16 + 10], h[32];
+  memcpy(in, c.clusterKey, 16);
+  memcpy(in + 16, "aether ap!", 10);
+  mbedtls_sha256_ret(in, sizeof(in), h, 0);
+  static const char kAlpha[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no 0/o, 1/l/i
+  std::string p;
+  for (int i = 0; i < 12; i++) p += kAlpha[h[i] % (sizeof(kAlpha) - 1)];
+  return p;
+}
+
 void Net::startAccessPoint() {
   if (apOn_) return;
   WiFi.mode(wifiTried_ ? WIFI_AP_STA : WIFI_AP);
-  // In a cluster, on its channel: the cluster link shares the radio with the access point
-  WiFi.softAP(cfg_.name.c_str(), cfg_.apPass.c_str(), cfg_.clusterName.empty() ? 1 : cfg_.clusterChannel);
+  // In a cluster: the cluster's network, on its channel (the cluster link shares the radio)
+  const bool cl = !cfg_.clusterName.empty();
+  apSsid_ = cl ? clusterApSsid(cfg_) : cfg_.name;
+  WiFi.softAP(apSsid_.c_str(), cl ? clusterApPass(cfg_).c_str() : cfg_.apPass.c_str(), cl ? cfg_.clusterChannel : 1);
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
   if (wifiTried_) {

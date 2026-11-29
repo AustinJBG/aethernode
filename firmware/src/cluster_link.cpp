@@ -8,7 +8,10 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <esp_random.h>
 #include <mbedtls/ccm.h>
+#include <mbedtls/ecdh.h>
+#include <mbedtls/sha256.h>
 
 #include <algorithm>
 #include <cstring>
@@ -47,6 +50,64 @@ class CcmCrypto : public cluster::Crypto {
 
 const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
+// Adopting: Curve25519, SHA-256 and AES-128-CCM (16-byte tag) from mbedtls
+int fillRandom(void *, unsigned char *b, size_t n) {
+  esp_fill_random(b, n);
+  return 0;
+}
+
+class AdoptCrypto : public adopt::Crypto {
+ public:
+  void random(uint8_t *o, size_t n) override { esp_fill_random(o, n); }
+  bool keyPair(uint8_t priv[32], uint8_t pub[32]) override {
+    mbedtls_ecp_group g;
+    mbedtls_mpi d;
+    mbedtls_ecp_point q;
+    mbedtls_ecp_group_init(&g), mbedtls_mpi_init(&d), mbedtls_ecp_point_init(&q);
+    const bool ok = mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_CURVE25519) == 0 &&
+                    mbedtls_ecdh_gen_public(&g, &d, &q, fillRandom, nullptr) == 0 &&
+                    mbedtls_mpi_write_binary_le(&d, priv, 32) == 0 && mbedtls_mpi_write_binary_le(&q.X, pub, 32) == 0;
+    mbedtls_ecp_group_free(&g), mbedtls_mpi_free(&d), mbedtls_ecp_point_free(&q);
+    return ok;
+  }
+  bool shared(const uint8_t priv[32], const uint8_t peer[32], uint8_t out[32]) override {
+    mbedtls_ecp_group g;
+    mbedtls_mpi d, z;
+    mbedtls_ecp_point p;
+    mbedtls_ecp_group_init(&g), mbedtls_mpi_init(&d), mbedtls_mpi_init(&z), mbedtls_ecp_point_init(&p);
+    bool ok = mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_CURVE25519) == 0 && mbedtls_mpi_read_binary_le(&d, priv, 32) == 0 &&
+              mbedtls_mpi_read_binary_le(&p.X, peer, 32) == 0 && mbedtls_mpi_lset(&p.Z, 1) == 0 &&
+              mbedtls_ecp_check_pubkey(&g, &p) == 0 && mbedtls_ecdh_compute_shared(&g, &z, &p, &d, fillRandom, nullptr) == 0 &&
+              mbedtls_mpi_write_binary_le(&z, out, 32) == 0;
+    if (ok) {  // an all-zero secret means a bad public key
+      uint8_t any = 0;
+      for (int i = 0; i < 32; i++) any |= out[i];
+      ok = any != 0;
+    }
+    mbedtls_ecp_group_free(&g), mbedtls_mpi_free(&d), mbedtls_mpi_free(&z), mbedtls_ecp_point_free(&p);
+    return ok;
+  }
+  void sha256(const uint8_t *in, size_t n, uint8_t out[32]) override { mbedtls_sha256_ret(in, n, out, 0); }
+  bool seal(const uint8_t key[16], const uint8_t nonce[adopt::kNonce], const uint8_t *in, size_t n, uint8_t *out) override {
+    mbedtls_ccm_context c;
+    mbedtls_ccm_init(&c);
+    const bool ok = mbedtls_ccm_setkey(&c, MBEDTLS_CIPHER_ID_AES, key, 128) == 0 &&
+                    mbedtls_ccm_encrypt_and_tag(&c, n, nonce, adopt::kNonce, nullptr, 0, in, out, out + n, adopt::kTag) == 0;
+    mbedtls_ccm_free(&c);
+    return ok;
+  }
+  bool open(const uint8_t key[16], const uint8_t nonce[adopt::kNonce], const uint8_t *in, size_t n, uint8_t *out) override {
+    if (n < adopt::kTag) return false;
+    const size_t m = n - adopt::kTag;
+    mbedtls_ccm_context c;
+    mbedtls_ccm_init(&c);
+    const bool ok = mbedtls_ccm_setkey(&c, MBEDTLS_CIPHER_ID_AES, key, 128) == 0 &&
+                    mbedtls_ccm_auth_decrypt(&c, m, nonce, adopt::kNonce, nullptr, 0, in, out, in + m, adopt::kTag) == 0;
+    mbedtls_ccm_free(&c);
+    return ok;
+  }
+};
+
 class NowRadio : public cluster::Radio {
  public:
   bool up = false;
@@ -58,12 +119,22 @@ class NowRadio : public cluster::Radio {
 struct RxFrame {
   uint8_t mac[6];
   uint8_t len;
+  int8_t rssi = 0;  // ESP-NOW doesn't give it here (0 = unknown)
   uint8_t data[cluster::kMaxFrame];
 };
 
 Hooks g_h;
 CcmCrypto g_crypto;
 NowRadio g_radio;
+// Adopting shares the radio (its frames aren't sealed with the cluster key)
+class AdoptRadio : public adopt::Radio {
+ public:
+  bool send(const uint8_t *frame, size_t n) override { return g_radio.up && esp_now_send(kBroadcast, frame, n) == ESP_OK; }
+};
+AdoptRadio g_adoptRadio;
+AdoptCrypto g_adoptCrypto;
+adopt::NewNode *g_new = nullptr;
+adopt::Scout *g_scout = nullptr;
 cluster::Core *g_core = nullptr;
 QueueHandle_t g_rx = nullptr;
 Preferences g_prefs;
@@ -352,8 +423,8 @@ void onInput(const cluster::InputMsg &m) {
 }
 
 void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
-  if (!g_rx || len < static_cast<int>(cluster::kHeader + cluster::kTag) || len > static_cast<int>(cluster::kMaxFrame) ||
-      data[0] != cluster::kMagic0 || data[1] != cluster::kMagic1)
+  if (!g_rx || len < 4 || len > static_cast<int>(cluster::kMaxFrame) || data[0] != cluster::kMagic0 ||
+      (data[1] != cluster::kMagic1 && data[1] != adopt::kMagic1))
     return;
   RxFrame f;
   memcpy(f.mac, mac, 6);
@@ -474,6 +545,17 @@ void begin(const Hooks &h) {
   }
   g_core->setShared(v, blob);
   g_lastCheckMs = h.clock->millis();
+  static adopt::NewNode nn(g_adoptRadio, g_adoptCrypto, *h.clock);
+  static adopt::Scout sc(g_adoptRadio, g_adoptCrypto, *h.clock);
+  g_new = &nn, g_scout = &sc;
+  if (!nn.begin(g_selfId, h.cfg->name, h.board, h.firmware)) h.log->write("WARN adopt: couldn't make a key pair\n");
+  nn.setChannel = [](uint8_t ch) { esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE); };
+  nn.onAdopted = [](const adopt::Creds &c, uint64_t from) {
+    const bool ok = g_h.adopted && g_h.adopted(c);
+    g_h.log->printf("Adopt: %s by %012llx (%s%s%s)\n", ok ? "adopted" : "refused", static_cast<unsigned long long>(from),
+                    c.ssid.empty() ? "no Wi-Fi" : c.ssid.c_str(), c.cluster.empty() ? "" : ", cluster ", c.cluster.c_str());
+    return ok;
+  };
   reconfigure();
 }
 
@@ -483,10 +565,9 @@ void reconfigure() {
   g_core->setSelf(g_selfId, c.name, c.clusterPriority, c.sidusAddr);
   g_core->setNet(g_h.ip ? g_h.ip() : 0, c.osc ? c.oscPort : 0);
   const bool on = !c.clusterName.empty();
-  if (on) {
-    g_crypto.setKey(c.clusterKey);
-    if (!startRadio()) g_h.log->write("WARN cluster: couldn't start ESP-NOW\n");
-  }
+  if (on) g_crypto.setKey(c.clusterKey);
+  // The radio runs in or out of a cluster: a new node is adopted over it
+  if (!startRadio()) g_h.log->write("WARN cluster: couldn't start ESP-NOW\n");
   g_core->setActive(on && g_radio.up);
 }
 
@@ -504,13 +585,38 @@ void joined() {
   saveVersion();
 }
 
+// A new node says so and looks for the others' channel; a node on a network (or in a cluster)
+// says Here and lists the new ones. Off while this node has its own job on the radio.
+static void adoptLoop(uint32_t now) {
+  if (!g_new || !g_scout || !g_radio.up) return;
+  const NodeConfig &c = *g_h.cfg;
+  const bool net = g_h.onNetwork && g_h.onNetwork();
+  const bool fresh = c.wifiSsid.empty() && c.clusterName.empty() && !net;
+  g_new->setOn(fresh);
+  g_new->setHopAllowed(!g_h.apClients || g_h.apClients() == 0);
+  g_scout->setOn(!fresh && (net || !c.clusterName.empty()));
+  static uint32_t lastSelf = 0;
+  if (now - lastSelf >= 1000 || !lastSelf) {
+    lastSelf = now ? now : 1;
+    g_scout->setSelf(g_selfId, c.name, c.clusterName, wifiChannel());
+  }
+  g_new->tick();
+  g_scout->tick();
+}
+
 void loop() {
   if (!g_core) return;
   RxFrame f;
   for (int i = 0; i < 16 && xQueueReceive(g_rx, &f, 0) == pdTRUE; i++) {
-    if (g_core->active()) g_core->onFrame(f.mac, f.data, f.len, 0);
+    if (f.data[1] == adopt::kMagic1) {
+      if (g_new) g_new->onFrame(f.data, f.len, f.rssi);
+      if (g_scout) g_scout->onFrame(f.data, f.len, f.rssi);
+    } else if (g_core->active() && f.len >= cluster::kHeader + cluster::kTag) {
+      g_core->onFrame(f.mac, f.data, f.len, f.rssi);
+    }
   }
   const uint32_t now = g_h.clock->millis();
+  adoptLoop(now);
   showLoop(now);
   if (!g_core->active()) return;
   // With no Wi-Fi network joined (an Ethernet node with no access point), sit on the cluster's channel
@@ -543,6 +649,28 @@ void loop() {
   }
   g_core->tick();
   if (g_core->counter() + 64 >= g_counterMark) saveCounter();
+}
+
+const adopt::NewNode &newNode() { return *g_new; }
+const adopt::Scout &scout() { return *g_scout; }
+
+bool adoptNode(uint64_t id, std::string &err) {
+  if (!g_scout || !g_scout->on()) return err = "this node isn't on a network or in a cluster", false;
+  const NodeConfig &c = *g_h.cfg;
+  adopt::Creds cr;
+  if (WiFi.status() == WL_CONNECTED) cr.ssid = c.wifiSsid, cr.pass = c.wifiPass;
+  if (!c.clusterName.empty()) {
+    cr.cluster = c.clusterName;
+    memcpy(cr.key, c.clusterKey, 16);
+  }
+  if (cr.ssid.empty() && cr.cluster.empty()) return err = "this node has no Wi-Fi network or cluster to share", false;
+  cr.channel = wifiChannel();
+  const bool ok = g_scout->adopt(id, cr);
+  memset(cr.key, 0, 16);
+  if (!ok) return err = "that node isn't heard any more", false;
+  g_h.log->printf("Adopt: sending %s%s%s to %012llx\n", cr.ssid.empty() ? "no Wi-Fi" : cr.ssid.c_str(),
+                  cr.cluster.empty() ? "" : ", cluster ", cr.cluster.c_str(), static_cast<unsigned long long>(id));
+  return true;
 }
 
 const cluster::Core &core() { return *g_core; }

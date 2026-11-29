@@ -275,6 +275,17 @@ void buildStatus(JsonDocument &d) {
   if (diag::memoryLow()) d["memoryLow"] = true;
   if (diag::allocFails()) d["allocFails"] = diag::allocFails();
   d["restart"] = diag::restart();
+  {
+    // A new node: waiting to be adopted, and the code to check it by
+    const adopt::NewNode &nn = cluster_link::newNode();
+    if (nn.on()) {
+      JsonObject a = d["adopt"].to<JsonObject>();
+      a["code"] = nn.code();
+      a["channel"] = nn.channel();
+      if (nn.anchored()) a["heard"] = nn.heardName();
+    }
+  }
+  if (g_ctx.net->apOn()) d["apSsid"] = g_ctx.net->apSsid(), d["apClients"] = WiFi.softAPgetStationNum();
   if (diag::crashed()) d["crashed"] = true;  // this boot followed a crash
   if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
   if (diag::crashCount()) d["crashes"] = diag::crashCount();
@@ -806,6 +817,56 @@ void handleNodes() {
   sendJson(200, d);
 }
 
+// ---- adopting new nodes ------------------------------------------------------------------------
+
+std::string idHex(uint64_t id) {
+  char b[13];
+  snprintf(b, sizeof(b), "%012llx", static_cast<unsigned long long>(id));
+  return b;
+}
+
+// GET /api/adopt: the new nodes this node hears, and how the last adoption went
+void handleAdoptList() {
+  JsonDocument d;
+  const adopt::Scout &s = cluster_link::scout();
+  d["on"] = s.on();
+  JsonArray a = d["nearby"].to<JsonArray>();
+  const uint32_t now = millis();
+  for (const adopt::Found &f : s.nearby()) {
+    JsonObject o = a.add<JsonObject>();
+    o["id"] = idHex(f.id);
+    o["name"] = f.name;
+    o["board"] = f.board;
+    o["fw"] = f.fw;
+    o["code"] = f.code;
+    if (f.rssi) o["rssi"] = f.rssi;
+    o["ageS"] = (now - f.lastSeenMs) / 1000;
+  }
+  const adopt::Scout::Job &j = s.job();
+  if (j.id) {
+    static const char *const kState[] = {"none", "sending", "done", "no answer"};
+    JsonObject o = d["job"].to<JsonObject>();
+    o["id"] = idHex(j.id);
+    o["name"] = j.name;
+    o["state"] = kState[static_cast<int>(j.state)];
+  }
+  sendJson(200, d);
+}
+
+// POST /api/adopt {"id"}: send a new node this node's Wi-Fi and cluster (sealed for it alone)
+void handleAdopt() {
+  if (!adminOnly()) return;
+  Params p;
+  const std::string id = p.str("id");
+  if (id.size() != 12) return sendError(400, "id: the node's 12-character ID");
+  char *end = nullptr;
+  const uint64_t v = strtoull(id.c_str(), &end, 16);
+  if (!end || *end) return sendError(400, "id: the node's 12-character ID");
+  std::string err;
+  if (!cluster_link::adoptNode(v, err)) return sendError(409, err);
+  sendOk();
+}
+
 // ---- cluster ---------------------------------------------------------------------------------
 
 // POST /api/cluster/create {"name"}: a new cluster, with this node's settings and show as its first
@@ -836,6 +897,9 @@ void handleClusterInvite() {
   d["name"] = c.clusterName;
   d["key"] = key;
   d["channel"] = c.clusterChannel;
+  // The network every member opens when none of them has Wi-Fi
+  d["apSsid"] = Net::clusterApSsid(c);
+  d["apPass"] = Net::clusterApPass(c);
   sendJson(200, d);
 }
 
@@ -866,7 +930,7 @@ void handleClusterJoin() {
   next.clusterChannel = static_cast<uint8_t>(ch);
   std::string err;
   if (!validateConfig(next, err)) return sendError(400, err);
-  const bool restart = !onWifi && g_ctx.net->apOn() && cluster_link::wifiChannel() != ch;  // the access point moves
+  const bool restart = !onWifi && g_ctx.net->apOn();  // its access point becomes the cluster's (name, channel)
   *g_ctx.cfg = next;
   g_ctx.configChanged();
   cluster_link::joined();
@@ -1411,6 +1475,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/update", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/create", HTTP_POST, handleClusterCreate);
   g_server.on("/api/cluster/invite", HTTP_GET, handleClusterInvite);
+  g_server.on("/api/adopt", HTTP_GET, handleAdoptList);
+  g_server.on("/api/adopt", HTTP_POST, handleAdopt);
   g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);
   g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);

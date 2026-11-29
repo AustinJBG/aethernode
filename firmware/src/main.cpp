@@ -82,6 +82,10 @@ static uint32_t g_pairingUntil = 0;
 static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
 
 static std::string g_line;
+// Adopted over ESP-NOW: the settings to store, then restart onto the network
+static NodeConfig g_adoptedCfg;
+static bool g_adoptedJoin = false;
+static uint32_t g_adoptedAt = 0;
 static uint32_t g_lastAsyncErrors = 0;
 
 // ---- settings -------------------------------------------------------------------------------
@@ -556,6 +560,32 @@ void setup() {
   };
   ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
   ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
+  ch.onNetwork = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
+  ch.apClients = [] { return g_net.apOn() ? static_cast<int>(WiFi.softAPgetStationNum()) : 0; };
+  ch.adopted = [](const adopt::Creds &c) {
+    // Checked here, stored by the loop (not from inside the cluster link)
+    NodeConfig next = g_cfg;
+    std::string err;
+    if (!c.cluster.empty()) {
+      next.clusterName = c.cluster;
+      memcpy(next.clusterKey, c.key, 16);
+      next.clusterChannel = c.channel ? c.channel : 1;
+    }
+    if (!c.ssid.empty() && !wifi_trial::start(next, c.ssid, c.pass, err)) {
+      g_log.printf("WARN adopt: %s\n", err.c_str());
+      return false;
+    }
+    if (!validateConfig(next, err)) {
+      g_log.printf("WARN adopt: %s\n", err.c_str());
+      return false;
+    }
+    g_adoptedCfg = next;
+    g_adoptedJoin = !c.cluster.empty();
+    g_adoptedAt = millis() ? millis() : 1;
+    return true;
+  };
+  ch.board = kBoard;
+  ch.firmware = AETHER_FW_LABEL;
   cluster_link::begin(ch);
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 
@@ -634,6 +664,19 @@ void loop() {
   clockLoop(now);
   peersLoop(now);
   cluster_link::loop();
+  if (g_adoptedAt) {
+    // A moment for the answer to go out (and again, if the adopting node asks again)
+    static bool stored = false;
+    if (!stored) {
+      stored = true;
+      g_cfg = g_adoptedCfg;
+      configChanged();
+      if (g_adoptedJoin) cluster_link::joined();  // the cluster's settings and show replace ours
+      g_store.saveNow(g_cfg);
+      g_log.write("Adopted: restarting onto the network\n");
+    }
+    if (millis() - g_adoptedAt >= 1500) ESP.restart();
+  }
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {

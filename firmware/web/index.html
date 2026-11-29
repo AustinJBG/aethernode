@@ -251,7 +251,9 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 
 <div class="tab" id="t-setup"><div class="subnav" id="setupNav"><button data-s="nodes">Nodes</button><button data-s="network">Network</button><button data-s="output">Output</button><button data-s="security">Security</button><button data-s="system">System</button></div><div class="cols">
 <div class="pn" data-sec="nodes" style="column-span:all"><div class="ph"><h2>Nodes</h2><span class="sp"></span><span class="faint small" id="nodesInfo"></span></div><div class="tw"><table><thead><tr><th>Name</th><th>Address</th><th>Firmware</th><th>Signal</th><th>Up</th><th>Health</th><th>Lights</th><th></th></tr></thead><tbody id="nodes"><tr><td colspan="8" class="empty">Looking for nodes...</td></tr></tbody></table></div>
-<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). <b>Add to cluster</b> brings a node into this node's cluster.</p></div>
+<p class="tips">Every AetherNode on this network, found by itself: each one says hello every 5 seconds. <b>Open</b> goes to that node's page. Signal is its Wi-Fi strength (above -60 dBm is good, below -72 weak). <b>Add to cluster</b> brings a node into this node's cluster.</p>
+<label class="f">New nodes nearby</label><div id="adoptBox"><p class="faint small">Listening...</p></div>
+<p class="tips">A node that's just been flashed has no Wi-Fi yet. It calls out over ESP-NOW, and any node here can hear it: <b>Adopt</b> gives it this node's Wi-Fi and cluster, sealed so only that node can read them. No need to join its own network.</p></div>
 <div class="pn" data-sec="nodes"><div class="ph"><h2>Cluster</h2><span class="sp"></span><span id="clChip"></span></div><div id="clBody"></div>
 <p class="tips">Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output settings: a change on any one reaches the others within a few seconds, and any member's page controls every light. Each keeps its own name, network, passwords, inputs, sources and clock, so a change there can't cut another node off. They talk to each other directly over the Wi-Fi radio (encrypted with the cluster's key), so every member's Wi-Fi must be on the same channel. Add a node from the Nodes list. For now every member sends to every light itself.</p></div>
 <div class="pn" data-sec="nodes"><div class="ph"><h2>Status</h2></div><div class="kv" id="status"></div></div>
@@ -481,6 +483,7 @@ function renderLive(){renderCards();renderProg();loadProg(false);renderSubs();re
  $('control').innerHTML=(con.length?'Console: '+con.map(s=>'<b>'+esc(s.name||s.kind)+'</b> ('+(s.kind=='sacn'?'sACN':'Art-Net')+' '+s.priority+')').join(', '):'No console sending.')+
   ' Local priority '+st.localPriority+(con.length?(con.some(s=>s.priority>st.localPriority)?', so the console wins.':', so local wins.'):'.')}
 function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
+ if(st.adopt)f.push('<span class="chip acc dot" title="Adopt it from any node on your network: Setup, New nodes nearby">New node · code '+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</span>');
  if(st.mode=='access-point')f.push('<span class="chip warn dot">Own access point</span>');else if(st.mode=='connecting')f.push('<span class="chip warn dot">Connecting</span>');
  else f.push('<span class="chip ok dot">'+(st.mode=='ethernet'?'Ethernet':'Wi-Fi')+'</span>');
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
@@ -698,6 +701,25 @@ async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let 
   '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td>'+nodeHealth(n)+'</td><td class="num">'+n.lights+'</td>'+
   '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
 setInterval(loadNodes,5000);
+// ---- New nodes nearby: adopt one onto this node's Wi-Fi and cluster, over ESP-NOW ----
+let adoptSig='',adoptWatch=0;
+async function loadAdopt(){let d;try{d=await (await fetch('/api/adopt',{cache:'no-store'})).json()}catch(e){return}
+ const b=$('adoptBox');if(!b)return;const j=d.job;
+ let h='';
+ if(d.nearby.length)h='<div class="tw"><table><thead><tr><th>New node</th><th>Board</th><th>Firmware</th><th>Check code</th><th></th></tr></thead><tbody>'+
+  d.nearby.map(n=>'<tr><td><b>'+esc(n.name)+'</b><div class="faint small num">'+esc(n.id)+'</div></td><td class="small">'+esc(n.board)+'</td><td class="num small">'+esc(n.fw)+'</td>'+
+   '<td class="num"><b>'+esc(n.code.slice(0,3)+' '+n.code.slice(3))+'</b></td><td><button class="btn sm pri" onclick="adoptNode(\''+esc(n.id)+'\',\''+esc(n.name)+'\',\''+esc(n.code)+'\')">Adopt</button></td></tr>').join('')+'</tbody></table></div>';
+ else if(d.on)h='<p class="faint small">No new nodes heard. A node that has just been flashed, with no Wi-Fi set, shows up here within a few seconds.</p>';
+ else h='<p class="faint small">This node needs a network or a cluster to adopt new nodes.</p>';
+ if(j)h+='<p class="small '+(j.state=='done'?'ok':j.state=='no answer'?'bad':'')+'">'+(j.state=='sending'?'Adopting '+esc(j.name)+'...':j.state=='done'?esc(j.name)+' was adopted: it\'s restarting onto the network and shows in the list above in about a minute.':j.state=='no answer'?esc(j.name)+" didn't answer. Is it still powered and near this node?":'')+'</p>';
+ if(h!=adoptSig){adoptSig=h;b.innerHTML=h}
+ if(j&&j.state=='sending'&&!adoptWatch)adoptWatch=setTimeout(()=>{adoptWatch=0;loadAdopt()},700)}
+async function adoptNode(id,name,code){const c=st.cluster,w=st.mode=='wifi'?st.ssid:'';
+ const what=[w?'Wi-Fi '+w:'',c?'cluster '+c.name:''].filter(Boolean).join(' and ');
+ if(!await ask('Adopt '+name+'?',name+' joins '+what+(c?", and takes the cluster's lights, looks and settings":'')+'. Check that its own page shows the code '+code.slice(0,3)+' '+code.slice(3)+' (it\'s also in its log) if anyone else could be nearby.',{ok:'Adopt'}))return;
+ try{await api('/api/adopt',{id:id});note('Adopting '+name+'...');loadAdopt()}catch(e){}}
+setInterval(()=>{if($('t-setup').classList.contains('on'))loadAdopt()},4000);
+
 // ---- Update all nodes: one at a time, this node last ----
 let fwAuth=null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -737,8 +759,11 @@ function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
    c.members.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td class="num">'+m.priority+'</td><td class="num">'+m.version+(m.version!=c.version?' <span class="chip warn">behind</span>':'')+'</td><td class="num small">'+upFor(m.uptimeS)+'</td><td class="num small">'+m.ageS+' s ago</td></tr>').join('')+
    (c.members.length?'':'<tr><td colspan="5" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+
    '<label class="f">This node\'s priority</label><div class="row"><input id="clPri" type="number" min="0" max="255" value="'+c.priority+'" style="width:90px"><button class="btn" onclick="clusterPriority()">Set</button><span class="sp"></span><button class="btn bad" onclick="clusterLeave()">Leave cluster</button></div>'+
-   '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'}
+   '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'+
+   '<p class="faint small">With no Wi-Fi, every member opens the same network: <b>AetherNode '+esc(c.name)+'</b>. <a href="#" onclick="showApPass();return false">Show its password</a></p>'}
  if(h==clSig||b.contains(document.activeElement)&&document.activeElement.tagName=='INPUT')return;clSig=h;b.innerHTML=h}
+async function showApPass(){try{const r=await fetch('/api/cluster/invite',{cache:'no-store'}),j=await r.json();if(!r.ok)return note(j.error||'Error '+r.status);
+ await ask(j.apSsid,'Password: '+j.apPass+'. Every member opens this network when none of them can join the Wi-Fi: join it from a phone or laptop and open 192.168.4.1. Control from any member reaches the leader over the cluster link.',{ok:'OK'})}catch(e){note("Couldn't read it")}}
 async function clusterCreate(){const n=($('clName').value||'').trim();if(!n)return note('Name the cluster first');
  try{await api('/api/cluster/create',{name:n});note('Cluster '+n+' made. Add nodes from the Nodes list.')}catch(e){}}
 async function clusterPriority(){const v=+$('clPri').value;if(!(v>=0&&v<=255))return note('Priority: 0-255');try{await saveCfg({clusterPriority:v})}catch(e){}}
@@ -767,6 +792,8 @@ function renderSetup(){renderCluster();$('clWifiBtn').style.display=st.cluster?'
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span'+(st.memoryLow?' class="bad"':'')+'>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB · biggest block '+Math.round((st.heapBlock||0)/1024)+' KB'+(st.memoryLow?' · low':'')+'</span>'+
   '<b>Last restart</b><span'+(st.crashed?' class="bad"':'')+'>'+esc(st.restart||'')+(st.crashes?' · '+st.crashes+' crash'+(st.crashes==1?'':'es')+' so far':'')+'</span>'+
+  (st.adopt?'<b>Adopting</b><span>New node, waiting. Open any node on your network: Setup, New nodes nearby, Adopt. Check code <b class="num">'+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</b>. '+(st.adopt.heard?'Heard '+esc(st.adopt.heard)+' on channel '+st.adopt.channel+'.':'Looking for a node (channel '+st.adopt.channel+')...')+'</span>':'')+
+  (st.apSsid?'<b>Access point</b><span>'+esc(st.apSsid)+' · '+st.apClients+' connected</span>':'')+
   (st.lastCrash?'<b>Last crash</b><span class="small" style="word-break:break-all">'+esc(st.lastCrash)+'</span>':'');
  const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, looks, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
  $('sources').innerHTML='<table><thead><tr><th>Source</th><th>Type</th><th>Priority</th><th>Lights</th></tr></thead><tbody>'+(st.sources.length?st.sources.map(s=>'<tr><td>'+esc(con(s)?s.name:K[s.kind])+'</td><td class="faint">'+(con(s)?K[s.kind]:'node')+'</td><td class="num">'+s.priority+'</td><td class="num">'+s.lights+'</td></tr>').join(''):'<tr><td colspan="4" class="empty">Nothing is sending.</td></tr>')+'</tbody></table>'}

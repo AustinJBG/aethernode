@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 
+#include "aether/adopt.h"
 #include "aether/cluster.h"
 #include "aether/config.h"
 #include "aether/hal.h"
@@ -34,6 +35,15 @@ struct Hooks {
   std::function<int(const std::string &cmd)> control;
   // The last leader's master and blackout, taken over when this node becomes the leader
   std::function<void(uint8_t master, bool blackout)> setMaster;
+  // ---- adopting new nodes over ESP-NOW (aether/adopt.h) ----
+  // On a network (Wi-Fi joined, or Ethernet up)
+  std::function<bool()> onNetwork;
+  // Phones or laptops on this node's own access point (it doesn't hop channels while there are)
+  std::function<int()> apClients;
+  // This new node was adopted: check the credentials and take them (store, then restart). False
+  // to refuse. Runs inside loop(): don't restart from it.
+  std::function<bool(const adopt::Creds &c)> adopted;
+  std::string board, firmware;  // for the beacon
 };
 
 void begin(const Hooks &h);
@@ -68,6 +78,14 @@ bool liveState(cluster::ShowState &out);
 // Member: the leader's look for a light (before the masters), what the page edits from
 bool liveLook(uint8_t lightId, FixtureValues &out);
 uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
+
+// ---- adopting new nodes ----
+// This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted
+const adopt::NewNode &newNode();
+// This node is on a network or in a cluster: the new nodes it hears, and adopting one
+const adopt::Scout &scout();
+// Sends a new node we hear this node's Wi-Fi (if it's on Wi-Fi) and cluster (if it's in one)
+bool adoptNode(uint64_t id, std::string &err);
 
 }  // namespace cluster_link
 }  // namespace aether

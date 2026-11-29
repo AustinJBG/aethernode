@@ -29,6 +29,11 @@ class Net {
   bool dhcp() const { return true; }
   int rssi() const;
   String ssid() const;
+  // The access point's name: the node's own, or in a cluster the one every member opens, so a
+  // phone stays on "the show's network" whichever node it's near
+  std::string apSsid() const { return apSsid_; }
+  static std::string clusterApSsid(const NodeConfig &c);
+  static std::string clusterApPass(const NodeConfig &c);  // made from the cluster key
   void mac(uint8_t out[6]) const;
   // Bumped every time the address changes, so UDP listeners know to restart
   uint32_t generation() const { return gen_; }
@@ -42,6 +47,7 @@ class Net {
   uint32_t startMs_ = 0;
   uint32_t gen_ = 0;
   DNSServer dns_;
+  std::string apSsid_;
 };
 
 }  // namespace aether
