@@ -16,6 +16,11 @@ namespace diag {
 void begin();
 // Every loop: keeps the uptime for the next report and warns once when memory runs low
 void loop(uint32_t nowMs);
+// The main loop is alive (loop() does it; long jobs inside one pass call it too). If it isn't
+// heard for kStuckMs, a watchdog makes the node crash on purpose: the chip saves a crash dump with
+// every task's call stack (where the loop was stuck), and the node restarts instead of hanging.
+void beat();
+constexpr uint32_t kStuckMs = 20000;
 
 // This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
 const char *restart();

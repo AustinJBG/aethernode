@@ -571,7 +571,7 @@ void handleReboot() {
 }
 
 void handleScan() {
-  esp_task_wdt_reset();
+  esp_task_wdt_reset(), diag::beat();
   const int n = WiFi.scanNetworks();  // blocks for a few seconds
   JsonDocument d;
   JsonArray a = d.to<JsonArray>();
@@ -1212,7 +1212,7 @@ std::string g_updateError;
 
 void handleUpdateChunk() {
   HTTPUpload &u = g_server.upload();
-  esp_task_wdt_reset();  // the whole upload runs inside one handleClient() call
+  esp_task_wdt_reset(), diag::beat();  // the whole upload runs inside one handleClient() call
   static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
@@ -1262,7 +1262,7 @@ void handleBackup() {
   Params p;
   const std::string pw = p.str("password");
   if (pw.size() < 6) return sendError(400, "backup password: at least 6 characters");
-  esp_task_wdt_reset();
+  esp_task_wdt_reset(), diag::beat();
   const std::string b = makeBackup(*g_ctx.cfg, *g_ctx.show, pw);
   if (b.empty()) return sendError(500, "couldn't encrypt the backup");
   g_server.sendHeader("Cache-Control", "no-store");
@@ -1279,7 +1279,7 @@ void handleRestore() {
   NodeConfig cfg;
   Show show;
   std::string err;
-  esp_task_wdt_reset();
+  esp_task_wdt_reset(), diag::beat();
   if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;

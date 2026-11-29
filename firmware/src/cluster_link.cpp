@@ -601,7 +601,11 @@ void healthLoop(uint32_t now) {
     const std::string why = r < 0 ? "" : std::string(": ") + diag::reasonText(r) +
                                              (r == 1 ? " (it lost power)" : diag::reasonIsCrash(r) ? " (see its page for the report)" : "");
     const uint8_t whyLevel = r >= 0 && (r == 1 || diag::reasonIsCrash(r)) ? 2 : 1;
-    if (!t.alive) {
+    if (!t.alive && m.health.updating) {
+      // Still updating (a hello from just before its restart): its restart is what comes next
+      t.alive = true;
+      t.pending = false;
+    } else if (!t.alive) {
       // Back: did it restart while it was gone, or was it just out of reach?
       const uint32_t goneMs = now - t.lostAtMs;
       const bool restarted = m.uptimeS * 1000ull < goneMs + 15000ull;

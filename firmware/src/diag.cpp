@@ -6,6 +6,9 @@
 #include <esp_core_dump.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <rom/ets_sys.h>
 
 #include <cstdio>
 #include <cstring>
@@ -27,6 +30,7 @@ struct Kept {
   uint32_t failUpS;
   uint32_t fails;
   char failFn[24];
+  uint32_t stuck;  // the watchdog below made it crash: the loop hadn't run for kStuckMs
 };
 RTC_NOINIT_ATTR Kept g_kept;
 
@@ -37,6 +41,19 @@ bool g_crashed = false;
 std::string g_lastCrash;
 uint32_t g_crashes = 0;
 volatile uint32_t g_fails = 0;
+volatile uint32_t g_beatMs = 0;
+
+// Watches the main loop from its own task (core 0, above the loop's priority)
+void watchTask(void *) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    const uint32_t quiet = millis() - g_beatMs;
+    if (quiet < kStuckMs) continue;
+    g_kept.stuck = quiet / 1000;
+    ets_printf("\nSTUCK: the main loop hasn't run for %u s: crashing on purpose to save where it is\n", (unsigned)(quiet / 1000));
+    abort();
+  }
+}
 bool g_lowSaid = false;
 
 // Runs inside the allocator: no allocating, no logging
@@ -65,7 +82,10 @@ std::string duration(uint32_t s) {
 
 // The crash report: what happened, where, and the call chain to decode against the build
 std::string report(esp_reset_reason_t why) {
-  std::string r = why == ESP_RST_PANIC ? "Crashed" : "Stuck, restarted by the watchdog";
+  std::string r = why != ESP_RST_PANIC ? "Stuck, restarted by the watchdog"
+                  : g_keptValid && g_atBoot.stuck
+                      ? "Stuck: the main loop stopped for " + std::to_string(g_atBoot.stuck) + " s, so the node restarted itself"
+                      : "Crashed";
   if (g_keptValid) r += " after " + duration(g_atBoot.upS);
   char b[160];
   // Out of memory: an allocation failed within a few seconds of the crash
@@ -132,6 +152,8 @@ void begin() {
   memset(&g_kept, 0, sizeof(g_kept));
   g_kept.magic = kMagic;
   heap_caps_register_failed_alloc_callback(onAllocFailed);
+  g_beatMs = millis();
+  xTaskCreatePinnedToCore(watchTask, "loopwatch", 2048, nullptr, 5, nullptr, 0);
 
   Preferences p;
   if (p.begin("diag", false)) {
@@ -148,7 +170,10 @@ void begin() {
   }
 }
 
+void beat() { g_beatMs = millis(); }
+
 void loop(uint32_t nowMs) {
+  g_beatMs = nowMs;
   static uint32_t at = 0;
   if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
   at = nowMs;
