@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "ota_feed.h"
+
 #include <ArduinoJson.h>
 
 #include <algorithm>
@@ -135,6 +137,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
+  d["otaFeed"] = c.otaFeed;
+  d["otaAutoCheck"] = c.otaAutoCheck;
   d["pairGroup"] = c.pairGroup;
   d["sidusAddr"] = c.sidusAddr;
   d["clusterName"] = c.clusterName;
@@ -209,6 +213,8 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
+  if (!c.otaFeed.empty() && !ota_feed::validUrl(c.otaFeed))
+    return err = "update feed: an https:// address (at most 255 characters), or empty", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
   if (c.groups.size() > kMaxGroups) return err = "at most " + std::to_string(kMaxGroups) + " groups", false;
   for (size_t i = 0; i < c.groups.size(); i++) {
@@ -285,6 +291,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
+  if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;
+  if (!readField<bool>(o, "otaAutoCheck", n.otaAutoCheck, err)) return false;
   if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
   if (!readField<const char *>(o, "clusterName", n.clusterName, err)) return false;
   if (!readUint(o, "clusterChannel", n.clusterChannel, 1, 13, err)) return false;

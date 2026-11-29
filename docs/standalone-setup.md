@@ -173,6 +173,12 @@ Looks and cues are stored on the board and survive a restart.
 - **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it. If the new
   firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
   previous firmware by itself. Lights hold their look while it restarts.
+- **Updates:** **Check for updates** asks the update feed for the newest firmware and shows its
+  version and notes; **Install** downloads it straight to the node (no file to upload), checks its
+  size and sha256 against the feed and restarts into it, on the same trial as an upload. Tick
+  **Check once a day** and the node looks by itself and shows "v… is out" at the top of the page;
+  it never installs on its own. The feed address (**Update feed**, an `https://` address; empty =
+  never look) is shared by a cluster. The node needs internet access for this.
 - **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
   the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
   password. Keep a backup of every node, and the password.
@@ -191,6 +197,9 @@ its page. To update them all, choose the firmware file and tap **Update all node
 at a time, each restarting and passing its 1-minute health check before the next, with the node
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
+In a cluster, the leader's **Setup > System > Updates** offers **Install on every member** once a
+newer firmware is out: each member downloads it from the feed itself (the right one for its
+board), one at a time with the same health check, and the leader goes last.
 
 **Clusters.** Nodes in a cluster share their lights, groups, looks, cue lists, schedule and output
 settings, so a change on any one of them reaches the others within a few seconds (the newest

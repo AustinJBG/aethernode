@@ -53,6 +53,10 @@ jobs:
       - name: Build wt32-eth01
         run: pio run -e wt32-eth01
 
+      # The pull-update feed a release would publish (ota-release.yml), not published here
+      - name: Update feed
+        run: python ../scripts/ota_feed.py --out "$RUNNER_TEMP/ota" esp32dev wt32-eth01
+
   changelog:
     runs-on: [self-hosted, unraid]
     timeout-minutes: 5

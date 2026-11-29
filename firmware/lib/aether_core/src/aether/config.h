@@ -44,6 +44,10 @@ struct GroupConfig {
 };
 constexpr size_t kMaxGroups = 32;
 
+// Where the release workflow publishes by default (a public, releases-only repo; see README.md)
+constexpr const char *kDefaultOtaFeed =
+    "https://github.com/AustinJBG/aethernode-releases/releases/latest/download/latest.json";
+
 struct NodeConfig {
   std::string name = "aethernode";  // mDNS host name and access-point name
   // Network
@@ -68,6 +72,11 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
+  // Pull updates (see ota_feed.h): where the node looks for new firmware (https, "" = never), and
+  // whether it looks once a day by itself. The daily check only tells the page; it never
+  // installs. Shared across a cluster.
+  std::string otaFeed = kDefaultOtaFeed;
+  bool otaAutoCheck = false;
   // Security
   std::string adminPass;  // empty = no login needed for changes
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"

@@ -1,0 +1,129 @@
+# Pull updates: pushing a v* tag (v0.17.0, matching version.h) builds both boards and writes the
+# update feed (latest.json plus aethernode-<version>-<board>.bin, see scripts/ota_feed.py), then
+# publishes it where nodes can read it. Nodes check the URL in their otaFeed setting.
+#
+# This repo is private, so nodes can't download from its own releases without a token, and a
+# token never goes on a node. The feed is published somewhere public instead, set with repository
+# variables (Settings > Secrets and variables > Actions > Variables); see README.md > Updates:
+#
+#   OTA_RELEASES_REPO  e.g. AustinJBG/aethernode-releases: a public repo that holds only releases.
+#                      Needs the secret OTA_RELEASES_TOKEN (a fine-grained token with Contents:
+#                      read and write on that repo only). Nodes' default feed is
+#                      https://github.com/<repo>/releases/latest/download/latest.json
+#   OTA_PUBLISH_DIR    a folder on the runner, e.g. an Unraid share mounted into the runner
+#                      container and served over https by a web server. latest.json and the bins
+#                      go in it; old bins stay.
+#
+# Neither set: the feed is only kept as this run's artifact. Run it by hand (Actions > OTA release
+# > Run workflow) to build the feed from a branch without publishing it.
+name: OTA release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time; never cancel one halfway through publishing
+concurrency:
+  group: ota-release
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    runs-on: [self-hosted, unraid]
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_name }}
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+      RELEASES_REPO: ${{ vars.OTA_RELEASES_REPO }}
+      PUBLISH_DIR: ${{ vars.OTA_PUBLISH_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --upgrade platformio
+
+      - name: Native tests
+        working-directory: firmware
+        run: pio test -e native
+
+      # CI has no config/lights.local.json, so the bins carry no mesh key (a node keeps its own)
+      - name: Build both boards
+        working-directory: firmware
+        run: pio run -e esp32dev -e wt32-eth01
+
+      # Bins named next to latest.json: for the folder, and the run's artifact
+      - name: Feed
+        run: |
+          set -- esp32dev wt32-eth01
+          if [ "$IS_TAG" = "true" ]; then set -- --tag "$TAG" "$@"; fi
+          python scripts/ota_feed.py --out ota "$@"
+          cat ota/latest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ota-feed
+          path: ota/
+
+      - name: Release notes
+        id: notes
+        run: |
+          python - <<'EOF'
+          import json, os
+          top = json.load(open("changelog.json", encoding="utf-8"))["releases"][0]
+          label = {"added": "Added", "changed": "Changed", "fixed": "Fixed", "removed": "Removed"}
+          lines = []
+          for e in top["entries"]:
+              lines.append("- **%s:** %s" % (label.get(e["type"], e["type"]), e["title"]))
+              if e.get("detail"):
+                  lines.append("  " + e["detail"])
+          lines += ["", "Nodes install this from Setup > System > Updates. To upload by hand instead: "
+                    "`aethernode-<version>-<board>.bin` on Setup > System > Firmware."]
+          open("release-notes.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("title=%s%s\n" % (top["version"], " " + top["stage"] if top.get("stage") else ""))
+          EOF
+
+      # Absolute bin URLs on the tag's own release, so a node that checked "latest" just before a
+      # newer release still downloads the bin that matches the sha256 it read
+      - name: Feed for the releases repo
+        if: env.IS_TAG == 'true' && env.RELEASES_REPO != ''
+        run: |
+          python scripts/ota_feed.py --out ota-gh --tag "$TAG" \
+            --base-url "https://github.com/$RELEASES_REPO/releases/download/$TAG/" esp32dev wt32-eth01
+
+      # Not a prerelease, so it becomes "latest" and releases/latest/download/latest.json finds it
+      - name: Publish to the releases repo
+        if: env.IS_TAG == 'true' && env.RELEASES_REPO != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ vars.OTA_RELEASES_REPO }}
+          token: ${{ secrets.OTA_RELEASES_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ steps.notes.outputs.title }}
+          body_path: release-notes.md
+          prerelease: false
+          make_latest: "true"
+          files: ota-gh/*
+          fail_on_unmatched_files: true
+
+      # Bins first, latest.json last (renamed into place), so a node never reads a feed whose bin
+      # isn't there yet
+      - name: Publish to a folder
+        if: env.IS_TAG == 'true' && env.PUBLISH_DIR != ''
+        run: |
+          test -d "$PUBLISH_DIR" || { echo "::error::OTA_PUBLISH_DIR $PUBLISH_DIR isn't a folder on the runner"; exit 1; }
+          cp ota/*.bin "$PUBLISH_DIR/"
+          cp ota/latest.json "$PUBLISH_DIR/.latest.json.tmp"
+          mv -f "$PUBLISH_DIR/.latest.json.tmp" "$PUBLISH_DIR/latest.json"
+          ls -l "$PUBLISH_DIR"
+
+      - name: Nowhere to publish
+        if: env.IS_TAG == 'true' && env.RELEASES_REPO == '' && env.PUBLISH_DIR == ''
+        run: echo "::warning::Neither OTA_RELEASES_REPO nor OTA_PUBLISH_DIR is set, so nodes won't see this release. The feed is in this run's ota-feed artifact."

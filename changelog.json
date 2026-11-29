@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.17.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Updates from the update feed",
+          "detail": "Setup > System > Updates: Check for updates shows the newest firmware and its notes, and Install downloads it straight to the node over HTTPS, checks its size and sha256 and restarts into it on trial (it goes back by itself if it doesn't come up properly). No .bin to upload. The feed address is a new shared setting (Update feed)."
+        },
+        {
+          "type": "added",
+          "title": "Daily update check",
+          "detail": "Optional (Check once a day): the node, or a cluster's leader, looks at the feed once a day and shows \"v... is out\" at the top of the page. It never installs by itself."
+        },
+        {
+          "type": "added",
+          "title": "Install on every member",
+          "detail": "On a cluster's leader, once a newer firmware is out: each member downloads it from the feed itself, one at a time, each passing its 1-minute health check before the next, and the leader goes last. It stops at the first member that fails."
+        }
+      ]
+    },
+    {
       "version": "0.16.1",
       "stage": "InDev",
       "date": "2026-11-28",
