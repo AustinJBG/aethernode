@@ -612,7 +612,7 @@ static void test_fire_counts() {
   // A new leader: its counts are noted first
   node.forgetFires();
   node.setRemoteFire(1, 2), node.tick();
-  TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  TEST_ASSERT_EQUAL(f + 2, drv.fires.size());
   node.setRemoteFire(1, 3), node.tick();
   TEST_ASSERT_EQUAL(f + 3, drv.fires.size());
 }

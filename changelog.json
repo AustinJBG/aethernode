@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.6",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A new node could miss the others' channel",
+          "detail": "A node looking for the cluster hops channels and says it's there. The others answered at once, unless they had just sent their regular once-a-second hello, which the new node had missed, being on another channel then. So it could hop on without an answer and take a full lap of the channels more to find them. Now every arrival is answered."
+        }
+      ]
+    },
+    {
       "version": "0.19.5",
       "stage": "InDev",
       "date": "2026-11-29",

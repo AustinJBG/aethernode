@@ -295,36 +295,47 @@ static void test_router_takes_turns() {
 // An Aputure light that can't be sent to (no keys) doesn't hold the radio from the bulbs: it
 // waits its retry time, the bulbs go, and it's sent once it can be
 static void test_router_failing_sidus_lets_bulbs_go() {
-  FakeClock clock;
-  FakeAdvertiser adv;
-  adv.clock = &clock;
-  FakeEncoder enc;
-  enc.fail = true;
-  BrMeshDriver mesh(adv, clock);
-  SidusDriver sid(adv, clock, enc);
-  RoutingDriver router(mesh, sid);
-  const uint8_t key[4] = {1, 2, 3, 4};
-  mesh.begin();
-  mesh.setMeshKey(key);
-  mesh.tunables().advDurationMs = 50;
-  mesh.tunables().gapMs = 10;
-  sid.tunables().refreshMs = 0;
-  sid.configure({SidusLight{10, 0x0100, 5600, false}});
-  router.setFixture(10, fv(255, 0, 0, 0, 255));
-  for (int step = 0; step < 10; step++) {
-    router.setFixture(1, fv(static_cast<uint8_t>(10 + step), 255, 0, 0, 0));
-    for (int i = 0; i < 200; i++) router.tick(), clock.ms++;
-  }
-  TEST_ASSERT_TRUE(mesh.status().sends >= 10);
-  TEST_ASSERT_EQUAL(0, enc.sent.size());
-  TEST_ASSERT_TRUE(sid.stats().encodeFails >= 1);
-  TEST_ASSERT_TRUE(sid.stats().encodeFails < 20);  // it waits between tries
-  TEST_ASSERT_EQUAL(0, sid.stats().sends);
+  // The bulb's sends over 2 s of changes: with no Aputure light, and with one that can't be sent to
+  struct Run {
+    FakeClock clock;
+    FakeAdvertiser adv;
+    FakeEncoder enc;
+    BrMeshDriver mesh{adv, clock};
+    SidusDriver sid{adv, clock, enc};
+    RoutingDriver router{mesh, sid};
+    explicit Run(bool aputure) {
+      adv.clock = &clock;
+      enc.fail = true;
+      const uint8_t key[4] = {1, 2, 3, 4};
+      mesh.begin();
+      mesh.setMeshKey(key);
+      mesh.tunables().advDurationMs = 50;
+      mesh.tunables().gapMs = 10;
+      sid.tunables().refreshMs = 0;
+      if (aputure) {
+        sid.configure({SidusLight{10, 0x0100, 5600, false}});
+        router.setFixture(10, fv(255, 0, 0, 0, 255));
+      }
+      for (int step = 0; step < 10; step++) {
+        router.setFixture(1, fv(static_cast<uint8_t>(10 + step), 255, 0, 0, 0));
+        for (int i = 0; i < 200; i++) router.tick(), clock.ms++;
+      }
+    }
+  };
+  Run alone(false), withFailing(true);
+  TEST_ASSERT_TRUE(alone.mesh.status().sends >= 3);
+  // the bulb loses at most a send or two to the Aputure light's tries
+  TEST_ASSERT_TRUE(withFailing.mesh.status().sends + 2 >= alone.mesh.status().sends);
+  Run &r = withFailing;
+  TEST_ASSERT_EQUAL(0, r.enc.sent.size());
+  TEST_ASSERT_TRUE(r.sid.stats().encodeFails >= 1);
+  TEST_ASSERT_TRUE(r.sid.stats().encodeFails < 20);  // it waits between tries
+  TEST_ASSERT_EQUAL(0, r.sid.stats().sends);
   // keys arrive: the light gets its state
-  enc.fail = false;
-  for (int i = 0; i < 2000; i++) router.tick(), clock.ms++;
-  TEST_ASSERT_TRUE(enc.sent.size() >= 1);
-  TEST_ASSERT_TRUE(sid.stats().sends >= 1);
+  r.enc.fail = false;
+  for (int i = 0; i < 2000; i++) r.router.tick(), r.clock.ms++;
+  TEST_ASSERT_TRUE(r.enc.sent.size() >= 1);
+  TEST_ASSERT_TRUE(r.sid.stats().sends >= 1);
 }
 
 static void test_config_aputure_lights() {

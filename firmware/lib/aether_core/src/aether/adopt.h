@@ -163,7 +163,9 @@ class Scout {
   std::string name_, cluster_;
   uint8_t channel_ = 0;
   bool on_ = false;
-  uint32_t lastHereMs_ = 0;
+  uint32_t lastHereMs_ = 0;    // the once-a-second Here
+  uint32_t lastAnswerMs_ = 0;  // the last Here sent to answer a beacon (kept apart: the regular one
+                               // may have gone before the node arrived on our channel)
   std::vector<Found> found_;
   Job job_;
   uint8_t frame_[kMaxFrame];

@@ -257,8 +257,8 @@ void Scout::onFrame(const uint8_t *f, size_t n, int rssi) {
       x.rssi = rssi;
       x.lastSeenMs = clock_.millis();
       // Answer at once: it may be hopping, and is only on this channel a moment
-      if (x.lastSeenMs - lastHereMs_ >= 150) {
-        lastHereMs_ = x.lastSeenMs ? x.lastSeenMs : 1;
+      if (x.lastSeenMs - lastAnswerMs_ >= 150 || !lastAnswerMs_) {
+        lastAnswerMs_ = x.lastSeenMs ? x.lastSeenMs : 1;
         sendHere();
       }
       auto it = std::find_if(found_.begin(), found_.end(), [&](const Found &o) { return o.id == x.id; });
