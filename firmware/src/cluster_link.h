@@ -10,6 +10,7 @@
 #include "aether/cluster.h"
 #include "aether/config.h"
 #include "aether/hal.h"
+#include "aether/node_core.h"
 #include "aether/playback.h"
 
 namespace aether {
@@ -25,6 +26,14 @@ struct Hooks {
   std::function<void(bool inputs)> applied;
   // Our Sidus address moved (another member had it): rebuild, save
   std::function<void()> sidusMoved;
+  // Release 2: the show runs on the leader
+  NodeCore *node;
+  Playback *playback;
+  std::function<uint32_t()> ip;  // this node's IPv4 (first octet in the top byte), 0 = none
+  // Leader: run a member's command (see sendControl), return an HTTP code
+  std::function<int(const std::string &cmd)> control;
+  // The last leader's master and blackout, taken over when this node becomes the leader
+  std::function<void(uint8_t master, bool blackout)> setMaster;
 };
 
 void begin(const Hooks &h);
@@ -41,6 +50,22 @@ const cluster::Core &core();
 uint8_t wifiChannel();
 // This node's ID on the link (its Wi-Fi MAC)
 uint64_t selfId();
+
+// ---- release 2: the leader runs the show ----
+// Another node leads: control here (the page, Companion, OSC) goes to it, over the link
+bool forwardControl();
+// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. False if it's
+// too long for a frame (cluster::kMaxControl) or there's no leader to send it to.
+bool sendControl(const std::string &cmd);
+// "leader", "member", "starting" (listening before it may lead) or "" (not in a cluster)
+const char *role();
+// The node that sends to this light now (0 = not in a cluster)
+uint64_t ownerOf(uint8_t lightId);
+// Member: what the leader's show is doing, for this node's page. False when this node leads,
+// isn't in a cluster, or hasn't heard the leader yet.
+bool liveValue(uint8_t lightId, FixtureValues &out);
+bool liveState(cluster::ShowState &out);
+uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
 
 }  // namespace cluster_link
 }  // namespace aether

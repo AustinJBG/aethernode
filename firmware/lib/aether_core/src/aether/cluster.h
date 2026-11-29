@@ -11,19 +11,29 @@
 // version: (counter, origin node). An edit on any member makes a new version above every one
 // it has seen and broadcasts it; the others take any version newer than theirs. The newest
 // edit wins.
+//
+// Release 2: the leader runs the show. It computes every light's output and sends the members
+// the values of the lights they send to (Output), plus a snapshot of every light and the cue
+// positions each second (Output with the snapshot flag, State), so a new leader can carry on
+// with the same look. Members pass the console input they get (sACN, Art-Net) on to the leader
+// (Input). Frames of this kind are only taken from the leader, or, for Input, by it.
+// Control at a member (its page, Companion, OSC) goes to the leader as a Control frame, sent again
+// until the leader answers with an Ack, so the cluster works with no Wi-Fi network at all.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "hal.h"
+#include "output_driver.h"
 
 namespace aether {
 namespace cluster {
 
-constexpr uint8_t kMagic0 = 0xAE, kMagic1 = 0x4E, kFormat = 1;
+constexpr uint8_t kMagic0 = 0xAE, kMagic1 = 0x4E, kFormat = 2;
 constexpr size_t kMaxFrame = 250;  // ESP-NOW
 constexpr size_t kHeader = 8, kTag = 8;
 constexpr size_t kMaxBody = kMaxFrame - kHeader - kTag;
@@ -33,8 +43,48 @@ constexpr size_t kMaxBlob = 64 * 1024;
 constexpr uint32_t kHelloMs = 1000;
 constexpr uint32_t kMemberTimeoutMs = 6000;
 constexpr size_t kMaxMembers = 16;
+constexpr uint32_t kSameBootMs = 10000;  // started within this of each other: the ID decides
 
-enum class Type : uint8_t { Hello = 1, Chunk = 2, Request = 3 };
+enum class Type : uint8_t { Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8 };
+constexpr size_t kMaxLists = 8;
+constexpr size_t kOutputHead = 2;  // flags, count
+constexpr size_t kOutputEntry = 6;  // light ID, dim, r, g, b, w
+constexpr size_t kMaxOutputEntries = (kMaxBody - kOutputHead) / kOutputEntry;
+constexpr size_t kInputHead = 8;   // tag, kind, priority, offset (2), total (2), name length
+constexpr size_t kInputName = 24;
+constexpr size_t kControlHead = 8;  // to (6), sequence (2)
+constexpr size_t kMaxControl = kMaxBody - kControlHead;
+constexpr uint32_t kControlRetryMs = 80;
+constexpr uint8_t kControlTries = 6;
+
+// What the leader's show is doing, for the members' pages and for whoever leads next
+struct ShowState {
+  int16_t cues[kMaxLists];  // each list's cue, -1 = none
+  uint8_t master = 255;
+  bool blackout = false;
+  uint8_t programmer = 0;  // lights in the programmer
+  uint16_t editing = 0;    // the look being edited, 0 = none
+  ShowState() {
+    for (int16_t &c : cues) c = -1;
+  }
+};
+
+struct LightValue {
+  uint8_t lightId = 0;
+  FixtureValues v;
+};
+
+// Console input a member got, passed to the leader: DMX slots [offset, offset + n) of `total`
+struct InputMsg {
+  uint64_t from = 0;
+  uint8_t tag = 0;   // which of the member's sources
+  uint8_t kind = 0;  // SourceKind (sACN or Art-Net)
+  uint8_t priority = 100;
+  uint16_t offset = 0, total = 0;
+  std::string name;
+  const uint8_t *slots = nullptr;
+  size_t n = 0;
+};
 
 struct Version {
   uint32_t counter = 0;
@@ -66,8 +116,11 @@ struct Member {
   uint16_t sidusAddr = 0;
   Version version;
   uint32_t uptimeS = 0;
+  uint32_t ip = 0;  // IPv4, first octet in the top byte; 0 = none
+  uint16_t oscPort = 0;
   int rssi = 0;
   uint32_t lastSeenMs = 0;
+  uint32_t bootMs = 0;  // when it started, on our clock (from its uptime)
 };
 
 uint64_t macId(const uint8_t mac[6]);
@@ -81,7 +134,10 @@ class Core {
 
   // This node. The frame counter must never go back (store it, see counterToSave()).
   void setSelf(uint64_t id, const std::string &name, uint8_t priority, uint16_t sidusAddr);
-  void setCounter(uint32_t c) { counter_ = c; }
+  // Where the others can reach this node's page and OSC (0 = not on a network)
+  void setNet(uint32_t ip, uint16_t oscPort) { self_.ip = ip, self_.oscPort = oscPort; }
+  uint64_t selfId() const { return self_.id; }
+  void setCounter(uint32_t c) { counter_ = c, ctlSeq_ = static_cast<uint16_t>(c); }  // a restart never reuses a sequence
   uint32_t counter() const { return counter_; }
   // Off: sends and takes nothing (not in a cluster, or the link is down)
   void setActive(bool on);
@@ -96,10 +152,31 @@ class Core {
   bool takeReceived(Version &v, std::string &blob);
 
   void onFrame(const uint8_t src[6], const uint8_t *frame, size_t n, int rssi);
+
+  // Leader: light values to the members (snapshot = part of the once-a-second copy of every
+  // light), the cue lists' positions (-1 = none), and members: console input to the leader.
+  // Each sends what fits in one frame (kMaxOutputEntries lights; Input slots after the name).
+  bool sendOutput(bool snapshot, const LightValue *v, size_t n);
+  bool sendState(const ShowState &s);
+  bool sendInput(const InputMsg &m);
+  // What arrived (from the leader, or for the leader)
+  std::function<void(bool fromLeader, bool snapshot, const LightValue *v, size_t n)> onOutput;
+  std::function<void(bool fromLeader, const ShowState &s)> onState;
+  std::function<void(const InputMsg &m)> onInput;
+  // Member: a command for the leader to run (up to kMaxControl bytes). False if it's too long or
+  // this node leads. Sent again until the leader answers; given up after kControlTries.
+  bool sendControl(const std::string &cmd);
+  // Leader: run a member's command, return its result (an HTTP code). Each runs once, even when
+  // it arrives again because the answer was lost.
+  std::function<int(uint64_t from, const std::string &cmd)> onControl;
+  size_t controlsWaiting() const { return pending_.size(); }
+  uint32_t controlsLost() const { return ctlLost_; }
+  const Member *member(uint64_t id) const;
   void tick();
 
   const std::vector<Member> &members() const { return members_; }  // the others, alive
-  uint64_t leader() const;  // lowest priority, then lowest ID, of the alive members and us
+  // Of the alive members and us: lowest priority, then up longest, then lowest ID
+  uint64_t leader() const;
   bool isLeader() const { return leader() == self_.id; }
   // All alive members hold our version
   bool synced() const;
@@ -117,6 +194,24 @@ class Core {
   void handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi);
   void handleChunk(const uint8_t *b, size_t n);
   void handleRequest(uint64_t from, const uint8_t *b, size_t n);
+  void handleControl(uint64_t from, const uint8_t *b, size_t n);
+  struct PendingControl {
+    uint16_t seq = 0;
+    std::string cmd;
+    uint8_t tries = 0;
+    uint32_t atMs = 0;
+  };
+  void sendControlFrame(PendingControl &p);
+  std::vector<PendingControl> pending_;
+  uint16_t ctlSeq_ = 0;
+  struct DoneControl {
+    uint64_t from = 0;
+    uint16_t seq = 0;
+    int16_t code = 0;
+  };
+  DoneControl done_[16];
+  size_t doneNext_ = 0;
+  uint32_t ctlLost_ = 0;
   Member *member(uint64_t id);
 
   Radio &radio_;

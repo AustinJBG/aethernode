@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 namespace aether {
 namespace cluster_link {
@@ -70,6 +72,248 @@ uint32_t g_counterMark = 0;  // counters below this may have been used
 uint32_t g_lastHash = 0;
 uint32_t g_lastCheckMs = 0;
 uint64_t g_selfId = 0;
+
+// ---- release 2: the leader runs the show ----------------------------------------------------------
+constexpr uint32_t kSettleMs = 3000;          // after the link comes up: listen before leading
+constexpr uint32_t kOutputEveryMs = 25;       // changed values to the members, at most this often
+constexpr uint32_t kSnapshotEveryMs = 1000;   // every light again, its look, the show's state
+constexpr uint32_t kLeaderQuietMs = 3000;     // a member stops sending when the leader goes quiet
+constexpr uint32_t kSnapshotKeepMs = 20000;   // how old a snapshot can be to carry on from
+constexpr uint32_t kForwardEveryMs = 30;      // console input to the leader, at most this often
+
+enum class Role { Alone, Settling, Leader, Member };
+uint32_t g_activeSince = 0;
+bool g_wasActive = false, g_wasLeader = false;
+// From the leader: each light's look (before the masters, for whoever leads next) and output
+FixtureValues g_snap[256], g_live[256];
+bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
+uint32_t g_snapAt = 0, g_leaderOutAt = 0, g_stateAt = 0;
+cluster::ShowState g_state;
+// Leader: what went to the members last
+FixtureValues g_sent[256];
+bool g_sentValid[256] = {false};
+uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
+uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses
+
+struct FwdSource {  // member: a console source passed on to the leader
+  SourceId id;
+  uint8_t tag = 0, kind = 0, priority = 100;
+  std::string name;
+  uint8_t slots[512];
+  uint16_t n = 0;
+  bool dirty = false;
+  uint32_t sentMs = 0, heardMs = 0;
+};
+std::vector<FwdSource> g_fwd;
+uint8_t g_nextTag = 0;
+struct InSource {  // leader: a source a member passes on
+  uint64_t from = 0;
+  uint8_t tag = 0;
+  SourceId id;
+  std::string name;
+  uint8_t slots[512];
+};
+std::vector<InSource> g_in;
+
+Role roleNow(uint32_t now) {
+  if (!g_core || !g_core->active()) return Role::Alone;
+  if (now - g_activeSince < kSettleMs) return Role::Settling;
+  return g_core->isLeader() ? Role::Leader : Role::Member;
+}
+
+bool aliveNode(uint64_t id) { return id == g_selfId || std::as_const(*g_core).member(id); }
+
+uint64_t owner(const FixtureConfig &f) { return f.sentBy && aliveNode(f.sentBy) ? f.sentBy : g_core->leader(); }
+
+bool sameValues(const FixtureValues &a, const FixtureValues &b) {
+  return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
+}
+
+// Became the leader: carry on with the look the last leader had
+void takeOver(uint32_t now) {
+  if (!g_snapAt || now - g_snapAt > kSnapshotKeepMs) return;
+  Playback &pb = *g_h.playback;
+  pb.release();
+  size_t n = 0;
+  for (int id = 1; id < 256; id++)
+    if (g_hasSnap[id]) pb.hold(static_cast<uint8_t>(id), g_snap[id]), n++;
+  if (g_stateAt) {
+    for (uint8_t l = 0; l < cluster::kMaxLists; l++) pb.setCuePosition(l + 1, g_state.cues[l]);
+    if (g_h.setMaster) g_h.setMaster(g_state.master, g_state.blackout);
+  }
+  g_h.log->printf("Cluster: this node leads now, carrying on with the look (%u lights)\n", (unsigned)n);
+}
+
+void leaderSend(uint32_t now) {
+  NodeCore &node = *g_h.node;
+  const Patch &patch = node.patch();
+  const Merger &m = node.merger();
+  cluster::LightValue batch[cluster::kMaxOutputEntries];
+  size_t bn = 0;
+  auto flush = [&](bool snap) {
+    if (bn) g_core->sendOutput(snap, batch, bn);
+    bn = 0;
+  };
+  const bool full = now - g_lastSnapMs >= kSnapshotEveryMs;
+  if (!full && now - g_lastOutMs < kOutputEveryMs) return;
+  g_lastOutMs = now;
+  // Every light's output (after the masters and effects): the members send their own lights
+  // these, and show them all on their pages. Changes only, and all of them once a second.
+  for (const FixtureConfig &f : g_h.cfg->fixtures) {
+    const int i = patch.indexOfLight(f.lightId);
+    if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
+    const FixtureValues &v = m.output(static_cast<size_t>(i));
+    if (!full && g_sentValid[f.lightId] && sameValues(v, g_sent[f.lightId])) continue;
+    g_sent[f.lightId] = v;
+    g_sentValid[f.lightId] = true;
+    batch[bn++] = cluster::LightValue{f.lightId, v};
+    if (bn == cluster::kMaxOutputEntries) flush(false);
+  }
+  flush(false);
+  if (!full) return;
+  g_lastSnapMs = now;
+  // Every light's look (before the masters), for whoever leads next
+  for (const FixtureConfig &f : g_h.cfg->fixtures) {
+    const int i = patch.indexOfLight(f.lightId);
+    if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
+    batch[bn++] = cluster::LightValue{f.lightId, m.merged(static_cast<size_t>(i))};
+    if (bn == cluster::kMaxOutputEntries) flush(true);
+  }
+  flush(true);
+  cluster::ShowState s;
+  for (uint8_t l = 0; l < cluster::kMaxLists; l++) s.cues[l] = static_cast<int16_t>(g_h.playback->currentCue(l + 1));
+  s.master = m.grandMaster();
+  s.blackout = m.blackout();
+  s.programmer = static_cast<uint8_t>(std::min<size_t>(255, g_h.playback->programmerCount()));
+  s.editing = g_h.playback->editing();
+  g_core->sendState(s);
+}
+
+// Member: pass the console input on (each source at most every kForwardEveryMs)
+void forwardInput(uint32_t now) {
+  for (size_t k = 0; k < g_fwd.size();) {
+    FwdSource &s = g_fwd[k];
+    if (now - s.heardMs > 10000) {  // gone quiet: the leader's merge times it out by itself
+      g_fwd.erase(g_fwd.begin() + static_cast<long>(k));
+      continue;
+    }
+    k++;
+    if (!s.dirty || now - s.sentMs < kForwardEveryMs) continue;
+    s.dirty = false;
+    s.sentMs = now;
+    cluster::InputMsg m;
+    m.tag = s.tag;
+    m.kind = s.kind;
+    m.priority = s.priority;
+    m.name = s.name;
+    m.total = s.n;
+    const size_t cap = cluster::kMaxBody - cluster::kInputHead - m.name.size();
+    for (size_t off = 0; off < m.total; off += cap) {
+      m.offset = static_cast<uint16_t>(off);
+      m.slots = s.slots + off;
+      m.n = std::min<size_t>(cap, m.total - off);
+      g_core->sendInput(m);
+    }
+  }
+}
+
+void showLoop(uint32_t now) {
+  const bool act = g_core->active();
+  if (act && !g_wasActive) g_activeSince = now;
+  g_wasActive = act;
+  const Role r = roleNow(now);
+  NodeCore &node = *g_h.node;
+  node.setRemote(r == Role::Member || r == Role::Settling);
+  const bool leaderFresh = now - g_leaderOutAt < kLeaderQuietMs;
+  g_maxSlot = 0;
+  for (const FixtureConfig &f : g_h.cfg->fixtures) {
+    g_maxSlot = std::max<uint16_t>(g_maxSlot, f.address + footprint(f.personality) - 1);
+    bool s = true;
+    if (r == Role::Settling) s = false;
+    else if (r == Role::Leader) s = owner(f) == g_selfId;
+    else if (r == Role::Member) s = owner(f) == g_selfId && leaderFresh && g_hasLive[f.lightId];
+    node.setSends(f.lightId, s);
+  }
+  if (r == Role::Leader && !g_wasLeader) takeOver(now);
+  if (r != Role::Leader) {
+    for (bool &v : g_sentValid) v = false;
+    g_in.clear();
+  }
+  if (r != Role::Member) g_fwd.clear();
+  g_wasLeader = r == Role::Leader;
+  if (r == Role::Leader) leaderSend(now);
+  if (r == Role::Member) forwardInput(now);
+}
+
+void onOutput(bool fromLeader, bool snapshot, const cluster::LightValue *v, size_t n) {
+  const uint32_t now = g_h.clock->millis();
+  if (snapshot) {
+    for (size_t i = 0; i < n; i++) g_snap[v[i].lightId] = v[i].v, g_hasSnap[v[i].lightId] = true;
+    g_snapAt = now;
+    return;
+  }
+  if (!fromLeader) return;
+  g_leaderOutAt = now;
+  for (size_t i = 0; i < n; i++) {
+    g_live[v[i].lightId] = v[i].v;
+    g_hasLive[v[i].lightId] = true;
+    g_h.node->setRemoteValue(v[i].lightId, v[i].v);
+  }
+}
+
+void onState(bool fromLeader, const cluster::ShowState &s) {
+  if (!fromLeader) return;
+  g_state = s;
+  g_stateAt = g_h.clock->millis();
+}
+
+// Member: console input for our universe goes to the leader too
+void onInputTap(const SourceId &id, SourceKind kind, const char *name, uint8_t prio, const uint8_t *slots, size_t n) {
+  const uint32_t now = g_h.clock->millis();
+  if (roleNow(now) != Role::Member || !g_maxSlot) return;
+  FwdSource *s = nullptr;
+  for (FwdSource &f : g_fwd)
+    if (f.id == id) s = &f;
+  if (!s) {
+    if (g_fwd.size() >= 4) g_fwd.erase(g_fwd.begin());
+    g_fwd.emplace_back();
+    s = &g_fwd.back();
+    s->id = id;
+    s->tag = g_nextTag++;
+    memset(s->slots, 0, sizeof(s->slots));
+  }
+  s->kind = static_cast<uint8_t>(kind);
+  s->priority = prio;
+  s->name = std::string(name ? name : "").substr(0, cluster::kInputName);
+  s->n = static_cast<uint16_t>(std::min<size_t>(n, g_maxSlot));
+  memcpy(s->slots, slots, s->n);
+  s->dirty = true;
+  s->heardMs = now;
+}
+
+// Leader: a member's console input, merged as if it had come here
+void onInput(const cluster::InputMsg &m) {
+  InSource *s = nullptr;
+  for (InSource &x : g_in)
+    if (x.from == m.from && x.tag == m.tag) s = &x;
+  if (!s) {
+    if (g_in.size() >= 6) g_in.erase(g_in.begin());
+    g_in.emplace_back();
+    s = &g_in.back();
+    s->from = m.from;
+    s->tag = m.tag;
+    memset(s->id.bytes, 0, sizeof(s->id.bytes));
+    s->id.bytes[0] = 'C', s->id.bytes[1] = 'L';
+    for (int k = 0; k < 6; k++) s->id.bytes[2 + k] = static_cast<uint8_t>(m.from >> (40 - 8 * k));
+    s->id.bytes[8] = m.tag;
+    memset(s->slots, 0, sizeof(s->slots));
+  }
+  const cluster::Member *mem = std::as_const(*g_core).member(m.from);
+  s->name = (mem ? mem->name : std::string("member")) + ": " + m.name;
+  memcpy(s->slots + m.offset, m.slots, m.n);
+  if (m.offset + m.n < m.total) return;  // the rest follows in the next frame
+  g_h.node->injectUniverse(s->id, static_cast<SourceKind>(m.kind), s->name.c_str(), m.priority, s->slots, m.total);
+}
 
 void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   if (!g_rx || len < static_cast<int>(cluster::kHeader + cluster::kTag) || len > static_cast<int>(cluster::kMaxFrame) ||
@@ -168,6 +412,11 @@ void begin(const Hooks &h) {
   g_h = h;
   static cluster::Core core(g_radio, g_crypto, *h.clock);
   g_core = &core;
+  core.onOutput = onOutput;
+  core.onState = onState;
+  core.onInput = onInput;
+  core.onControl = [](uint64_t, const std::string &cmd) { return g_h.control ? g_h.control(cmd) : 501; };
+  h.node->inputTap = onInputTap;
   g_rx = xQueueCreate(24, sizeof(RxFrame));
   g_prefsOpen = g_prefs.begin("cluster", false);
   uint8_t mac[6];
@@ -196,6 +445,7 @@ void reconfigure() {
   if (!g_core) return;  // not started yet
   const NodeConfig &c = *g_h.cfg;
   g_core->setSelf(g_selfId, c.name, c.clusterPriority, c.sidusAddr);
+  g_core->setNet(g_h.ip ? g_h.ip() : 0, c.osc ? c.oscPort : 0);
   const bool on = !c.clusterName.empty();
   if (on) {
     g_crypto.setKey(c.clusterKey);
@@ -224,8 +474,9 @@ void loop() {
   for (int i = 0; i < 16 && xQueueReceive(g_rx, &f, 0) == pdTRUE; i++) {
     if (g_core->active()) g_core->onFrame(f.mac, f.data, f.len, 0);
   }
-  if (!g_core->active()) return;
   const uint32_t now = g_h.clock->millis();
+  showLoop(now);
+  if (!g_core->active()) return;
   // With no Wi-Fi network joined (an Ethernet node with no access point), sit on the cluster's channel
   static uint32_t lastChan = 0;
   if (now - lastChan >= 5000) {
@@ -249,6 +500,11 @@ void loop() {
     }
   }
   if (g_core->sidusClash()) moveSidusAddress();
+  static uint32_t lastNet = 0;
+  if (now - lastNet >= 2000) {  // our address may change
+    lastNet = now;
+    g_core->setNet(g_h.ip ? g_h.ip() : 0, g_h.cfg->osc ? g_h.cfg->oscPort : 0);
+  }
   g_core->tick();
   if (g_core->counter() + 64 >= g_counterMark) saveCounter();
 }
@@ -263,6 +519,45 @@ uint8_t wifiChannel() {
 }
 
 uint64_t selfId() { return g_selfId; }
+
+bool forwardControl() { return g_core && g_core->active() && !g_core->isLeader(); }
+
+bool sendControl(const std::string &cmd) { return forwardControl() && g_core->sendControl(cmd); }
+
+const char *role() {
+  if (!g_core || !g_h.clock) return "";
+  switch (roleNow(g_h.clock->millis())) {
+    case Role::Leader: return "leader";
+    case Role::Member: return "member";
+    case Role::Settling: return "starting";
+    default: return "";
+  }
+}
+
+uint64_t ownerOf(uint8_t lightId) {
+  if (!g_core || !g_core->active()) return 0;
+  for (const FixtureConfig &f : g_h.cfg->fixtures)
+    if (f.lightId == lightId) return owner(f);
+  return 0;
+}
+
+bool liveValue(uint8_t lightId, FixtureValues &out) {
+  if (!forwardControl() || !g_hasLive[lightId]) return false;
+  out = g_live[lightId];
+  return true;
+}
+
+bool liveState(cluster::ShowState &out) {
+  if (!forwardControl() || !g_stateAt) return false;
+  out = g_state;
+  return true;
+}
+
+uint32_t leaderIp() {
+  if (!forwardControl()) return 0;
+  const cluster::Member *m = std::as_const(*g_core).member(g_core->leader());
+  return m ? m->ip : 0;
+}
 
 }  // namespace cluster_link
 }  // namespace aether

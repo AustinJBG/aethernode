@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "artnet.h"
@@ -71,6 +72,24 @@ class NodeCore {
   Effects &effects() { return effects_; }
   uint8_t startEffect(const EffectSpec &spec) { return effects_.start(spec, clock_.millis()); }
 
+  // Cluster (see cluster.h). Every DMX packet for our universe that passed the checks goes to
+  // the tap too (a member passes it on to the leader).
+  std::function<void(const SourceId &id, SourceKind kind, const char *name, uint8_t priority, const uint8_t *slots,
+                     size_t n)>
+      inputTap;
+  // Console input another node got, merged as if it had arrived here, on our universe
+  void injectUniverse(const SourceId &id, SourceKind kind, const char *name, uint8_t priority, const uint8_t *slots,
+                      size_t n);
+  uint16_t universe() const { return universe_; }
+  // Remote: the lights get the values set here (from the cluster's leader), not our own merge
+  void setRemote(bool on);
+  bool remote() const { return remote_; }
+  void setRemoteValue(uint8_t lightId, const FixtureValues &v);
+  // Whether this node sends to a light (in a cluster, one node does). A light that starts being
+  // sent here gets its value at once.
+  void setSends(uint8_t lightId, bool on);
+  bool sends(uint8_t lightId) const { return !noSend_[lightId]; }
+
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
 
@@ -114,6 +133,11 @@ class NodeCore {
   std::vector<uint8_t> identifyFlash_;
   size_t blinkFixture_ = 0;
   uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
+
+  bool remote_ = false;
+  FixtureValues remoteV_[256];
+  bool hasRemote_[256] = {false};
+  bool noSend_[256] = {false};
 
   artnet::NodeInfo info_{};
   char shortName_[18] = "aethernode";

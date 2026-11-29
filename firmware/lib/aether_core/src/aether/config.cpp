@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 namespace aether {
 
@@ -163,6 +164,11 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     o["personality"] = personalityName(f.personality);
     o["name"] = f.name;
     if (!f.bulb.empty()) o["bulb"] = f.bulb;
+    if (f.sentBy) {
+      char sb[16];
+      snprintf(sb, sizeof(sb), "%012llx", static_cast<unsigned long long>(f.sentBy));
+      o["sentBy"] = sb;
+    }
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray t = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) t.add(c);
@@ -346,7 +352,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       // without them keeps them
       for (const FixtureConfig &old : cfg.fixtures)
         if (old.lightId == f.lightId) {
-          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb;
+          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb, f.sentBy = old.sentBy;
           for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
           if (old.aputure && type == "aputure") {
             f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
@@ -379,6 +385,15 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
         }
       }
       if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
+      {
+        std::string sb;
+        if (!readField<const char *>(fo, "sentBy", sb, err)) return false;
+        if (sb.size() > 12) return err = "sentBy: a node ID (12 hex characters) or empty", false;
+        char *end = nullptr;
+        // left out: kept (from the light as it was); "" = the leader
+        if (!fo["sentBy"].isNull()) f.sentBy = sb.empty() ? 0 : strtoull(sb.c_str(), &end, 16);
+        if (!sb.empty() && *end) return err = "sentBy: a node ID (12 hex characters) or empty", false;
+      }
       if (f.bulb.size() > 32) return err = "bulb code is too long", false;
       n.fixtures.push_back(f);
     }

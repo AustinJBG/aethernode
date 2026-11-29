@@ -441,6 +441,14 @@ Playback::ListState *Playback::state(uint8_t list) {
   return list >= 1 && list <= kMaxLists ? &lists_[list - 1] : nullptr;
 }
 
+void Playback::setCuePosition(uint8_t list, int cue) {
+  ListState *l = state(list);
+  const std::vector<Cue> *c = cues(list);
+  if (!l || !c) return;
+  *l = ListState();
+  l->cue = cue >= 0 && static_cast<size_t>(cue) < c->size() ? cue : -1;
+}
+
 int Playback::currentCue(uint8_t list) const {
   const std::vector<Cue> *c = cues(list);
   if (!c || list < 1 || list > kMaxLists) return -1;

@@ -474,7 +474,16 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  else f.push('<span class="chip ok dot">'+(st.mode=='ethernet'?'Ethernet':'Wi-Fi')+'</span>');
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
- if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');$('flags').innerHTML=f.join('')}
+ if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
+ const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
+  else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
+  else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
+ $('flags').innerHTML=f.join('')}
+// In a cluster, another node runs the show: what's done here runs there, and the show changes
+// reach this node a moment later
+const viaLeader=()=>!!(st.cluster&&st.cluster.up&&st.cluster.role!='leader');
+function nextSceneId(){let id=1;while(show.scenes.some(x=>x.id==id))id++;return id}
+async function waitScene(id){for(let i=0;i<20;i++){const f=await (await fetch('/api/show')).json();if(f.scenes.some(x=>x.id==id))return f;await new Promise(r=>setTimeout(r,500))}throw new Error('The leader recorded it, but the show hasn\'t reached this node yet')}
 // ---- scenes ----
 async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
@@ -483,7 +492,8 @@ function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map
  '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
-function record(){api('/api/scene/record',{name:$('recName').value.trim(),fade:+$('recFade').value}).then(j=>{$('recName').value='';note('Recorded look '+j.id);loadShow()})}
+function record(){const b={name:$('recName').value.trim(),fade:+$('recFade').value};if(viaLeader())b.id=nextSceneId();
+ api('/api/scene/record',b).then(async j=>{$('recName').value='';const id=j.id||b.id;if(j.via)await waitScene(id).catch(e=>note(e.message));note('Recorded look '+id);loadShow()})}
 async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
 async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
@@ -542,7 +552,8 @@ function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[
 $('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
 async function recordCue(){const n=CL().cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
- const j=await api('/api/scene/record',{name,fade:+$('recFade').value||2}),fresh=await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:j.id,name,fade:-1,delay:0,follow:false,followWait:0});
+ const b={name,fade:+$('recFade').value||2};if(viaLeader())b.id=nextSceneId();
+ const j=await api('/api/scene/record',b),id=j.id||b.id,fresh=j.via?await waitScene(id):await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:id,name,fade:-1,delay:0,follow:false,followWait:0});
  api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
 function addCue(){if(!show.scenes.length)return note('Record a look first');CL().cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
 function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
@@ -568,13 +579,14 @@ async function pairAputure(){if(!await ask('Pair an Aputure light?',"Reset the l
 function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
  $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
  $('seen').innerHTML=st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'';
- const key=JSON.stringify(st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin]));if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
+ const cl=st.cluster,nodes=cl?[{id:cl.self,name:st.name}].concat(cl.members.map(m=>({id:m.id,name:m.name}))):[];
+ const key=JSON.stringify([st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin,l.sentBy]),nodes,cfg&&cfg.fixtures.map(f=>f.sentBy)]);if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
  const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='aputure').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
  $('lights').innerHTML=st.lights.length?st.lights.map(l=>'<tr><td class="fx-id">'+l.id+'</td><td><input type="text" maxlength="32" value="'+esc(l.name)+'" onchange="editLight('+l.id+',{name:this.value})"></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><input type="number" min="1" max="508" style="width:76px" value="'+l.address+'" onchange="editLight('+l.id+',{address:+this.value})"><span class="faint small num">-'+l.last+'</span></div></td>'+
   '<td><div class="row" style="flex-wrap:nowrap"><select onchange="editLight('+l.id+',{white:this.value})"><option value="auto"'+(l.white!='rgbonly'?' selected':'')+'>Auto</option><option value="rgbonly"'+(l.white=='rgbonly'?' selected':'')+'>RGB only</option></select>'+
    (l.type=='aputure'?'<input type="number" min="2000" max="10000" step="100" style="width:84px" title="Colour temperature for white (K)" value="'+l.kelvin+'" onchange="editLight('+l.id+',{kelvin:+this.value})"><span class="faint small">K</span>':'')+'</div></td>'+
-  '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+'</td>'+
+  '<td class="num small faint">'+(l.type=='aputure'?'Aputure · mesh '+l.meshAddr.toString(16).padStart(4,'0'):(l.bulb?esc(l.bulb):'not recorded'))+(cl?sentBySel(l,nodes):'')+'</td>'+
   '<td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" onclick="api(\'/api/identify/'+l.id+'\')">Identify</button><button class="btn sm bad" onclick="forget('+l.id+')">Remove</button></div></td></tr>').join('')
   :'<tr><td colspan="6" class="empty">No lights yet. Start pairing, then power on the bulbs, or add an Aputure light.</td></tr>'}
 // Find lights: flash each light in turn and ask for its name
@@ -583,6 +595,13 @@ async function findLights(){const ls=st.lights.slice();if(!ls.length)return note
   const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
   await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
  lightsKey='';note('Find lights done');tick()}
+// Which node of the cluster sends to the light: the leader (whichever node that is), or one
+// near it. If that node is gone, the leader does.
+function sentBySel(l,nodes){const f=(cfg&&cfg.fixtures||[]).find(x=>x.id==l.id)||{},want=f.sentBy||'',now=l.sentBy||'';
+ const name=id=>(nodes.find(n=>n.id==id)||{}).name||id;
+ return '<div class="row" style="flex-wrap:nowrap;margin-top:4px"><span class="faint small">Sent by</span><select onchange="editLight('+l.id+',{sentBy:this.value})" title="The node that sends to this light. Pick one near it; if it goes, the leader takes over."><option value=""'+(want?'':' selected')+'>Leader</option>'+
+  nodes.map(n=>'<option value="'+n.id+'"'+(n.id==want?' selected':'')+'>'+esc(n.name)+'</option>').join('')+(want&&!nodes.some(n=>n.id==want)?'<option value="'+want+'" selected>'+esc(want)+' (not heard)</option>':'')+'</select>'+
+  (now&&want&&now!=want?'<span class="chip warn" title="'+esc(name(want))+' isn\'t heard: the leader sends to it">by '+esc(name(now))+'</span>':'')+'</div>'}
 function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
 async function forget(id){const ap=(st.lights.find(l=>l.id==id)||{}).type=='aputure';
  if(!await ask('Remove light '+id+'?',ap?"The node resets the light's Bluetooth, so it can pair again here or in the Sidus app.":'The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;

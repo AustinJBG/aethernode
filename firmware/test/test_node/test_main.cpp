@@ -44,6 +44,17 @@ void test_config_round_trip_with_secrets() {
   TEST_ASSERT_EQUAL(2, back.fixtures.size());
   TEST_ASSERT_EQUAL(6, back.fixtures[1].address);
   TEST_ASSERT_EQUAL_STRING("Light 2", back.fixtures[1].name.c_str());
+  // the node that sends to a light in a cluster: kept when left out, "" = the leader
+  c.fixtures[0].sentBy = 0x1c8f572e6e7cULL;
+  NodeConfig sb;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c, true), sb, err), err.c_str());
+  TEST_ASSERT_TRUE(sb.fixtures[0].sentBy == 0x1c8f572e6e7cULL);
+  TEST_ASSERT_TRUE(sb.fixtures[1].sentBy == 0);
+  TEST_ASSERT_TRUE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"address\":1,\"name\":\"A\"}]}", sb, err));
+  TEST_ASSERT_TRUE(sb.fixtures[0].sentBy == 0x1c8f572e6e7cULL);
+  TEST_ASSERT_TRUE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"address\":1,\"sentBy\":\"\"}]}", sb, err));
+  TEST_ASSERT_TRUE(sb.fixtures[0].sentBy == 0);
+  TEST_ASSERT_FALSE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"address\":1,\"sentBy\":\"nothex\"}]}", sb, err));
 }
 
 void test_public_json_hides_secrets() {
@@ -320,6 +331,55 @@ void test_sacn_drives_lights() {
   TEST_ASSERT_EQUAL(n, r.drv.sets.size());
 }
 
+// Cluster: a light another node sends to isn't sent from here; remote mode sends the leader's
+// values; console input for our universe goes to the tap, and injected input merges as our own
+void test_cluster_sends_remote_and_tap() {
+  NodeRig r;
+  int taps = 0;
+  r.node.inputTap = [&](const SourceId &, SourceKind k, const char *, uint8_t prio, const uint8_t *, size_t n) {
+    taps++;
+    TEST_ASSERT_TRUE(k == SourceKind::Sacn);
+    TEST_ASSERT_EQUAL(100, prio);
+    TEST_ASSERT_EQUAL(512, n);
+  };
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255, s[5] = 200, s[6] = 255;
+  r.node.setSends(2, false);
+  r.sacnFrame(s, 1);
+  r.sacnFrame(s, 2, 3);  // another universe: not tapped
+  r.run(20);
+  TEST_ASSERT_EQUAL(1, taps);
+  TEST_ASSERT_NOT_NULL(r.drv.last(1));
+  TEST_ASSERT_NULL(r.drv.last(2));
+  // sending to it again: it gets its value at once
+  r.node.setSends(2, true);
+  r.run(20);
+  TEST_ASSERT_NOT_NULL(r.drv.last(2));
+  TEST_ASSERT_EQUAL(200, r.drv.last(2)->dim);
+  // remote: the leader's values, not our own merge, and nothing before the first one
+  r.node.setRemote(true);
+  r.drv.sets.clear();
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.sets.size());
+  FixtureValues v;
+  v.dim = 77, v.b = 9;
+  r.node.setRemoteValue(1, v);
+  r.run(20);
+  TEST_ASSERT_EQUAL(1, r.drv.sets.size());
+  TEST_ASSERT_EQUAL(77, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(9, r.drv.last(1)->b);
+  r.run(20);
+  TEST_ASSERT_EQUAL(1, r.drv.sets.size());  // unchanged: not sent again
+  // back to our own merge; injected console input counts as received on our universe
+  r.node.setRemote(false);
+  std::vector<uint8_t> t(10, 0);
+  t[0] = 10, t[3] = 255;
+  r.node.injectUniverse(SourceId::fixed(42), SourceKind::Sacn, "member: Onyx", 150, t.data(), t.size());
+  r.run(20);
+  TEST_ASSERT_EQUAL(10, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+}
+
 void test_other_universe_and_out_of_order_ignored() {
   NodeRig r;
   std::vector<uint8_t> s(512, 0);
@@ -513,6 +573,7 @@ int main(int, char **) {
   RUN_TEST(test_button_gestures);
   RUN_TEST(test_nothing_sent_before_any_source);
   RUN_TEST(test_sacn_drives_lights);
+  RUN_TEST(test_cluster_sends_remote_and_tap);
   RUN_TEST(test_other_universe_and_out_of_order_ignored);
   RUN_TEST(test_hold_last_look_when_source_stops);
   RUN_TEST(test_artnet_dmx_and_poll);

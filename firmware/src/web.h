@@ -73,8 +73,13 @@ class Web {
  public:
   void begin(const WebContext &ctx);
   void loop();
-  // An OSC packet from the network (see aether/osc.h)
-  void onOsc(const uint8_t *buf, size_t len);
+  // An OSC packet from the network (see aether/osc.h). A cluster member passes it to the leader
+  // (fromMember: the leader running one a member passed on).
+  void onOsc(const uint8_t *buf, size_t len, bool fromMember = false);
+  // Leader: run a command a member passed on (see cluster_link::sendControl); an HTTP code
+  int runControl(const std::string &cmd);
+  // Taking over from the last leader
+  void setMaster(uint8_t level, bool blackout);
 };
 
 }  // namespace aether

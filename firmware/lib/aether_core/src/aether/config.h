@@ -30,6 +30,9 @@ struct FixtureConfig {
   uint8_t elements = 1;
   uint8_t devKey[16] = {0};
   uint16_t kelvin = 5600;  // the colour temperature its white is made at, 2000-10000
+  // In a cluster: the node that sends to it (its ID, the Wi-Fi MAC), 0 = the leader. If that
+  // node is gone, the leader does.
+  uint64_t sentBy = 0;
 };
 
 // A named set of lights: selected together on the Live tab, and a target for the API

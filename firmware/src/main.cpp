@@ -127,6 +127,9 @@ static void clockLoop(uint32_t now) {
   if (t < 1700000000) return;  // not set yet
   struct tm lt;
   localtime_r(&t, &lt);
+  // In a cluster the leader runs the schedule (the others would run it again)
+  const char *role = cluster_link::role();
+  if (role[0] && strcmp(role, "leader") != 0) return;
   const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
   if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
@@ -537,6 +540,15 @@ void setup() {
     configChanged();
     g_store.saveNow(g_cfg);
   };
+  ch.node = &g_node;
+  ch.playback = &g_playback;
+  ch.ip = [] {
+    const IPAddress a = g_net.ip();
+    return a == IPAddress(0, 0, 0, 0) ? 0u
+                                      : (uint32_t(a[0]) << 24) | (uint32_t(a[1]) << 16) | (uint32_t(a[2]) << 8) | a[3];
+  };
+  ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
+  ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
   cluster_link::begin(ch);
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 

@@ -160,8 +160,10 @@ void NodeCore::onSacn(const uint8_t *buf, size_t len) {
 
   stats_.sacnPackets++;
   stats_.lastPacketMs = clock_.millis();
-  if (p.startCode == sacn::kStartCodeDmx)
+  if (p.startCode == sacn::kStartCodeDmx) {
     merger_.onUniverse(id, SourceKind::Sacn, p.sourceName, p.universe, p.priority, p.data, p.slotCount);
+    if (inputTap && p.universe == universe_) inputTap(id, SourceKind::Sacn, p.sourceName, p.priority, p.data, p.slotCount);
+  }
   else if (p.startCode == sacn::kStartCodePerAddressPriority)
     merger_.onPerAddressPriority(id, p.universe, p.data, p.slotCount);
 }
@@ -182,6 +184,33 @@ void NodeCore::onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]) 
   char name[24];
   snprintf(name, sizeof(name), "Art-Net %u.%u.%u.%u", srcIp[0], srcIp[1], srcIp[2], srcIp[3]);
   merger_.onUniverse(SourceId::fromIp(srcIp), SourceKind::ArtNet, name, u, 0, p.data, p.length);
+  if (inputTap && u == universe_) inputTap(SourceId::fromIp(srcIp), SourceKind::ArtNet, name, 0, p.data, p.length);
+}
+
+void NodeCore::injectUniverse(const SourceId &id, SourceKind kind, const char *name, uint8_t priority,
+                              const uint8_t *slots, size_t n) {
+  stats_.lastPacketMs = clock_.millis();
+  merger_.onUniverse(id, kind, name, universe_, priority, slots, n);
+}
+
+void NodeCore::setRemote(bool on) {
+  if (on == remote_) return;
+  remote_ = on;
+  for (bool &h : hasRemote_) h = false;
+  for (size_t i = 0; i < everPushed_.size(); i++) everPushed_[i] = false;  // resend from the new source
+}
+
+void NodeCore::setRemoteValue(uint8_t lightId, const FixtureValues &v) {
+  remoteV_[lightId] = v;
+  hasRemote_[lightId] = true;
+}
+
+void NodeCore::setSends(uint8_t lightId, bool on) {
+  if (on == !noSend_[lightId]) return;
+  noSend_[lightId] = !on;
+  if (!on) return;
+  const int i = patch_.indexOfLight(lightId);
+  if (i >= 0 && static_cast<size_t>(i) < everPushed_.size()) everPushed_[static_cast<size_t>(i)] = false;
 }
 
 size_t NodeCore::onArtPoll(uint8_t *reply, size_t cap) {
@@ -272,6 +301,15 @@ void NodeCore::tick() {
 
   merger_.tick();
   for (size_t i = 0; i < patch_.size() && i < merger_.fixtureCount(); i++) {
+    const uint8_t lid = patch_[i].lightId;
+    if (noSend_[lid]) continue;  // another node of the cluster sends to it
+    if (remote_) {
+      if (!hasRemote_[lid] || (everPushed_[i] && sameValues(remoteV_[lid], pushed_[i]))) continue;
+      drv_.setFixture(lid, remoteV_[lid]);
+      pushed_[i] = remoteV_[lid];
+      everPushed_[i] = true;
+      continue;
+    }
     const FixtureValues &v = merger_.output(i);
     const bool controlled = merger_.controller(i)[0] != '\0';
     if (waitForSource_[i]) {

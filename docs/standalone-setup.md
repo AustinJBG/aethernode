@@ -199,14 +199,30 @@ to its old network by itself.
 2. In its Nodes list, tap **Add to cluster** next to each other node. That node's own lights and
    show are replaced by the cluster's (it asks first, and for that node's admin password if it has
    one).
-3. The Cluster panel lists the members, the leader (lowest priority, then lowest ID) and whether
-   they're all in step. **Leave cluster** keeps the node's current lights and show but stops sharing.
+3. The Cluster panel lists the members, the leader and whether they're all in step. The leader is
+   the node with the lowest priority number; with equal numbers, the one up longest (so a node that
+   restarts doesn't take over again), then the lowest ID. **Leave cluster** keeps the node's current
+   lights and show but stops sharing.
 
 The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
 cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
 (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
-cluster's channel. For now every member sends to every light itself; one node running the show for
-the whole cluster comes next.
+cluster's channel.
+
+**The leader runs the show.** It works out every light's level (looks, cues, the programmer,
+effects, masters and any console) and tells the other members, so the whole cluster shows one look.
+Each light is sent by one node: the leader, or the node picked under **Lights > Sent by** (pick one
+near the light). If that node goes, the leader sends to the light instead.
+
+On any member, the page, Companion and OSC control the whole show. What you do there goes to the
+leader over the cluster's own link, not the Wi-Fi network, and is sent again until the leader
+confirms it, so it keeps working with no router at all. The header shows **Leader** on the leader
+and **Show on <name>** on the others. sACN or Art-Net that reaches a member is passed on to the
+leader too.
+
+If the leader goes (power, range), the next one carries on from the look it had a moment before,
+with the cue lists where they were. The schedule runs on the leader only. Every member must run the
+same firmware version: 0.15.0 doesn't talk to older nodes over the cluster link.
 
 ## 6. Companion
 

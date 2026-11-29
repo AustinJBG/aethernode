@@ -130,6 +130,11 @@ class Playback {
   int currentCue(uint8_t list = 1) const;  // -1 = none yet
   bool cueWaiting(uint8_t list = 1) const;
 
+  // Taking over a cluster from a leader that's gone: hold this light at the look it had, and
+  // put a cue list back at the cue it was on (-1 = none), without running anything
+  void hold(uint8_t lightId, const FixtureValues &v) { fadeTo(lightId, v, 0, FadeCurve::Linear); }
+  void setCuePosition(uint8_t list, int cue);
+
   // Clear everything: the programmer, the looks and the cue lists. Every light goes back to the
   // network (playback stops controlling them).
   void release();

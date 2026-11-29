@@ -57,6 +57,32 @@ LightCommand ledTestCommand(int step) {
 
 // ---- helpers ---------------------------------------------------------------------------------
 
+// A command a cluster member passed on (see cluster_link::sendControl), run by the same handlers
+// as a request: while it runs, the request's values come from here and the answer stays here.
+struct ControlRequest {
+  std::vector<std::pair<String, String>> args;  // the body is "plain", as WebServer has it
+  std::vector<String> path;                     // the {} parts of the route
+  int code = 0;
+};
+ControlRequest *g_control = nullptr;
+
+String reqArg(const String &k) {
+  if (!g_control) return g_server.arg(k);
+  for (const auto &a : g_control->args)
+    if (a.first == k) return a.second;
+  return String();
+}
+bool reqHas(const String &k) {
+  if (!g_control) return g_server.hasArg(k);
+  for (const auto &a : g_control->args)
+    if (a.first == k) return true;
+  return false;
+}
+String reqPath(unsigned i) {
+  if (!g_control) return g_server.pathArg(i);
+  return i < g_control->path.size() ? g_control->path[i] : String();
+}
+
 // Lets another node's page (Nodes list, Update all) read our status and send us firmware:
 // only pages served from a private address or a .local name
 bool corsOrigin(const String &o) {
@@ -87,6 +113,10 @@ void handleOptions() {
 }
 
 void sendJson(int code, const JsonDocument &d) {
+  if (g_control) {
+    g_control->code = code;
+    return;
+  }
   String out;
   serializeJson(d, out);
   g_server.sendHeader("Cache-Control", "no-store");
@@ -111,13 +141,14 @@ bool credentialsOk() {
   const NodeConfig &c = *g_ctx.cfg;
   if (c.adminPass.empty()) return true;
   if (!c.apiToken.empty()) {
-    if (g_server.arg("token") == c.apiToken.c_str()) return true;
+    if (reqArg("token") == c.apiToken.c_str()) return true;
     if (g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str())) return true;
   }
   return g_server.authenticate("admin", c.adminPass.c_str());
 }
 
 bool authorised() {
+  if (g_control) return true;  // the member checked its own password; the link is the cluster's key
   if (credentialsOk()) return true;
   g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
   return false;
@@ -135,19 +166,19 @@ bool adminOnly() {
 struct Params {
   JsonDocument body;
   Params() {
-    const String &plain = g_server.arg("plain");
+    const String &plain = reqArg("plain");
     if (plain.length()) deserializeJson(body, plain);
   }
-  bool has(const char *k) const { return g_server.hasArg(k) || !body[k].isNull(); }
+  bool has(const char *k) const { return reqHas(k) || !body[k].isNull(); }
   double num(const char *k, double dflt) const {
-    if (g_server.hasArg(k)) return g_server.arg(k).toDouble();
+    if (reqHas(k)) return reqArg(k).toDouble();
     JsonVariantConst v = body[k];
     if (v.is<double>()) return v.as<double>();
     if (v.is<bool>()) return v.as<bool>() ? 1 : 0;
     return dflt;
   }
   std::string str(const char *k) const {
-    if (g_server.hasArg(k)) return g_server.arg(k).c_str();
+    if (reqHas(k)) return reqArg(k).c_str();
     return body[k] | "";
   }
 };
@@ -202,7 +233,7 @@ void addValues(JsonObject o, const char *key, const FixtureValues &v) {
 }
 
 int pathLight() {
-  const String a = g_server.pathArg(0);
+  const String a = reqPath(0);
   const long id = a.toInt();
   return id >= 1 && id <= 255 ? static_cast<int>(id) : -1;
 }
@@ -246,7 +277,9 @@ void buildStatus(JsonDocument &d) {
   d["btQueue"] = ds.queueDepth;
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
-  d["master"] = g_master;
+  cluster::ShowState live;
+  const bool member = cluster_link::liveState(live);  // another node runs the show: show its state
+  d["master"] = member ? live.master / 255.0 : g_master;
   {
     JsonArray gm = d["groupMasters"].to<JsonArray>();
     for (const GroupConfig &g : c.groups) {
@@ -266,7 +299,7 @@ void buildStatus(JsonDocument &d) {
       o["spread"] = r.spec.spread;
     }
   }
-  d["blackout"] = g_blackout;
+  d["blackout"] = member ? live.blackout : g_blackout;
   d["blinkTest"] = g_ctx.node->blinkTesting();
   if (g_ledStep >= 0) {
     JsonObject lt = d["ledTest"].to<JsonObject>();
@@ -288,23 +321,26 @@ void buildStatus(JsonDocument &d) {
   }
 
   JsonObject pb = d["playback"].to<JsonObject>();
-  const int cue = g_ctx.playback->currentCue();
+  auto cueOf = [&](uint8_t list) {
+    return member && list >= 1 && list <= cluster::kMaxLists ? live.cues[list - 1] : g_ctx.playback->currentCue(list);
+  };
+  const int cue = cueOf(1);
   const CueList *main = findList(*g_ctx.show, 1);
   pb["cue"] = cue + 1;  // list 1: 1-based, 0 = none
   pb["cues"] = main ? main->cues.size() : 0;
   pb["waiting"] = g_ctx.playback->cueWaiting();
   pb["fading"] = g_ctx.playback->fading();
-  if (main && cue >= 0) pb["cueName"] = main->cues[cue].name;
+  if (main && cue >= 0 && static_cast<size_t>(cue) < main->cues.size()) pb["cueName"] = main->cues[cue].name;
   JsonArray pls = pb["lists"].to<JsonArray>();
   for (const CueList &l : g_ctx.show->lists) {
     JsonObject o = pls.add<JsonObject>();
-    const int c = g_ctx.playback->currentCue(l.id);
+    const int c = cueOf(l.id);
     o["id"] = l.id;
     o["name"] = l.name;
     o["cue"] = c + 1;
     o["cues"] = l.cues.size();
     o["waiting"] = g_ctx.playback->cueWaiting(l.id);
-    if (c >= 0) o["cueName"] = l.cues[c].name;
+    if (c >= 0 && static_cast<size_t>(c) < l.cues.size()) o["cueName"] = l.cues[c].name;
   }
 
   JsonObject ck = d["clock"].to<JsonObject>();
@@ -352,6 +388,18 @@ void buildStatus(JsonDocument &d) {
       cl["framesIn"] = k.framesIn();
       cl["framesOut"] = k.framesOut();
       cl["rejected"] = k.rejected();
+      cl["role"] = cluster_link::role();
+      cl["controlsLost"] = k.controlsLost();
+      for (const cluster::Member &m : k.members())
+        if (m.id == k.leader()) {
+          cl["leaderName"] = m.name;
+          if (m.ip) {
+            char ip[16];
+            snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)(m.ip >> 24), (unsigned)(m.ip >> 16 & 255),
+                     (unsigned)(m.ip >> 8 & 255), (unsigned)(m.ip & 255));
+            cl["leaderIp"] = ip;
+          }
+        }
       JsonArray ms = cl["members"].to<JsonArray>();
       const uint32_t now = millis();
       for (const cluster::Member &m : k.members()) {
@@ -397,7 +445,13 @@ void buildStatus(JsonDocument &d) {
       const bool held = m.controller(k)[0] == '\0';
       o["control"] = held ? "" : kindName(m.controllerKind(k));
       if (!held) o["source"] = m.controller(k);
-      addValues(o, "out", m.output(k));    // what the light gets, after master
+      FixtureValues lv0;
+      addValues(o, "out", cluster_link::liveValue(f.lightId, lv0) ? lv0 : m.output(k));  // what the light gets, after master
+      if (const uint64_t ow = cluster_link::ownerOf(f.lightId)) {
+        char oid[16];
+        snprintf(oid, sizeof(oid), "%012llx", (unsigned long long)ow);
+        o["sentBy"] = oid;  // the node that sends to it now
+      }
       addValues(o, "look", m.merged(k));   // before master
       FixtureValues lv;
       if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
@@ -412,8 +466,8 @@ void buildStatus(JsonDocument &d) {
   }
   {
     JsonObject pr2 = d["programmer"].to<JsonObject>();
-    pr2["count"] = g_ctx.playback->programmerCount();
-    const uint16_t ed = g_ctx.playback->editing();
+    pr2["count"] = member ? live.programmer : g_ctx.playback->programmerCount();
+    const uint16_t ed = member ? live.editing : g_ctx.playback->editing();
     pr2["editing"] = ed;
     if (const Scene *sc = ed ? findScene(*g_ctx.show, ed) : nullptr) pr2["editingName"] = sc->name;
   }
@@ -435,7 +489,7 @@ void handlePostConfig() {
   if (!authorised()) return;
   NodeConfig next = *g_ctx.cfg;
   std::string err;
-  if (!applyConfigJson(g_server.arg("plain").c_str(), next, err)) return sendError(400, err);
+  if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
   const bool restart = networkChanged(*g_ctx.cfg, next);
   *g_ctx.cfg = next;
   g_ctx.configChanged();
@@ -504,14 +558,14 @@ void handleNewToken() {
 void handleSceneGo() {
   if (!authorised()) return;
   Params p;
-  const long id = g_server.pathArg(0).toInt();
+  const long id = reqPath(0).toInt();
   if (!g_ctx.playback->goScene(static_cast<uint16_t>(id), fadeArgMs(p))) return sendError(404, "no such scene");
   sendOk();
 }
 
 // The cue list a request is for: /api/list/{id}/..., or ?list= on /api/cue/... (default 1)
 bool cueListArg(bool inPath, uint8_t &list) {
-  const long n = inPath ? g_server.pathArg(0).toInt() : static_cast<long>(Params().num("list", 1));
+  const long n = inPath ? reqPath(0).toInt() : static_cast<long>(Params().num("list", 1));
   if (n < 1 || n > static_cast<long>(Playback::kMaxLists) || !findList(*g_ctx.show, static_cast<uint8_t>(n))) {
     sendError(404, "no such cue list");
     return false;
@@ -537,7 +591,7 @@ void cueBack(bool inPath) {
 void cueGoTo(bool inPath) {
   uint8_t l;
   if (!authorised() || !cueListArg(inPath, l)) return;
-  const long n = g_server.pathArg(inPath ? 1 : 0).toInt();
+  const long n = reqPath(inPath ? 1 : 0).toInt();
   if (n < 1 || !g_ctx.playback->cueGoTo(static_cast<size_t>(n - 1), l)) return sendError(404, "no such cue");
   sendOk();
 }
@@ -589,7 +643,7 @@ void handleFixture() {
   const uint32_t ms = fade < 0 ? 0 : static_cast<uint32_t>(fade);
   std::vector<uint8_t> ids;
   const char *err = "";
-  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
   for (uint8_t id : ids) g_ctx.playback->setLight(id, valuesFrom(p, id), ms);
   sendOk();
 }
@@ -617,7 +671,7 @@ void handlePark() {
   Params p;
   std::vector<uint8_t> ids;
   const char *err = "";
-  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
   for (uint8_t id : ids) {
     // Parks at what the light shows now (or a parked light's level), with any channels given replaced
     FixtureValues base;
@@ -632,7 +686,7 @@ void handleUnpark() {
   if (!authorised()) return;
   std::vector<uint8_t> ids;
   const char *err = "";
-  if (!parsePathTargets(g_server.pathArg(0), ids, err)) return sendError(404, err);
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
   for (uint8_t id : ids) g_ctx.node->unpark(id);
   sendOk();
 }
@@ -662,7 +716,7 @@ void handleSceneEdit() {
   if (!authorised()) return;
   Params p;
   const int32_t fade = fadeArgMs(p);
-  if (!g_ctx.playback->editScene(static_cast<uint16_t>(g_server.pathArg(0).toInt()), fade < 0 ? 0 : static_cast<uint32_t>(fade)))
+  if (!g_ctx.playback->editScene(static_cast<uint16_t>(reqPath(0).toInt()), fade < 0 ? 0 : static_cast<uint32_t>(fade)))
     return sendError(404, "no such look");
   sendOk();
 }
@@ -696,7 +750,7 @@ void handleRelease() {
 void handleSidusGet() { g_server.send(200, "text/plain", sidus_mesh::output().c_str()); }
 void handleSidusPost() {
   if (!authorised()) return;
-  sidus_mesh::command(std::string("sidus ") + g_server.arg("cmd").c_str());
+  sidus_mesh::command(std::string("sidus ") + reqArg("cmd").c_str());
   sendOk();
 }
 
@@ -850,7 +904,7 @@ void handleIdentify() {
   if (!authorised()) return;
   Params p;
   int id = pathLight();
-  if (g_server.pathArg(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
+  if (reqPath(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
   if (p.num("stop", 0)) {
     g_ctx.node->stopIdentify();
     return sendOk();
@@ -978,7 +1032,7 @@ void matchLoop() {
 void handleGroupMaster() {
   if (!authorised()) return;
   Params p;
-  const long id = g_server.pathArg(0).toInt();
+  const long id = reqPath(0).toInt();
   double v = p.num("value", 1);
   v = v < 0 ? 0 : v > 1 ? 1 : v;
   if (id < 1 || id > 255 || !g_ctx.node->setGroupMaster(static_cast<uint8_t>(id), static_cast<uint8_t>(std::lround(v * 255))))
@@ -1015,7 +1069,7 @@ void handleEffect() {
 
 void handleEffectStop() {
   if (!authorised()) return;
-  const String a = g_server.pathArg(0);
+  const String a = reqPath(0);
   if (a == "all") {
     g_ctx.node->effects().stopAll();
     return sendOk();
@@ -1079,7 +1133,7 @@ void handleBackup() {
 void handleRestore() {
   if (!adminOnly()) return;
   JsonDocument d;
-  if (deserializeJson(d, g_server.arg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
+  if (deserializeJson(d, reqArg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
   std::string backupJson;
   serializeJson(d["backup"], backupJson);
   const std::string pw = d["password"] | "";
@@ -1118,7 +1172,7 @@ void handlePostShow() {
   if (!authorised()) return;
   Show next;
   std::string err;
-  if (!showFromJson(g_server.arg("plain").c_str(), next, err)) return sendError(400, err);
+  if (!showFromJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
   *g_ctx.show = next;
   showChanged();
   sendOk();
@@ -1140,7 +1194,7 @@ void handleRecord() {
 
 void handleSceneDelete() {
   if (!authorised()) return;
-  if (!g_ctx.playback->deleteScene(static_cast<uint16_t>(g_server.pathArg(0).toInt()))) return sendError(404, "no such scene");
+  if (!g_ctx.playback->deleteScene(static_cast<uint16_t>(reqPath(0).toInt()))) return sendError(404, "no such scene");
   showChanged();
   sendOk();
 }
@@ -1169,6 +1223,123 @@ void handleNotFound() {
 }  // namespace
 
 namespace {
+// Control: what a cluster member passes on to the leader. Each is a POST.
+struct ControlRoute {
+  const char *pattern;  // {} = a part the handler reads with reqPath
+  void (*handler)();
+};
+const ControlRoute kControlRoutes[] = {
+    {"/api/scene/{}/go", handleSceneGo},
+    {"/api/scene/{}/delete", handleSceneDelete},
+    {"/api/scene/{}/edit", handleSceneEdit},
+    {"/api/scene/{}/update", [] { handleSceneUpdate(static_cast<uint16_t>(reqPath(0).toInt())); }},
+    {"/api/programmer/clear", handleProgClear},
+    {"/api/programmer/update", [] { handleSceneUpdate(0); }},
+    {"/api/programmer/cancel", handleProgCancel},
+    {"/api/scene/record", handleRecord},
+    {"/api/look/{}/go", handleSceneGo},
+    {"/api/look/record", handleRecord},
+    {"/api/cue/go", handleCueGo},
+    {"/api/cue/back", handleCueBack},
+    {"/api/cue/{}/go", handleCueGoTo},
+    {"/api/list/{}/go", handleListGo},
+    {"/api/list/{}/back", handleListBack},
+    {"/api/list/{}/cue/{}/go", handleListGoTo},
+    {"/api/fixture/{}", handleFixture},
+    {"/api/master", handleMaster},
+    {"/api/blackout", handleBlackout},
+    {"/api/park/{}", handlePark},
+    {"/api/unpark/{}", handleUnpark},
+    {"/api/release", handleRelease},
+    {"/api/identify", handleIdentify},
+    {"/api/identify/{}", handleIdentify},
+    {"/api/group/{}/master", handleGroupMaster},
+    {"/api/effect", handleEffect},
+    {"/api/effect/{}/stop", handleEffectStop},
+    {"/api/powerup", handlePowerUp},
+};
+
+bool matchRoute(const char *pattern, const String &uri, std::vector<String> &parts) {
+  parts.clear();
+  const char *p = pattern;
+  int i = 0;
+  const int n = uri.length();
+  while (*p) {
+    if (p[0] == '{' && p[1] == '}') {
+      const int start = i;
+      while (i < n && uri[i] != '/') i++;
+      if (i == start) return false;
+      parts.push_back(uri.substring(start, i));
+      p += 2;
+      continue;
+    }
+    if (i >= n || uri[i] != *p) return false;
+    i++, p++;
+  }
+  return i == n;
+}
+
+String urlDecode(const String &s) {
+  String o;
+  o.reserve(s.length());
+  for (unsigned i = 0; i < s.length(); i++) {
+    const char c = s[i];
+    if (c == '+') {
+      o += ' ';
+    } else if (c == '%' && i + 2 < s.length() + 0 && isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+               isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+      o += static_cast<char>(strtol(s.substring(i + 1, i + 3).c_str(), nullptr, 16));
+      i += 2;
+    } else {
+      o += c;
+    }
+  }
+  return o;
+}
+
+String urlEncode(const String &s) {
+  static const char *hex = "0123456789ABCDEF";
+  String o;
+  for (unsigned i = 0; i < s.length(); i++) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == ',') {
+      o += static_cast<char>(c);
+    } else {
+      o += '%';
+      o += hex[c >> 4];
+      o += hex[c & 15];
+    }
+  }
+  return o;
+}
+
+// A member: send this request to the leader instead of running it (true = answered)
+bool passToLeader() {
+  if (!cluster_link::forwardControl()) return false;
+  if (!authorised()) return true;  // this node's own password first
+  String cmd = g_server.uri();
+  char sep = '?';
+  for (int i = 0; i < g_server.args(); i++) {
+    if (g_server.argName(i) == "plain") continue;
+    cmd += sep;
+    sep = '&';
+    cmd += urlEncode(g_server.argName(i)) + "=" + urlEncode(g_server.arg(i));
+  }
+  cmd += '\n';
+  if (g_server.hasArg("plain")) cmd += g_server.arg("plain");
+  if (!cluster_link::sendControl(std::string(cmd.c_str(), cmd.length()))) {
+    sendError(cmd.length() > cluster::kMaxControl ? 413 : 503,
+              cmd.length() > cluster::kMaxControl ? "too long to pass on to the cluster's leader"
+                                                  : "the cluster has no leader to pass this to");
+    return true;
+  }
+  JsonDocument d;
+  d["ok"] = true;
+  d["via"] = "leader";  // runs there: its result shows in the status a moment later
+  sendJson(200, d);
+  return true;
+}
+
 void liveBegin();  // the live-update server, below
 void liveLoop();
 }  // namespace
@@ -1196,31 +1367,14 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/token", HTTP_GET, handleGetToken);
   g_server.on("/api/token/new", HTTP_POST, handleNewToken);
 
-  g_server.on(UriBraces("/api/scene/{}/go"), HTTP_POST, handleSceneGo);
-  g_server.on(UriBraces("/api/scene/{}/delete"), HTTP_POST, handleSceneDelete);
-  g_server.on(UriBraces("/api/scene/{}/edit"), HTTP_POST, handleSceneEdit);
-  g_server.on(UriBraces("/api/scene/{}/update"), HTTP_POST,
-              [] { handleSceneUpdate(static_cast<uint16_t>(g_server.pathArg(0).toInt())); });
-  g_server.on("/api/programmer/clear", HTTP_POST, handleProgClear);
-  g_server.on("/api/programmer/update", HTTP_POST, [] { handleSceneUpdate(0); });
-  g_server.on("/api/programmer/cancel", HTTP_POST, handleProgCancel);
-  g_server.on("/api/scene/record", HTTP_POST, handleRecord);
   // "Looks" on the page; the scene paths stay so existing Companion buttons keep working
-  g_server.on(UriBraces("/api/look/{}/go"), HTTP_POST, handleSceneGo);
-  g_server.on("/api/look/record", HTTP_POST, handleRecord);
-  g_server.on("/api/cue/go", HTTP_POST, handleCueGo);
-  g_server.on("/api/cue/back", HTTP_POST, handleCueBack);
-  g_server.on(UriBraces("/api/cue/{}/go"), HTTP_POST, handleCueGoTo);
-  g_server.on(UriBraces("/api/list/{}/go"), HTTP_POST, handleListGo);
-  g_server.on(UriBraces("/api/list/{}/back"), HTTP_POST, handleListBack);
-  g_server.on(UriBraces("/api/list/{}/cue/{}/go"), HTTP_POST, handleListGoTo);
-  g_server.on(UriBraces("/api/fixture/{}"), HTTP_POST, handleFixture);
-  g_server.on("/api/master", HTTP_POST, handleMaster);
-  g_server.on("/api/blackout", HTTP_POST, handleBlackout);
-  g_server.on(UriBraces("/api/park/{}"), HTTP_POST, handlePark);
-  g_server.on(UriBraces("/api/unpark/{}"), HTTP_POST, handleUnpark);
-  g_server.on("/api/release", HTTP_POST, handleRelease);
-  g_server.on("/api/identify", HTTP_POST, handleIdentify);
+  for (const ControlRoute &r : kControlRoutes) {
+    auto run = [h = r.handler] {
+      if (!passToLeader()) h();
+    };
+    if (strstr(r.pattern, "{}")) g_server.on(UriBraces(r.pattern), HTTP_POST, run);
+    else g_server.on(r.pattern, HTTP_POST, run);
+  }
   g_server.on("/api/sidus", HTTP_GET, handleSidusGet);
   g_server.on("/api/sidus", HTTP_POST, handleSidusPost);
   g_server.on("/api/aputure/pair", HTTP_POST, handleAputurePair);
@@ -1235,17 +1389,12 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/wifi/try", HTTP_POST, handleWifiTry);
   g_server.on("/api/wifi/try", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
-  g_server.on(UriBraces("/api/identify/{}"), HTTP_POST, handleIdentify);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
   g_server.on(UriBraces("/api/ledtest/{}"), HTTP_POST, handleLedTest);
   g_server.on(UriBraces("/api/rawtest/{}"), HTTP_POST, handleRawTest);
   g_server.on(UriBraces("/api/whitematch/{}"), HTTP_POST, handleWhiteMatch);
-  g_server.on(UriBraces("/api/group/{}/master"), HTTP_POST, handleGroupMaster);
-  g_server.on("/api/effect", HTTP_POST, handleEffect);
-  g_server.on(UriBraces("/api/effect/{}/stop"), HTTP_POST, handleEffectStop);
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
-  g_server.on("/api/powerup", HTTP_POST, handlePowerUp);
   g_server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
@@ -1385,8 +1534,55 @@ void liveLoop() {
 
 }  // namespace
 
-void Web::onOsc(const uint8_t *buf, size_t len) {
+int Web::runControl(const std::string &cmd) {
+  if (!cmd.empty() && cmd[0] == '\x01') {  // an OSC packet
+    onOsc(reinterpret_cast<const uint8_t *>(cmd.data() + 1), cmd.size() - 1, true);
+    return 200;
+  }
+  const size_t nl = cmd.find('\n');
+  const std::string line = cmd.substr(0, nl);
+  const size_t q = line.find('?');
+  const String uri(line.substr(0, q).c_str());
+  ControlRequest req;
+  if (q != std::string::npos) {
+    String qs(line.substr(q + 1).c_str());
+    int from = 0;
+    while (from < static_cast<int>(qs.length())) {
+      int amp = qs.indexOf('&', from);
+      if (amp < 0) amp = qs.length();
+      const String kv = qs.substring(from, amp);
+      const int eq = kv.indexOf('=');
+      if (kv.length()) req.args.emplace_back(urlDecode(eq < 0 ? kv : kv.substring(0, eq)), eq < 0 ? String() : urlDecode(kv.substring(eq + 1)));
+      from = amp + 1;
+    }
+  }
+  if (nl != std::string::npos && nl + 1 < cmd.size()) req.args.emplace_back("plain", String(cmd.substr(nl + 1).c_str()));
+  for (const ControlRoute &r : kControlRoutes) {
+    if (!matchRoute(r.pattern, uri, req.path)) continue;
+    g_control = &req;
+    r.handler();
+    g_control = nullptr;
+    return req.code ? req.code : 200;
+  }
+  return 404;
+}
+
+void Web::setMaster(uint8_t level, bool blackout) {
+  g_master = level / 255.f;
+  g_ctx.node->merger().setGrandMaster(level);
+  g_blackout = blackout;
+  g_ctx.node->merger().setBlackout(blackout);
+}
+
+void Web::onOsc(const uint8_t *buf, size_t len, bool fromMember) {
   using K = OscAction::Kind;
+  // A member: the show runs on the leader
+  if (!fromMember && cluster_link::forwardControl()) {
+    std::string cmd(1, '\x01');
+    cmd.append(reinterpret_cast<const char *>(buf), len);
+    cluster_link::sendControl(cmd);  // too long for one frame: dropped, as a lost UDP packet would be
+    return;
+  }
   std::vector<OscMsg> msgs;
   if (!parseOscPacket(buf, len, msgs)) return;
   for (const OscMsg &m : msgs) {

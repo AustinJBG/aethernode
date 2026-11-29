@@ -48,6 +48,15 @@ struct FakeCrypto : Crypto {
   }
 };
 
+// A node that started later: its clock is behind the others'
+struct LateClock : Clock {
+  const FakeClock &base;
+  uint32_t late;
+  LateClock(const FakeClock &b, uint32_t l) : base(b), late(l) {}
+  uint32_t millis() const override { return base.t - late; }
+  uint32_t micros() const override { return millis() * 1000; }
+};
+
 struct Air;
 struct Node;
 
@@ -63,7 +72,7 @@ struct Node {
   FakeCrypto crypto;
   Core core;
   std::vector<std::vector<uint8_t>> sent;  // every frame this node sent
-  Node(uint8_t last, uint8_t key, FakeClock &clock) : crypto(key), core(radio, crypto, clock) {
+  Node(uint8_t last, uint8_t key, const Clock &clock) : crypto(key), core(radio, crypto, clock) {
     const uint8_t m[6] = {0x24, 0x6f, 0x28, 0x00, 0x00, last};
     memcpy(mac, m, 6);
     radio.self = this;
@@ -341,8 +350,151 @@ static void test_shared_sidus_address_moves() {
   TEST_ASSERT_TRUE(d.sidusAddr < 4 || d.sidusAddr > 5);
 }
 
+// The node up longest stays leader when one with the same priority and a lower ID joins
+// (a node that restarts doesn't take over again); a lower priority still wins
+static void test_leader_up_longest() {
+  FakeClock clock;
+  clock.t = 60000;
+  LateClock late(clock, 50000);  // started 50 s after a
+  Air air;
+  Node a(0x40, 7, clock), b(0x10, 7, late);
+  join(air, a, "booth", 100);
+  join(air, b, "stage", 100);
+  run(clock, air, 1500);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  TEST_ASSERT_TRUE(a.id() == b.core.leader());
+  b.core.setSelf(b.id(), "stage", 50, 0x10);
+  run(clock, air, 1500);
+  TEST_ASSERT_TRUE(b.core.isLeader());
+  TEST_ASSERT_TRUE(b.id() == a.core.leader());
+}
+
+// Output and State reach the members (marked as the leader's); Input only reaches the leader
+static void test_show_frames() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  join(air, c, "m2", 100);
+  run(clock, air, 1500);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  int outs = 0, fromLead = 0, snaps = 0;
+  LightValue got[kMaxOutputEntries];
+  size_t gotN = 0;
+  b.core.onOutput = [&](bool fl, bool snap, const LightValue *v, size_t n) {
+    outs++, fromLead += fl, snaps += snap;
+    memcpy(got, v, n * sizeof(LightValue));
+    gotN = n;
+  };
+  LightValue v[kMaxOutputEntries];
+  for (size_t i = 0; i < kMaxOutputEntries; i++) {
+    v[i].lightId = static_cast<uint8_t>(i + 1);
+    v[i].v.dim = static_cast<uint8_t>(200 + i % 50), v[i].v.r = 1, v[i].v.g = 2, v[i].v.b = 3, v[i].v.w = static_cast<uint8_t>(i);
+  }
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, kMaxOutputEntries));  // a full frame fits
+  TEST_ASSERT_FALSE(a.core.sendOutput(false, v, kMaxOutputEntries + 1));
+  TEST_ASSERT_EQUAL(1, outs);
+  TEST_ASSERT_EQUAL(1, fromLead);
+  TEST_ASSERT_EQUAL(kMaxOutputEntries, gotN);
+  TEST_ASSERT_EQUAL(kMaxOutputEntries, got[kMaxOutputEntries - 1].lightId);
+  TEST_ASSERT_EQUAL(kMaxOutputEntries - 1, got[kMaxOutputEntries - 1].v.w);
+  // a member's frame is delivered too (a snapshot is kept from anyone), but not as the leader's
+  TEST_ASSERT_TRUE(c.core.sendOutput(true, v, 3));
+  TEST_ASSERT_EQUAL(2, outs);
+  TEST_ASSERT_EQUAL(1, fromLead);
+  TEST_ASSERT_EQUAL(1, snaps);
+
+  ShowState s, sb;
+  bool stLead = false;
+  b.core.onState = [&](bool fl, const ShowState &x) { sb = x, stLead = fl; };
+  s.cues[0] = 4, s.cues[7] = -1, s.master = 128, s.blackout = true, s.programmer = 3, s.editing = 300;
+  TEST_ASSERT_TRUE(a.core.sendState(s));
+  TEST_ASSERT_TRUE(stLead);
+  TEST_ASSERT_EQUAL(4, sb.cues[0]);
+  TEST_ASSERT_EQUAL(-1, sb.cues[7]);
+  TEST_ASSERT_EQUAL(128, sb.master);
+  TEST_ASSERT_TRUE(sb.blackout);
+  TEST_ASSERT_EQUAL(3, sb.programmer);
+  TEST_ASSERT_EQUAL(300, sb.editing);
+
+  // console input: only the leader takes it, with the slots where they belong
+  int atA = 0, atC = 0;
+  uint8_t slots[512];
+  a.core.onInput = [&](const InputMsg &m) {
+    atA++;
+    TEST_ASSERT_TRUE(m.from == b.id());
+    TEST_ASSERT_EQUAL_STRING("Console", m.name.c_str());
+    TEST_ASSERT_EQUAL(400, m.total);
+    memcpy(slots + m.offset, m.slots, m.n);
+  };
+  c.core.onInput = [&](const InputMsg &) { atC++; };
+  uint8_t dmx[400];
+  for (int i = 0; i < 400; i++) dmx[i] = static_cast<uint8_t>(i * 3);
+  InputMsg m;
+  m.tag = 1, m.kind = 1, m.priority = 120, m.name = "Console", m.total = 400;
+  const size_t cap = kMaxBody - kInputHead - m.name.size();
+  for (size_t off = 0; off < 400; off += cap) {
+    m.offset = static_cast<uint16_t>(off), m.slots = dmx + off, m.n = std::min<size_t>(cap, 400 - off);
+    TEST_ASSERT_TRUE(b.core.sendInput(m));
+  }
+  TEST_ASSERT_EQUAL(2, atA);
+  TEST_ASSERT_EQUAL(0, atC);
+  TEST_ASSERT_EQUAL_MEMORY(dmx, slots, 400);
+  m.n = kMaxBody;  // too big for a frame
+  TEST_ASSERT_FALSE(b.core.sendInput(m));
+}
+
+// A member's command runs on the leader exactly once, even when frames are lost
+static void test_control_once() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  join(air, c, "m2", 100);
+  run(clock, air, 1500);
+  std::vector<std::string> ran;
+  a.core.onControl = [&](uint64_t from, const std::string &cmd) {
+    TEST_ASSERT_TRUE(from == b.id());
+    ran.push_back(cmd);
+    return 200;
+  };
+  int atC = 0;
+  c.core.onControl = [&](uint64_t, const std::string &) { return atC++, 200; };
+  TEST_ASSERT_FALSE(a.core.sendControl("/api/cue/go\n"));  // the leader runs its own
+  TEST_ASSERT_FALSE(b.core.sendControl(std::string(kMaxControl + 1, 'x')));
+  TEST_ASSERT_TRUE(b.core.sendControl("/api/fixture/1?dim=255\n"));
+  TEST_ASSERT_EQUAL(1, ran.size());
+  TEST_ASSERT_EQUAL_STRING("/api/fixture/1?dim=255\n", ran[0].c_str());
+  TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());  // answered
+  // a lossy link: each command still runs once
+  air.dropEvery = 2;
+  for (int i = 0; i < 10; i++) {
+    TEST_ASSERT_TRUE(b.core.sendControl("/api/cue/go\n#" + std::to_string(i)));
+    run(clock, air, 30);
+  }
+  run(clock, air, 1000);
+  air.dropEvery = 0;
+  TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());
+  TEST_ASSERT_EQUAL(0, b.core.controlsLost());
+  TEST_ASSERT_EQUAL(11, ran.size());
+  for (int i = 0; i < 10; i++) TEST_ASSERT_EQUAL_STRING(("/api/cue/go\n#" + std::to_string(i)).c_str(), ran[1 + i].c_str());
+  TEST_ASSERT_EQUAL(0, atC);
+  // the leader is gone: given up after the tries, not run anywhere
+  air.nodes.erase(air.nodes.begin());
+  TEST_ASSERT_TRUE(b.core.sendControl("/api/release\n"));
+  run(clock, air, 1000);
+  TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());
+  TEST_ASSERT_EQUAL(1, b.core.controlsLost());
+  TEST_ASSERT_EQUAL(11, ran.size());
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_leader_up_longest);
+  RUN_TEST(test_show_frames);
+  RUN_TEST(test_control_once);
   RUN_TEST(test_members_and_leader);
   RUN_TEST(test_change_reaches_everyone);
   RUN_TEST(test_late_joiner_asks);
