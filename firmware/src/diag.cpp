@@ -116,7 +116,8 @@ std::string report(esp_reset_reason_t why) {
       r += std::string(". Build ") + sha;
     }
     free(s);
-    esp_core_dump_image_erase();  // the next crash starts clean
+    // Kept (the next crash overwrites it): the whole dump, every task's stack, can be read over USB
+    // (esptool read_flash 0x3F0000 0x10000) when the summary isn't enough
   }
 #endif
   r += std::string(". Firmware ") + AETHER_FW_LABEL;

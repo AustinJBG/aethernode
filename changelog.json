@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.18.7",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "The full crash dump is kept",
+          "detail": "After a crash the node used to read the short summary and erase the dump. It now keeps it until the next crash overwrites it, so every task's call stack can be read over USB (esptool read_flash 0x3F0000 0x10000) when the summary isn't enough, as with a stuck main loop, where the summary only shows the watchdog."
+        }
+      ]
+    },
+    {
       "version": "0.18.6",
       "stage": "InDev",
       "date": "2026-11-28",
