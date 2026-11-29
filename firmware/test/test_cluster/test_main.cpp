@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -83,11 +84,13 @@ struct Node {
 struct Air {
   std::vector<Node *> nodes;
   int dropEvery = 0;  // lose every Nth frame (per receiver)
-  int count = 0;
+  // One count per receiver: with a shared one, a reply sent from inside a delivery (the leader's
+  // Ack) shifts the count so that every copy of it lands on a lost slot, which a real link doesn't do
+  std::map<const Node *, int> count;
   void deliver(Node *from, const uint8_t *f, size_t n) {
     for (Node *to : nodes) {
       if (to == from) continue;
-      if (dropEvery && ++count % dropEvery == 0) continue;
+      if (dropEvery && ++count[to] % dropEvery == 0) continue;
       to->core.onFrame(from->mac, f, n, -50);
     }
   }
