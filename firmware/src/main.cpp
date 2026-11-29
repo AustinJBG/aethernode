@@ -32,6 +32,7 @@
 #include "sidus_mesh.h"
 #include "net.h"
 #include "ota_guard.h"
+#include "ota_pull.h"
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
@@ -573,6 +574,14 @@ void setup() {
   ctx.peers = &g_peers;
   ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
+  ota_pull::Hooks oh;
+  oh.cfg = &g_cfg;
+  oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
+  oh.saveAll = [] {
+    if (g_store.dirty()) g_store.saveNow(g_cfg);
+    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
+  };
+  ota_pull::begin(oh);
 
   // The cluster link (after the Wi-Fi is started: it runs on the same radio)
   cluster_link::Hooks ch;
@@ -756,6 +765,7 @@ void loop() {
   if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
   aputurePaired();
   g_web.loop();
+  ota_pull::loop(now);
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);
   updateLed();

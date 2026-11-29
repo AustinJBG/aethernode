@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.5",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Updates from the update feed, in this line",
+          "detail": "0.17.0's pull updates (the node checks the firmware feed and installs a newer version when you press Install, on trial as after an upload) joined to 0.18 and 0.19. An upload waits while a downloaded update installs, and pauses Bluetooth and the inputs while it writes, as in 0.18."
+        }
+      ]
+    },
+    {
       "version": "0.19.4",
       "stage": "InDev",
       "date": "2026-11-29",
@@ -240,6 +252,33 @@
           "type": "added",
           "title": "Network panel and what happened to each node",
           "detail": "The first chip in the top bar opens every link: this node's Wi-Fi and signal, its access point, the cluster link, and each member's network, signal, memory and last restart. Lately says what happened and the likely cause: a member still on the Wi-Fi but not reaching the cluster link, gone on both (power, crash or range), back after a restart (and why) or back without one (out of reach), a lost Wi-Fi, a crash. Members send their health over the cluster link, so it works offline. Older members just don't show it."
+        }
+      ]
+    },
+    {
+      "version": "0.17.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Updates from the update feed",
+          "detail": "Setup > System > Updates: Check for updates shows the newest firmware and its notes, and Install downloads it straight to the node over HTTPS, checks its size and sha256 and restarts into it on trial (it goes back by itself if it doesn't come up properly). No .bin to upload. The feed address is a new shared setting (Update feed)."
+        },
+        {
+          "type": "added",
+          "title": "Daily update check",
+          "detail": "Optional (Check once a day): the node, or a cluster's leader, looks at the feed once a day and shows \"v... is out\" at the top of the page. It never installs by itself."
+        },
+        {
+          "type": "added",
+          "title": "Install on every member",
+          "detail": "On a cluster's leader, once a newer firmware is out: each member downloads it from the feed itself, one at a time, each passing its 1-minute health check before the next, and the leader goes last. It stops at the first member that fails."
+        },
+        {
+          "type": "added",
+          "title": "Web installer and release images",
+          "detail": "Flash a board from Chrome or Edge with no tools: the web installer on the project's GitHub Pages site (austinjbg.github.io/aethernode) picks the board (ESP32 DevKit or WT32-ETH01) and installs over USB. Each release also has the full image for flash.ps1 or flash.py (esptool) and the Wi-Fi update file for Setup > Firmware. A USB install erases the node's settings, so download a backup first."
         }
       ]
     },

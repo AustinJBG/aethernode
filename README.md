@@ -5,12 +5,57 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights. Full spec: `SPEC.md`.
 
-**Status:** 0.16.1 InDev. A standalone wireless node with a control page (Live with a console-style programmer, looks, cue lists,
-schedule, Show mode, a list of the other nodes and one-click updates for all of them), sACN/Art-Net/OSC
+**Status:** 0.17.0 InDev. A standalone wireless node with a control page (Live with a console-style programmer, looks, cue lists,
+schedule, Show mode, a list of the other nodes and one-click updates for all of them, pulled from an update feed), sACN/Art-Net/OSC
 input, Bluetooth output to BR Mesh bulbs and Aputure (Sidus Mesh) lights, and clusters of nodes that
 share their lights and show. Next: one node running the show for the whole cluster, and the Aputure
 lights' built-in effects. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
 `changelog.json`).
+
+## Flashing
+
+No PlatformIO needed to put AetherNode on a board:
+
+- **Web installer:** open https://austinjbg.github.io/aethernode/ in Chrome or Edge on a computer,
+  pick the board (ESP32 DevKit or WT32-ETH01), click **Install** and pick the USB port. Then join
+  the node's own Wi-Fi (**aethernode-xxxx**, password **aethernode**) to set it up.
+- **Script:** download `aethernode-<version>-<board>.bin` and `flash.ps1` or `flash.py` from the
+  [releases](https://github.com/AustinJBG/aethernode/releases), then
+  `.\flash.ps1 aethernode-<version>-esp32dev.bin COM5` (or `python flash.py <file> <port>`).
+  Needs Python and `pip install "esptool>=4.7,<5"`.
+- **Update a running node** (keeps its settings): **Setup > System > Updates > Check for
+  updates**, then **Install**: the node downloads the new firmware itself (in a cluster, **Install
+  on every member** on the leader does them all). Or upload
+  `aethernode-<version>-<board>-ota.bin` on its **Setup > System > Firmware** page, or
+  `curl -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
+  (add `-u admin:<password>` once it has an admin password).
+
+A USB install erases the node's settings (Wi-Fi, passwords, lights, mesh key): download a backup
+first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restore a backup or type
+`newkey` on the USB console (Aputure lights don't need one). Details: `docs/standalone-setup.md`.
+
+### Releases
+
+Pushing a tag `v<version>` (matching `version.h`) runs `.github/workflows/release.yml`: it builds
+both boards, makes the merged images (`scripts/release_images.py`, offsets from the PlatformIO
+build), attaches them to a GitHub release and publishes the installer (`installer/index.html`) and
+images to GitHub Pages, along with the update feed nodes check (`scripts/ota_feed.py`). Running it
+by hand on a branch builds everything without publishing anything. One-time setup in the repo
+settings:
+
+1. **Settings > Pages > Build and deployment > Source: GitHub Actions.**
+2. **Settings > Environments > github-pages > Deployment branches and tags:** add the tag rule
+   `v*` (out of the box only the default branch may deploy to Pages).
+
+3. **Settings > Actions > General > Fork pull request workflows:** require approval for all
+   external contributors. (CI runs on GitHub's own runners, never on a self-hosted one.)
+
+**The update feed.** `https://austinjbg.github.io/aethernode/ota/latest.json` lists the newest
+version, its notes and, for each board, its update file's URL, size and sha256. A node downloads
+the file over HTTPS (checked against the public CA roots), checks the size and sha256, and restarts
+into it on trial, going back by itself if it doesn't come up healthy. The feed address is the
+`otaFeed` setting (Setup > System > Updates), shared by a cluster; point it somewhere else to use
+your own host (https with a publicly trusted certificate). Nothing on a node needs a token.
 
 ## Quick start (firmware)
 

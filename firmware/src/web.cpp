@@ -22,6 +22,7 @@
 #include "cluster_link.h"
 #include "ota_guard.h"
 #include "esp32_advertiser.h"
+#include "ota_pull.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
 #include "diag.h"
@@ -1230,6 +1231,7 @@ void handleEffectStop() {
 // ---- system: update, backup, restore, factory reset ----------------------------------------
 
 bool g_updateAllowed = false;
+bool g_updatePaused = false;  // this upload paused Bluetooth and the inputs (see WebContext::updating)
 std::string g_updateError;
 
 void liveUpdating(bool on);  // the live-update server, below
@@ -1240,11 +1242,17 @@ void handleUpdateChunk() {
   static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
+    g_updatePaused = false;
     g_updateAllowed = credentialsOk();
     if (!g_updateAllowed) return;
     g_ctx.drv->clearQueue();
+    if (ota_pull::busy()) {  // a downloaded update is being written: this one waits
+      g_updateError = "the node is installing a downloaded update";
+      return;
+    }
     g_ctx.updating(true);
     liveUpdating(true);
+    g_updatePaused = true;
     logged = 0;
     Serial.printf("UPDATE receiving new firmware (free memory %u KB)\n", (unsigned)(ESP.getFreeHeap() / 1024));
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
@@ -1263,7 +1271,7 @@ void handleUpdateChunk() {
     Update.abort();
     g_updateError = "upload interrupted";
     Serial.printf("UPDATE interrupted after %u KB: keeping the current firmware\n", (unsigned)(u.totalSize / 1024));
-    if (g_updateAllowed) g_ctx.updating(false), liveUpdating(false);
+    if (g_updatePaused) g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
   }
 }
 
@@ -1272,8 +1280,7 @@ void handleUpdateDone() {
   if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
   if (!g_updateError.empty()) {
     Update.abort();
-    g_ctx.updating(false);
-    liveUpdating(false);
+    if (g_updatePaused) g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
     return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
   }
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
@@ -1573,6 +1580,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
+  ota_pull::addRoutes(g_server, [] { return adminOnly(); }, addCors);  // pull updates
   g_server.onNotFound(handleNotFound);
   g_server.begin();
   liveBegin();
