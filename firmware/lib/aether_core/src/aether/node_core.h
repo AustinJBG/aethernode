@@ -85,6 +85,15 @@ class NodeCore {
   void setRemote(bool on);
   bool remote() const { return remote_; }
   void setRemoteValue(uint8_t lightId, const FixtureValues &v);
+  // Fire a light's one-shot effect again (a look's Go, the Fire button). It goes out on the next
+  // tick, after the values: the light's fire count goes up (a cluster's leader sends it) and,
+  // if this node sends to the light, its driver fires.
+  void fire(uint8_t lightId);
+  uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }  // 0 = never fired
+  // Member: the leader's fire count for a light. The first one heard is only noted; a change
+  // fires the light (if this node sends to it). forgetFires: a new leader, whose counts are its own.
+  void setRemoteFire(uint8_t lightId, uint8_t count);
+  void forgetFires();
   // Whether this node sends to a light (in a cluster, one node does). A light that starts being
   // sent here gets its value at once.
   void setSends(uint8_t lightId, bool on);
@@ -138,6 +147,10 @@ class NodeCore {
   FixtureValues remoteV_[256];
   bool hasRemote_[256] = {false};
   bool noSend_[256] = {false};
+  uint8_t fireCount_[256] = {0};  // this node's (leader or alone)
+  uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
+  uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
+  bool fireAny_ = false;
 
   artnet::NodeInfo info_{};
   char shortName_[18] = "aethernode";

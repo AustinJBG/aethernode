@@ -16,7 +16,7 @@ using namespace aether;
 void setUp() {}
 void tearDown() {}
 
-struct FakeDriver : OutputDriver {
+struct FakeDriver : OutputDriver {  // (fire: the base's, unused here)
   std::vector<std::pair<uint16_t, FixtureValues>> sets;
   bool begin() override { return true; }
   void setFixture(uint16_t id, const FixtureValues &v) override { sets.push_back({id, v}); }
@@ -473,6 +473,38 @@ static void test_show_json_ct_gm() {
   TEST_ASSERT_FALSE(showFromJson("{\"scenes\":[{\"id\":1,\"lights\":[[1,2,3,4,5,6,7]]}]}", back, err));
 }
 
+// A look's Go and a cue's Go fire the lights whose look has a one-shot effect (Explosion), every
+// time; a look without one fires nothing
+static void test_go_fires_one_shot_effects() {
+  Rig r;
+  std::vector<uint8_t> fired;
+  r.pb.onFire = [&](uint8_t id) { fired.push_back(id); };
+  Scene a;
+  a.id = 1, a.name = "Boom";
+  SceneLight l1{1, fv(255, 255, 255, 255)};
+  l1.v.setFx(8, 0);
+  SceneLight l2{2, fv(255, 0, 0, 255)};
+  a.lights = {l1, l2};
+  Scene b;
+  b.id = 2, b.name = "Candle";
+  SceneLight c1{1, fv(255, 0, 0, 0, 255)};
+  c1.v.setFx(5, 0);
+  b.lights = {c1};
+  r.show.scenes = {a, b};
+  TEST_ASSERT_TRUE(r.pb.goScene(1));
+  TEST_ASSERT_EQUAL(1, fired.size());
+  TEST_ASSERT_EQUAL(1, fired[0]);
+  TEST_ASSERT_TRUE(r.pb.goScene(1));  // the same look again fires again
+  TEST_ASSERT_EQUAL(2, fired.size());
+  TEST_ASSERT_TRUE(r.pb.goScene(2));
+  TEST_ASSERT_EQUAL(2, fired.size());
+  Cue q;
+  q.sceneId = 1;
+  r.show.lists[0].cues = {q};
+  TEST_ASSERT_TRUE(r.pb.cueGo());
+  TEST_ASSERT_EQUAL(3, fired.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_show_json_ct_gm);
@@ -488,5 +520,6 @@ int main(int, char **) {
   RUN_TEST(test_delete_scene_removes_its_cues);
   RUN_TEST(test_master_and_park);
   RUN_TEST(test_programmer_over_looks_clear_edit_update);
+  RUN_TEST(test_go_fires_one_shot_effects);
   return UNITY_END();
 }

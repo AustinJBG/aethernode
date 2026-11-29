@@ -55,6 +55,9 @@ constexpr size_t kMaxOutputEntries = (kMaxBody - kOutputHead) / kOutputEntry;
 constexpr uint8_t kOutputHasFx = 0x02;
 constexpr size_t kOutputFxEntry = 1;
 constexpr size_t kMaxOutputFxEntries = (kMaxBody - kOutputHead) / (kOutputEntry + kOutputFxEntry);
+// Then the fire counts, one byte each, when a light has one (flag kOutputHasFire): nodes before
+// 0.19.3 ignore them
+constexpr uint8_t kOutputHasFire = 0x04;
 constexpr size_t kInputHead = 8;   // tag, kind, priority, offset (2), total (2), name length
 constexpr size_t kInputName = 24;
 constexpr size_t kControlHead = 8;  // to (6), sequence (2)
@@ -77,6 +80,7 @@ struct ShowState {
 struct LightValue {
   uint8_t lightId = 0;
   FixtureValues v;
+  uint8_t fire = 0;  // its fire count (NodeCore::fireCount): a change fires a one-shot effect
 };
 
 // Console input a member got, passed to the leader: DMX slots [offset, offset + n) of `total`

@@ -186,7 +186,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="box editbar" id="progEdit" style="display:none"><div class="row"><span class="grow">Editing <b id="progEditN"></b>: changes are live</span><button class="btn sm pri" onclick="updateLook()" title="Store the programmer in this look">Update</button><button class="btn sm" onclick="cancelEdit()" title="Drop the changes: the programmer is cleared">Cancel</button></div></div>
 <div class="row" style="margin-bottom:8px"><span class="seg" id="modes"><button data-m="enc">Encoders</button><button data-m="pick">Colour picker</button></span><span class="grow"></span><span class="seg" id="units"><button data-u="pct" title="Levels in percent">%</button><button data-u="dmx" title="Levels as DMX values">0-255</button></span></div>
 <div id="encs"></div>
-<div class="enc fx" id="fxRow" style="display:none;grid-template-columns:74px 1fr 1fr"><span class="l">Effect</span><select id="fxSel" title="The light's own built-in effect (Aputure). Intensity sets its level; the colour or white its colour where it takes one"></select><input type="range" id="fxRate" min="0" max="255" title="Rate: far left = the effect's own default, then slowest to fastest"></div>
+<div class="enc fx" id="fxRow" style="display:none;grid-template-columns:74px 1fr 1fr auto"><span class="l">Effect</span><select id="fxSel" title="The light's own built-in effect (Aputure). Intensity sets its level; the colour or white its colour where it takes one"></select><input type="range" id="fxRate" min="0" max="255" title="Rate: far left = the effect's own default, then slowest to fastest"><button id="fxFire" style="display:none" title="Explosion bursts once: fire it again (a look's Go fires it too)">Fire</button></div>
 <div id="pick" style="display:none"><div class="row" style="margin:8px 0"><input type="color" id="picker" style="width:72px;height:44px"><span class="faint small grow">Sets Red, Green and Blue. Intensity and White stay on their encoders.</span></div></div>
 <div class="sw" id="sw"></div>
 <div class="prog-a"><button class="btn" onclick="setSel({dim:255},pFade())">Full</button><button class="btn" onclick="setSel({dim:0},pFade())">Out</button>
@@ -341,6 +341,7 @@ function lookColour(v){if(!v)return '#000';let[d,r,g,b,w]=v;if(!r&&!g&&!b){r=g=b
 const CH=[['dim','Intensity'],['r','Red'],['g','Green'],['b','Blue'],['w','White'],['ct','Colour temp'],['gm','Green / magenta']],IX={dim:0,r:1,g:2,b:3,w:4,ct:5,gm:6};
 let prog=[0,0,0,0,0,0,0,0,0];
 // The Aputure lights' built-in effects, in the firmware's order (fx 1-15)
+const FX_ONESHOT=8;  // Explosion: one burst per message, so it has a Fire button
 const FX=['Club lights','Paparazzi','Lightning','TV','Candle','Fire','Strobe','Explosion','Faulty bulb','Pulsing','Welding','Cop car','Colour chase','Party lights','Fireworks'];
 // Colour temperature and tint (Aputure): 0 = the light's own setting. ct 1-255 is 2000-10000 K,
 // gm 1-255 is -10..+10 (128 = none), as in the node's values.
@@ -353,7 +354,7 @@ function chFrom(c,x){return c=='ct'?(x?kCt(x):0):c=='gm'?(x===''||x==null?0:tGm(
 function chStep(c,v,d,coarse){if(c=='ct'){const k=(v?ctK(v):5600)+d*(coarse?1000:100);return kCt(k)}
  if(c=='gm')return tGm((v?gmT(v):0)+d);const p=Math.max(0,Math.min(100,Math.round(v/2.55)+d*(coarse?10:1)));return Math.round(p*2.55)}
 $('encs').innerHTML=CH.map(([c,l])=>'<div class="enc '+c+'" data-c="'+c+'"><span class="l">'+l+'</span><input type="range" min="0" max="255"><input type="number"'+(isWhiteCh(c)?' placeholder="own" title="'+(c=='ct'?'Kelvin, 2000-10000. Blank: the light\'s own setting':'-10 (magenta) to +10 (green). Blank: none')+'"':' min="0"')+'><span class="pm"><button class="btn sm" data-d="-1">&minus;</button><button class="btn sm" data-d="1">+</button></span></div>').join('');
-function showFx(){if(document.activeElement!==$('fxSel'))$('fxSel').value=prog[7]||0;if(document.activeElement!==$('fxRate'))$('fxRate').value=prog[8]||0}
+function showFx(){$('fxFire').style.display=prog[7]==FX_ONESHOT?'':'none';if(document.activeElement!==$('fxSel'))$('fxSel').value=prog[7]||0;if(document.activeElement!==$('fxRate'))$('fxRate').value=prog[8]||0}
 function showProg(){showFx();Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c,v=prog[IX[c]]||0;e.querySelector('[type=range]').value=v;const n=e.querySelector('[type=number]');if(c=='ct'){n.min=2000;n.max=10000;n.step=100}else if(c=='gm'){n.min=-10;n.max=10}else n.max=units=='dmx'?255:100;if(document.activeElement!==n)n.value=chText(c,v)});
  $('picker').value=hex([prog[1],prog[2],prog[3]])}
 function setCh(c,v){v=Math.max(0,Math.min(255,Math.round(v)));prog[IX[c]]=v;showProg();setSel(c=='ct'?{kelvin:ctK(v)}:c=='gm'?(v?{gm:gmT(v)}:{gm:0}):{[c]:v},0.1)}
@@ -381,6 +382,7 @@ Q('.enc[data-c]').forEach(e=>{const c=e.dataset.c;
 $('fxSel').innerHTML='<option value="0">None</option>'+FX.map((n,i)=>'<option value="'+(i+1)+'">'+n+'</option>').join('');
 $('fxSel').onchange=e=>{prog[7]=+e.target.value;if(prog[7]&&!prog[0])prog[0]=255;showProg();setSel(prog[7]?{fx:prog[7],dim:prog[0]}:{fx:0},0)};
 $('fxRate').oninput=e=>{prog[8]=+e.target.value;setSel({fxRate:prog[8]},0)};
+$('fxFire').onclick=()=>{const ids=[...sel].filter(lightById);if(!ids.length)return note('Select a light first');api('/api/fire/'+ids.join(','))};
 $('picker').oninput=e=>{const[r,g,b]=unhex(e.target.value);prog[1]=r;prog[2]=g;prog[3]=b;showProg();setSel({r,g,b},0.1)};
 const SW=[['W',[0,0,0,255],'White'],['#ff0000',[255,0,0,0],'Red'],['#ff6a00',[255,106,0,0],'Orange'],['#ffc400',[255,196,0,0],'Amber'],['#00ff3c',[0,255,60,0],'Green'],['#00e5ff',[0,229,255,0],'Cyan'],['#0040ff',[0,64,255,0],'Blue'],['#7a00ff',[122,0,255,0],'Violet'],['#ff00c8',[255,0,200,0],'Magenta'],['#ffb3c7',[255,40,90,170],'Pink (red + white)']];
 $('sw').innerHTML=SW.map((s,i)=>'<button title="'+s[2]+'" style="background:'+(s[0]=='W'?'#fff6e6':s[0])+'" onclick="swatch('+i+')">'+(s[0]=='W'?'W':'')+'</button>').join('');

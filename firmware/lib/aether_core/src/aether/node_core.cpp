@@ -194,6 +194,7 @@ void NodeCore::injectUniverse(const SourceId &id, SourceKind kind, const char *n
 void NodeCore::setRemote(bool on) {
   if (on == remote_) return;
   remote_ = on;
+  forgetFires();
   for (bool &h : hasRemote_) h = false;
   for (size_t i = 0; i < everPushed_.size(); i++) everPushed_[i] = false;  // resend from the new source
 }
@@ -201,6 +202,38 @@ void NodeCore::setRemote(bool on) {
 void NodeCore::setRemoteValue(uint8_t lightId, const FixtureValues &v) {
   remoteV_[lightId] = v;
   hasRemote_[lightId] = true;
+}
+
+namespace {
+bool bitOf(const uint32_t *b, uint8_t i) { return (b[i >> 5] >> (i & 31)) & 1u; }
+void setBit(uint32_t *b, uint8_t i, bool on) {
+  if (on) b[i >> 5] |= 1u << (i & 31);
+  else b[i >> 5] &= ~(1u << (i & 31));
+}
+}  // namespace
+
+void NodeCore::fire(uint8_t lightId) {
+  if (!lightId) return;
+  setBit(fireAsked_, lightId, true);
+  fireAny_ = true;
+}
+
+void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
+  if (!count) return;  // the leader never fired it
+  if (!bitOf(fireSeenSet_, lightId)) {
+    setBit(fireSeenSet_, lightId, true);
+    fireSeen_[lightId] = count;
+    return;
+  }
+  if (count == fireSeen_[lightId]) return;
+  fireSeen_[lightId] = count;
+  setBit(fireDue_, lightId, true);
+  fireAny_ = true;
+}
+
+void NodeCore::forgetFires() {
+  for (uint32_t &w : fireSeenSet_) w = 0;
+  for (uint32_t &w : fireDue_) w = 0;
 }
 
 void NodeCore::setSends(uint8_t lightId, bool on) {
@@ -318,6 +351,22 @@ void NodeCore::tick() {
     drv_.setFixture(patch_[i].lightId, v);
     pushed_[i] = v;
     everPushed_[i] = true;
+  }
+  // Fires, after the values so the light fires its new look. Asked here: the count goes up (a
+  // leader sends it on) and the light fires if it's ours; heard from the leader: it fires if ours.
+  if (!fireAny_) return;
+  fireAny_ = false;
+  for (int l = 1; l < 256; l++) {
+    const uint8_t lid = static_cast<uint8_t>(l);
+    if (bitOf(fireAsked_, lid)) {
+      setBit(fireAsked_, lid, false);
+      fireCount_[lid] = fireCount_[lid] == 255 ? 1 : fireCount_[lid] + 1;  // 0 stays "never"
+      if (!remote_ && !noSend_[lid]) drv_.fire(lid);
+    }
+    if (bitOf(fireDue_, lid)) {
+      setBit(fireDue_, lid, false);
+      if (remote_ && !noSend_[lid]) drv_.fire(lid);
+    }
   }
 }
 

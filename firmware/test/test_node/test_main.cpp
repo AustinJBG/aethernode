@@ -222,8 +222,10 @@ void test_button_gestures() {
 
 struct FakeDriver : OutputDriver {
   std::vector<std::pair<uint16_t, FixtureValues>> sets;
+  std::vector<uint16_t> fires;
   bool begin() override { return true; }
   void setFixture(uint16_t id, const FixtureValues &v) override { sets.push_back({id, v}); }
+  void fire(uint16_t id) override { fires.push_back(id); }
   void tick() override {}
   DriverStatus status() const override { return DriverStatus(); }
   const FixtureValues *last(uint16_t id) const {
@@ -561,6 +563,54 @@ void test_group_masters_scale_their_lights() {
   TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
 }
 
+// Fire: asked here, the light fires after the tick's values and its count goes up (never 0);
+// a member fires on a change of the leader's count, not on the first one it hears
+static void test_fire_counts() {
+  FakeClock clock;
+  FakeDriver drv;
+  NodeCore node(drv, clock);
+  NodeConfig cfg;
+  addLight(cfg, 1);
+  addLight(cfg, 2);
+  node.applyConfig(cfg);
+  node.fire(1);
+  TEST_ASSERT_EQUAL(0, drv.fires.size());  // not before the tick
+  node.tick();
+  TEST_ASSERT_EQUAL(1, drv.fires.size());
+  TEST_ASSERT_EQUAL(1, drv.fires[0]);
+  TEST_ASSERT_EQUAL(1, node.fireCount(1));
+  TEST_ASSERT_EQUAL(0, node.fireCount(2));
+  node.tick();
+  TEST_ASSERT_EQUAL(1, drv.fires.size());  // once
+  for (int k = 0; k < 254; k++) node.fire(1), node.tick();
+  TEST_ASSERT_EQUAL(255, node.fireCount(1));
+  node.fire(1), node.tick();
+  TEST_ASSERT_EQUAL(1, node.fireCount(1));  // wraps past 0
+  // Another node sends to it: the count still goes up, nothing fires here
+  node.setSends(2, false);
+  const size_t f = drv.fires.size();
+  node.fire(2), node.tick();
+  TEST_ASSERT_EQUAL(f, drv.fires.size());
+  TEST_ASSERT_EQUAL(1, node.fireCount(2));
+  node.setSends(2, true);
+  // A member: the first count is noted, a change fires, the same count again doesn't
+  node.setRemote(true);
+  node.setRemoteFire(1, 7), node.tick();
+  TEST_ASSERT_EQUAL(f, drv.fires.size());
+  node.setRemoteFire(1, 8), node.tick();
+  TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  node.setRemoteFire(1, 8), node.tick();
+  TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  node.setRemoteFire(1, 0), node.tick();  // never fired there
+  TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  // A new leader: its counts are noted first
+  node.forgetFires();
+  node.setRemoteFire(1, 2), node.tick();
+  TEST_ASSERT_EQUAL(f + 1, drv.fires.size());
+  node.setRemoteFire(1, 3), node.tick();
+  TEST_ASSERT_EQUAL(f + 2, drv.fires.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
@@ -585,5 +635,6 @@ int main(int, char **) {
   RUN_TEST(test_removing_a_light_doesnt_shift_held_looks);
   RUN_TEST(test_groups_round_trip_and_follow_lights);
   RUN_TEST(test_group_masters_scale_their_lights);
+  RUN_TEST(test_fire_counts);
   return UNITY_END();
 }

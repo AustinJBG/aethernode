@@ -531,6 +531,7 @@ void setup() {
   ctx.cfg = &g_cfg;
   ctx.store = &g_store;
   ctx.node = &g_node;
+  g_playback.onFire = [](uint8_t id) { g_node.fire(id); };
   ctx.drv = &g_driver;
   ctx.sidus = &g_sidus;
   ctx.pairing = &g_pairing;

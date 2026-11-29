@@ -162,14 +162,13 @@ const Member *Core::member(uint64_t id) const {
 
 bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
   if (!active_ || n > kMaxOutputEntries) return false;
-  bool fx = false;
-  for (size_t i = 0; i < n; i++) fx |= v[i].v.fx != 0;
-  // With effects each light takes kOutputFxEntry more: fewer fit, so it may take two frames
-  if (fx && n > kMaxOutputFxEntries)
-    return sendOutput(snapshot, v, kMaxOutputFxEntries) &&
-           sendOutput(snapshot, v + kMaxOutputFxEntries, n - kMaxOutputFxEntries);
+  bool fx = false, fire = false;
+  for (size_t i = 0; i < n; i++) fx |= v[i].v.fx != 0, fire |= v[i].fire != 0;
+  // Effects and fire counts take a byte more per light each: fewer fit, so it may take two frames
+  const size_t fit = (kMaxBody - kOutputHead) / (kOutputEntry + (fx ? 1 : 0) + (fire ? 1 : 0));
+  if (n > fit) return sendOutput(snapshot, v, fit) && sendOutput(snapshot, v + fit, n - fit);
   uint8_t b[kMaxBody];
-  b[0] = (snapshot ? 1 : 0) | (fx ? kOutputHasFx : 0);
+  b[0] = (snapshot ? 1 : 0) | (fx ? kOutputHasFx : 0) | (fire ? kOutputHasFire : 0);
   b[1] = static_cast<uint8_t>(n);
   for (size_t i = 0; i < n; i++) {
     uint8_t *e = b + kOutputHead + i * kOutputEntry;
@@ -179,6 +178,8 @@ bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
   size_t len = kOutputHead + n * kOutputEntry;
   if (fx)
     for (size_t i = 0; i < n; i++) b[len++] = v[i].v.fx;
+  if (fire)
+    for (size_t i = 0; i < n; i++) b[len++] = v[i].fire;
   return sendFrame(Type::Output, b, len);
 }
 
@@ -291,9 +292,16 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
           v[i].v.dim = e[1], v[i].v.r = e[2], v[i].v.g = e[3], v[i].v.b = e[4], v[i].v.w = e[5];
           v[i].v.ct = e[6], v[i].v.gm = e[7];
         }
-        const uint8_t *fx = body + kOutputHead + cnt * kOutputEntry;
-        if ((body[0] & kOutputHasFx) && bn >= kOutputHead + cnt * (kOutputEntry + kOutputFxEntry))
-          for (size_t i = 0; i < cnt; i++) v[i].v.fx = fx[i];
+        // After the entries: the effects, then the fire counts, each if flagged and all there
+        const uint8_t *x = body + kOutputHead + cnt * kOutputEntry;
+        size_t left = bn - (kOutputHead + cnt * kOutputEntry);
+        if (body[0] & kOutputHasFx) {
+          if (left >= cnt)
+            for (size_t i = 0; i < cnt; i++) v[i].v.fx = x[i];
+          x += cnt, left = left >= cnt ? left - cnt : 0;
+        }
+        if ((body[0] & kOutputHasFire) && left >= cnt)
+          for (size_t i = 0; i < cnt; i++) v[i].fire = x[i];
         onOutput(from == leader(), body[0] & 1, v, cnt);
       }
       break;

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <functional>
 #include <vector>
 
 #include "hal.h"
@@ -148,6 +149,10 @@ class Playback {
 
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();
+
+  // A look's or cue's Go reached a light whose look has a one-shot effect (fxOneShot): fire it,
+  // so going to the same look again fires it again (see NodeCore::fire)
+  std::function<void(uint8_t lightId)> onFire;
 
   bool controls(uint8_t lightId) const { return st_[lightId].active || prog_[lightId].active; }
   // What a light was last set to locally (the end of its fade): the programmer's value, else the

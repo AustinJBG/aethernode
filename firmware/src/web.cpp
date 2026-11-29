@@ -714,6 +714,16 @@ void handleFixture() {
   sendOk();
 }
 
+// Fires the lights' one-shot effects again (Explosion): the page's Fire button
+void handleFire() {
+  if (!authorised()) return;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->fire(id);
+  sendOk();
+}
+
 void handleMaster() {
   if (!authorised()) return;
   Params p;
@@ -1401,6 +1411,7 @@ const ControlRoute kControlRoutes[] = {
     {"/api/list/{}/back", handleListBack},
     {"/api/list/{}/cue/{}/go", handleListGoTo},
     {"/api/fixture/{}", handleFixture},
+    {"/api/fire/{}", handleFire},
     {"/api/master", handleMaster},
     {"/api/blackout", handleBlackout},
     {"/api/park/{}", handlePark},

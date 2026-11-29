@@ -475,6 +475,29 @@ static void test_output_effects() {
   TEST_ASSERT_EQUAL(15, got[kMaxOutputEntries].v.fxEffect());
   TEST_ASSERT_EQUAL(0, got[6].v.fx);
   TEST_ASSERT_EQUAL(255, got[kMaxOutputEntries].v.dim);
+  // Fire counts follow the effects: every light's arrives, with the effects and values intact
+  for (size_t i = 0; i < kMaxOutputEntries; i++) v[i].fire = 0;
+  v[4].fire = 3;
+  v[7].fire = 250;
+  outs = 0;
+  for (LightValue &g : got) g = LightValue();
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, kMaxOutputEntries));
+  TEST_ASSERT_EQUAL(2, outs);  // two bytes more per light: still two frames
+  TEST_ASSERT_EQUAL(3, got[5].fire);
+  TEST_ASSERT_EQUAL(250, got[8].fire);
+  TEST_ASSERT_EQUAL(0, got[6].fire);
+  TEST_ASSERT_EQUAL(9, got[5].v.fxEffect());
+  TEST_ASSERT_EQUAL(15, got[kMaxOutputEntries].v.fxEffect());
+  TEST_ASSERT_EQUAL(255, got[kMaxOutputEntries].v.dim);
+  // Fire counts without effects
+  for (size_t i = 0; i < kMaxOutputEntries; i++) v[i].v.fx = 0;
+  outs = 0;
+  for (LightValue &g : got) g = LightValue();
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, kMaxOutputEntries));
+  TEST_ASSERT_EQUAL(2, outs);
+  TEST_ASSERT_EQUAL(3, got[5].fire);
+  TEST_ASSERT_EQUAL(0, got[5].v.fx);
+  TEST_ASSERT_EQUAL(255, got[kMaxOutputEntries].v.dim);
 }
 
 static void test_control_once() {

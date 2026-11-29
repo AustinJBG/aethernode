@@ -393,7 +393,10 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   const Scene *s = findScene(show_, id);
   if (!s) return false;
   const uint32_t ms = fadeMs < 0 ? s->fadeMs : static_cast<uint32_t>(fadeMs);
-  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, ms, s->curve);
+  for (const SceneLight &l : s->lights) {
+    fadeTo(l.lightId, l.v, ms, s->curve);
+    if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
+  }
   return true;
 }
 
@@ -474,7 +477,10 @@ void Playback::applyCue(uint8_t list, size_t index) {
   const Scene *s = findScene(show_, c.sceneId);
   const uint32_t ms = c.fadeMs >= 0 ? static_cast<uint32_t>(c.fadeMs) : (s ? s->fadeMs : 0);
   if (s)
-    for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, ms, s->curve);
+    for (const SceneLight &l : s->lights) {
+      fadeTo(l.lightId, l.v, ms, s->curve);
+      if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
+    }
   st->fadeEnd = clock_.millis() + ms + c.followMs;
   st->followArmed = c.follow;
 }

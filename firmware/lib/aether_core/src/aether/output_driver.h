@@ -35,6 +35,10 @@ inline uint8_t fxRateOfStep(uint8_t step) {
   return step ? static_cast<uint8_t>(1 + ((step > 11 ? 10 : step - 1) * 254 + 5) / 10) : 0;
 }
 
+// An effect that runs once per message (FixtureValues::fxEffect numbering): Explosion bursts once,
+// then the light waits. A look's Go and the Fire button send it again.
+inline bool fxOneShot(uint8_t effect) { return effect == 8; }
+
 constexpr uint16_t kCtMinK = 2000, kCtMaxK = 10000;
 // 0 = none (the light's own)
 inline uint16_t ctKelvin(uint8_t ct) {
@@ -84,6 +88,9 @@ class OutputDriver {
   virtual void setFixture(uint16_t id, const FixtureValues &values) = 0;
   virtual void tick() = 0;  // sends queued changes; call every loop
   virtual DriverStatus status() const = 0;
+  // Sends the light's effect again, so a one-shot one (Explosion) fires once more. Lights without
+  // built-in effects ignore it.
+  virtual void fire(uint16_t id) { (void)id; }
 };
 
 }  // namespace aether

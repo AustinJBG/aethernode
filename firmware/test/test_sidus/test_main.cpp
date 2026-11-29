@@ -620,6 +620,38 @@ static void test_driver_effect_then_white() {
   for (size_t i = 0; i < r.enc.sent.size(); i++) TEST_ASSERT_NOT_EQUAL(0x88, r.enc.type(i));
 }
 
+// Fire sends the light's effect again (Explosion bursts once per message); a light on plain
+// light ignores it
+static void test_driver_fire() {
+  Rig r;
+  r.drv.configure({SidusLight{10, 0x0100, 5600, false, false}});
+  r.drv.tunables().refreshMs = 0;  // only what fire sends
+  r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  r.run(1000);
+  size_t n = r.enc.sent.size();
+  r.drv.fire(10);  // plain white: nothing
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n, r.enc.sent.size());
+  FixtureValues v = fv(255, 0, 0, 0, 255);
+  v.setFx(8, 0);  // Explosion
+  r.drv.setFixture(10, v);
+  r.run(1000);
+  n = r.enc.sent.size();
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(n - 1));
+  TEST_ASSERT_EQUAL(7, r.enc.byte8(n - 1));
+  r.drv.fire(10);
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());  // the effect again, twice
+  TEST_ASSERT_EQUAL_HEX8(0x87, r.enc.type(n));
+  TEST_ASSERT_EQUAL(7, r.enc.byte8(n));
+  TEST_ASSERT_TRUE(r.enc.sent[n].second == r.enc.sent[n - 1].second);
+  r.drv.fire(99);  // not ours: nothing
+  r.run(500);
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
+  TEST_ASSERT_TRUE(fxOneShot(8));
+  TEST_ASSERT_FALSE(fxOneShot(5));
+}
+
 static void test_fx_dmx_channel_and_config() {
   TEST_ASSERT_EQUAL(0, fxFromDmx(0));
   TEST_ASSERT_EQUAL(0, fxFromDmx(9));
@@ -680,6 +712,7 @@ int main() {
   RUN_TEST(test_native_rgb);
   RUN_TEST(test_render_effect);
   RUN_TEST(test_driver_effect_then_white);
+  RUN_TEST(test_driver_fire);
   RUN_TEST(test_fx_dmx_channel_and_config);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();

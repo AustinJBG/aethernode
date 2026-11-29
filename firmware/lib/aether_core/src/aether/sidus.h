@@ -106,6 +106,7 @@ class SidusDriver : public OutputDriver {
   void setFixture(uint16_t id, const FixtureValues &v) override;
   void tick() override;  // ends a message's air time
   DriverStatus status() const override;
+  void fire(uint16_t id) override;  // its effect again (twice, as a new state), if it's on one
 
   bool onAir() const { return onAir_; }
   bool wants() const;  // a message is waiting
@@ -164,6 +165,9 @@ class RoutingDriver : public OutputDriver {
   }
   void tick() override;
   DriverStatus status() const override { return mesh_.status(); }
+  void fire(uint16_t id) override {
+    if (sidus_.handles(id)) sidus_.fire(id);
+  }
   const SidusDriver &sidus() const { return sidus_; }
 
  private:

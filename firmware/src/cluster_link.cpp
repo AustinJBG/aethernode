@@ -233,6 +233,11 @@ void takeOver(uint32_t now) {
   g_h.log->printf("Cluster: this node leads now, carrying on with the look (%u lights)\n", (unsigned)n);
 }
 
+// Fire counts: the last sent (leader), its sends left, and whose counts a member heard
+uint8_t g_fireSent[256] = {0};
+uint8_t g_fireRepeat[256] = {0};
+uint64_t g_fireLeader = 0;
+
 void leaderSend(uint32_t now) {
   NodeCore &node = *g_h.node;
   const Patch &patch = node.patch();
@@ -252,10 +257,15 @@ void leaderSend(uint32_t now) {
     const int i = patch.indexOfLight(f.lightId);
     if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
     const FixtureValues &v = m.output(static_cast<size_t>(i));
-    if (!full && g_sentValid[f.lightId] && sameValues(v, g_sent[f.lightId])) continue;
+    // A new fire count goes in this send and the next two, so a lost frame doesn't lose it
+    const uint8_t fc = node.fireCount(f.lightId);
+    if (fc != g_fireSent[f.lightId]) g_fireSent[f.lightId] = fc, g_fireRepeat[f.lightId] = 3;
+    const bool fireNow = g_fireRepeat[f.lightId] > 0;
+    if (fireNow) g_fireRepeat[f.lightId]--;
+    if (!full && !fireNow && g_sentValid[f.lightId] && sameValues(v, g_sent[f.lightId])) continue;
     g_sent[f.lightId] = v;
     g_sentValid[f.lightId] = true;
-    batch[bn++] = cluster::LightValue{f.lightId, v};
+    batch[bn++] = cluster::LightValue{f.lightId, v, fc};
     if (bn == cluster::kMaxOutputEntries) flush(false);
   }
   flush(false);
@@ -365,10 +375,13 @@ void onOutput(bool fromLeader, bool snapshot, const cluster::LightValue *v, size
   }
   if (!fromLeader) return;
   g_leaderOutAt = now;
+  // A new leader's fire counts are its own: note them before any fires
+  if (g_core->leader() != g_fireLeader) g_fireLeader = g_core->leader(), g_h.node->forgetFires();
   for (size_t i = 0; i < n; i++) {
     g_live[v[i].lightId] = v[i].v;
     g_hasLive[v[i].lightId] = true;
     g_h.node->setRemoteValue(v[i].lightId, v[i].v);
+    g_h.node->setRemoteFire(v[i].lightId, v[i].fire);
   }
 }
 

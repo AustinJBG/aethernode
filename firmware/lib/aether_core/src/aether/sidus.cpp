@@ -249,6 +249,13 @@ void SidusDriver::setFixture(uint16_t id, const FixtureValues &v) {
   values_++;
 }
 
+void SidusDriver::fire(uint16_t id) {
+  Light *l = find(id);
+  if (!l || !l->set || !l->wantOn || l->want[9] != 0x87 || l->want[8] >= sidus::kEffects) return;
+  l->haveState = false;   // the effect goes again
+  l->last = Item::None;   // as a new state: with its copies
+}
+
 SidusDriver::Item SidusDriver::next(const Light &l) const {
   if (!l.set) return Item::None;
   if (!l.wantOn) {

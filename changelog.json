@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.3",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Fire Explosion again",
+          "detail": "Aputure's Explosion bursts once and then waits. A Fire button next to the effect's rate fires it again (Companion: /api/fire/2), and a Go of a look or cue that has it fires it every time, the same look twice included. In a cluster the leader's fire reaches whichever node sends to the light."
+        }
+      ]
+    },
+    {
       "version": "0.19.2",
       "stage": "InDev",
       "date": "2026-11-29",

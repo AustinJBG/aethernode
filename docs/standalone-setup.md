@@ -74,11 +74,13 @@ built-in effects (Club lights, Paparazzi, Lightning, TV, Candle, Fire, Strobe, E
 bulb, Pulsing, Welding, Cop car, Colour chase, Party lights, Fireworks) and a rate (far left is
 the effect's own default). The light runs the effect itself, so it stays smooth however busy the
 radio is. Intensity sets its level; Paparazzi, Lightning, Faulty bulb and Pulsing take the white's
-colour temperature, and Faulty bulb and Pulsing a colour too. **None** stops it and the light goes
-back to the look. Looks and cues keep the effect; in a fade it starts (or stops) at the start.
+colour temperature, and Faulty bulb, Pulsing, Strobe and Explosion the look's colour (white for a
+white look). **None** stops it and the light goes back to the look. Looks and cues keep the
+effect; in a fade it starts (or stops) at the start. **Explosion** bursts once and then waits:
+**Fire** next to the rate fires it again, and so does a Go of a look or cue that has it.
 From a console, pick **9 ch**: the 7 channels, then the effect (0-9 none, then 16 values each:
 10-25 Club lights, 26-41 Paparazzi, ... 234-249 Fireworks) and its rate. Companion:
-`/api/fixture/2?dim=255&fx=5&fxRate=128` (fx 0 = none).
+`/api/fixture/2?dim=255&fx=5&fxRate=128` (fx 0 = none), and `/api/fire/2` to fire Explosion again.
 
 Next to the K box, one setting per light:
 
