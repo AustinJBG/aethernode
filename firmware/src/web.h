@@ -68,6 +68,9 @@ struct WebContext {
   std::function<std::string()> startAputurePairing;  // "" once started, else what's wrong
   const peers::Table *peers;              // the other nodes heard
   std::function<peers::Info()> selfInfo;  // this node, as its heartbeat says
+  // Locate: the blue status LED on solid for this long (0 = stop), and the seconds left
+  std::function<void(uint32_t ms)> locate;
+  std::function<uint32_t()> locateSecondsLeft;
 };
 
 class Web {

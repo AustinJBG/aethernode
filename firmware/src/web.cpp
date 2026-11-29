@@ -267,6 +267,7 @@ void buildStatus(JsonDocument &d) {
   d["ssid"] = g_ctx.net->ssid();
   d["rssi"] = g_ctx.net->rssi();
   d["uptimeS"] = millis() / 1000;
+  if (const uint32_t l = g_ctx.locateSecondsLeft()) d["locateS"] = l;
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
@@ -1009,6 +1010,22 @@ void handleAputureRemove() {
   sendError(404, "no such Aputure light");
 }
 
+// Locate this node: its blue status LED on solid (every other pattern blinks). This node only,
+// never passed to the leader; other nodes' pages call it here directly.
+void handleLocate() {
+  addCors();
+  if (!authorised()) return;
+  Params p;
+  if (!p.num("on", 1)) {
+    g_ctx.locate(0);
+    return sendOk();
+  }
+  double s = p.num("s", 120);  // 5 s to 10 min (default 2 min)
+  s = s < 5 ? 5 : s > 600 ? 600 : s;
+  g_ctx.locate(static_cast<uint32_t>(s * 1000));
+  sendOk();
+}
+
 void handleIdentify() {
   if (!authorised()) return;
   Params p;
@@ -1496,6 +1513,8 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/update", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/create", HTTP_POST, handleClusterCreate);
   g_server.on("/api/cluster/invite", HTTP_GET, handleClusterInvite);
+  g_server.on("/api/locate", HTTP_POST, handleLocate);
+  g_server.on("/api/locate", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/adopt", HTTP_GET, handleAdoptList);
   g_server.on("/api/adopt", HTTP_POST, handleAdopt);
   g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);

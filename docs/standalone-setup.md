@@ -196,7 +196,7 @@ token isn't enough).
 
 **More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
 firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to
-its page. To update them all, choose the firmware file and tap **Update all nodes**: they go one
+its page, and **Locate** turns its blue LED on solid for 2 minutes so you can find it. To update them all, choose the firmware file and tap **Update all nodes**: they go one
 at a time, each restarting and passing its 1-minute health check before the next, with the node
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
@@ -339,6 +339,11 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 | Steady blink, twice a second | Pairing mode |
 | Fast flicker | Sending pairing packets to a bulb |
 | Quick flash | A command went out to a light |
+| On solid, no flicker | **Locate**: someone tapped Locate for this node |
+
+To find a node, tap **Locate** next to it in **Setup > Nodes** (any node's page works). Its blue LED
+stays on solid for 2 minutes; tap **Stop locating**, or the **Locating** chip in the top bar of its
+own page, to end it sooner. The WT32-ETH01 has no status LED, so Locate does nothing there.
 
 ## USB console
 

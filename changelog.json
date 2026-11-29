@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.18.2",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Locate a node",
+          "detail": "Setup > Nodes has a Locate button on every node: its blue LED stays on solid for 2 minutes (every other pattern blinks), so you can find which board it is. Tap Stop locating, or the Locating chip on its own page, to end it sooner. Also POST /api/locate (on, s)."
+        }
+      ]
+    },
+    {
       "version": "0.18.1",
       "stage": "InDev",
       "date": "2026-11-28",

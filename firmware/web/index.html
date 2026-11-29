@@ -517,6 +517,7 @@ function renderNet(){let p=$('netPanel');if(!netOpen){if(p)p.remove();return}
 function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.adopt)f.push('<span class="chip acc dot" title="Adopt it from any node on your network: Setup, New nodes nearby">New node · code '+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</span>');
  f.push(netSummary());
+ if(st.locateS)f.push('<button class="chip acc dot" onclick="locateNode(st.ip,st.name,true)" title="This node\'s blue light is on solid. Tap to stop">Locating · '+st.locateS+' s</button>');
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
@@ -730,8 +731,17 @@ async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let 
  $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':' <span class="chip">standalone</span>')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
   '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
   '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td>'+nodeHealth(n)+'</td><td class="num">'+n.lights+'</td>'+
-  '<td>'+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
+  '<td><button class="btn sm'+(isLocating(n)?' pri':'')+'" onclick="locateNode(\''+esc(n.ip)+'\',\''+esc(n.name)+'\','+!!n.me+')" title="Turns its blue light on solid for 2 minutes, so you can find it">'+(isLocating(n)?'Stop locating':'Locate')+'</button> '+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
 setInterval(loadNodes,5000);
+// ---- Locate: a node's blue status LED on solid for 2 minutes, to find it ----
+const locating={};  // ip -> when it stops (ms)
+function isLocating(n){return n.me?!!st.locateS:locating[n.ip]>Date.now()}
+async function locateNode(ip,name,me){const on=!(me?st.locateS:locating[ip]>Date.now());
+ try{const r=await fetch((me?'':'http://'+ip)+'/api/locate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:on?1:0})});
+  if(!r.ok){const j=await r.json().catch(()=>({}));return note(name+': '+(j.error||'Error '+r.status))}}catch(e){return note(name+" didn't answer")}
+ locating[ip]=on?Date.now()+120000:0;if(me)st.locateS=on?120:0;
+ note(on?name+"'s blue light is on solid for 2 minutes":name+': stopped');loadNodes();flags()}
+
 // ---- New nodes nearby: adopt one onto this node's Wi-Fi and cluster, over ESP-NOW ----
 let adoptSig='',adoptWatch=0;
 async function loadAdopt(){let d;try{d=await (await fetch('/api/adopt',{cache:'no-store'})).json()}catch(e){return}

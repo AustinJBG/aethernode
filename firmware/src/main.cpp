@@ -79,6 +79,7 @@ static uint32_t g_configVersion = 1;
 
 static bool g_pairingMode = false;
 static uint32_t g_pairingUntil = 0;
+static uint32_t g_locateUntil = 0;  // Locate: the status LED on solid until then (0 = off)
 static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
 
 static std::string g_line;
@@ -302,6 +303,7 @@ static void pollUdp(WiFiUDP &u, uint16_t port) {
 //   steady 2 Hz blink       pairing mode             fast flicker             sending pairing packets
 //   quick flash             a command went to a light
 //   held BOOT: on after 3 s (release = access point), fast flicker at 10 s (network reset)
+//   on solid, no flicker      Locate (from the page)
 
 static void updateLed() {
   static uint32_t lastSends = 0, flashUntil = 0;
@@ -319,6 +321,7 @@ static void updateLed() {
   bool flashable = true;
   if (held >= ButtonGesture::kResetHoldMs) on = (now / 50) % 2, flashable = false;
   else if (held >= ButtonGesture::kApHoldMs) on = true, flashable = false;
+  else if (g_locateUntil && static_cast<int32_t>(g_locateUntil - now) > 0) on = true, flashable = false;
   else if (provisioning) on = (now / 62) % 2, flashable = false;
   else if (g_pairing.scanning()) on = (now / 250) % 2;
   else if (g_node.receiving()) on = true;
@@ -529,6 +532,16 @@ void setup() {
   ctx.setPairingMode = setPairingMode;
   ctx.pairingMode = [] { return g_pairingMode; };
   ctx.pairingSecondsLeft = pairingSecondsLeft;
+  ctx.locate = [](uint32_t ms) {
+    g_locateUntil = ms ? (millis() + ms) | 1 : 0;
+    g_log.printf(ms ? "Locate: status LED on for %u s\n" : "Locate: off\n", (unsigned)(ms / 1000));
+  };
+  ctx.locateSecondsLeft = []() -> uint32_t {
+    if (!g_locateUntil) return 0;
+    const int32_t left = static_cast<int32_t>(g_locateUntil - millis());
+    if (left <= 0) return g_locateUntil = 0, 0u;
+    return static_cast<uint32_t>(left + 999) / 1000;
+  };
   ctx.configChanged = configChanged;
   ctx.startAputurePairing = startAputurePairing;
   ctx.peers = &g_peers;
