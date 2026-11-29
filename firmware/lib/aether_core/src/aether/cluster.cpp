@@ -126,7 +126,7 @@ bool Core::sendFrame(Type t, const uint8_t *body, size_t n) {
 constexpr size_t kHelloHead = 30;
 
 void Core::sendHello() {
-  uint8_t b[kHelloHead + 32];
+  uint8_t b[kHelloHead + 32 + kHealthBytes];
   put48(b, self_.id);
   b[6] = self_.priority;
   put16(b + 7, self_.sidusAddr);
@@ -137,7 +137,15 @@ void Core::sendHello() {
   const size_t nl = std::min<size_t>(self_.name.size(), 32);
   b[29] = static_cast<uint8_t>(nl);
   memcpy(b + kHelloHead, self_.name.data(), nl);
-  sendFrame(Type::Hello, b, kHelloHead + nl);
+  // Health, after the name
+  uint8_t *h = b + kHelloHead + nl;
+  const Health &s = self_.health;
+  h[0] = static_cast<uint8_t>(s.link);
+  h[1] = static_cast<uint8_t>(s.wifiRssi);
+  put16(h + 2, s.heapKB);
+  h[4] = s.resetReason;
+  put16(h + 5, s.crashes);
+  sendFrame(Type::Hello, b, kHelloHead + nl + (s.known ? kHealthBytes : 0));
 }
 
 Member *Core::member(uint64_t id) {
@@ -331,6 +339,15 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
   m->ip = get32(b + 23);
   m->oscPort = get16(b + 27);
   m->name.assign(reinterpret_cast<const char *>(b + kHelloHead), b[29]);
+  if (n >= kHelloHead + b[29] + kHealthBytes) {
+    const uint8_t *h = b + kHelloHead + b[29];
+    m->health.known = true;
+    m->health.link = h[0] <= 3 ? static_cast<Link>(h[0]) : Link::None;
+    m->health.wifiRssi = static_cast<int8_t>(h[1]);
+    m->health.heapKB = get16(h + 2);
+    m->health.resetReason = h[4];
+    m->health.crashes = get16(h + 5);
+  }
   m->rssi = rssi;
   m->lastSeenMs = clock_.millis();
   // They have newer shared data: ask for it (unless it's already on its way)

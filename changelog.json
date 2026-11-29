@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.18.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Adopt a new node without its access point",
+          "detail": "A node with no settings yet calls out over ESP-NOW. Any running node lists it under Setup > Nodes > New nodes nearby with a six-digit check code; tap Adopt and it gets the Wi-Fi network and password, and the cluster and its key, over a link encrypted with a key agreed for that node alone. It restarts onto the network and joins the cluster. It finds the running node's channel by itself."
+        },
+        {
+          "type": "added",
+          "title": "The cluster's own access point",
+          "detail": "A cluster member that can't find its Wi-Fi opens the access point AetherNode <cluster>, the same on every member, on the cluster's channel, with a password from the cluster's key (shown in the Cluster panel). With no router at all, a phone stays on the show whichever node it's near."
+        },
+        {
+          "type": "added",
+          "title": "Network panel and what happened to each node",
+          "detail": "The first chip in the top bar opens every link: this node's Wi-Fi and signal, its access point, the cluster link, and each member's network, signal, memory and last restart. Lately says what happened and the likely cause: a member still on the Wi-Fi but not reaching the cluster link, gone on both (power, crash or range), back after a restart (and why) or back without one (out of reach), a lost Wi-Fi, a crash. Members send their health over the cluster link, so it works offline. Older members just don't show it."
+        }
+      ]
+    },
+    {
       "version": "0.16.1",
       "stage": "InDev",
       "date": "2026-11-28",

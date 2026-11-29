@@ -8,10 +8,14 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+
+#include "diag.h"
 #include <esp_random.h>
 #include <mbedtls/ccm.h>
 #include <mbedtls/ecdh.h>
 #include <mbedtls/sha256.h>
+
+#include <time.h>
 
 #include <algorithm>
 #include <cstring>
@@ -513,6 +517,116 @@ void moveSidusAddress() {
   }
 }
 
+// ---- node health: what happened to each member, and why ---------------------------------------
+std::vector<Event> g_events;
+constexpr size_t kMaxEvents = 24;
+
+void addEvent(uint8_t level, const std::string &text) {
+  Event e;
+  e.atMs = g_h.clock->millis();
+  const time_t t = time(nullptr);
+  e.at = t > 1700000000 ? static_cast<int64_t>(t) : 0;
+  e.level = level;
+  e.text = text;
+  if (g_events.size() >= kMaxEvents) g_events.erase(g_events.begin());
+  g_events.push_back(e);
+  g_h.log->printf("%s%s\n", level ? "WARN " : "", text.c_str());
+}
+
+const char *linkText(cluster::Link l) {
+  switch (l) {
+    case cluster::Link::Wifi: return "Wi-Fi";
+    case cluster::Link::Ethernet: return "Ethernet";
+    case cluster::Link::AccessPoint: return "its own access point";
+    default: return "no network";
+  }
+}
+
+std::string ago(uint32_t ms) {
+  const uint32_t s = ms / 1000;
+  return s < 120 ? std::to_string(s) + " s" : std::to_string(s / 60) + " min";
+}
+
+struct Tracked {
+  uint64_t id = 0;
+  std::string name;
+  bool alive = false;
+  uint32_t lostAtMs = 0;
+  cluster::Health health;
+};
+std::vector<Tracked> g_tracked;
+cluster::Link g_selfLink = cluster::Link::None;
+bool g_selfLinkKnown = false;
+
+// Once a second: who appeared, who went quiet, and what changed for each
+void healthLoop(uint32_t now) {
+  static uint32_t at = 0;
+  if (now - at < 1000) return;
+  at = now;
+  // This node's own network
+  if (g_h.health) {
+    cluster::Health h = g_h.health();
+    if (g_selfLinkKnown && h.link != g_selfLink) {
+      if (g_selfLink == cluster::Link::Wifi && h.link != cluster::Link::Wifi)
+        addEvent(1, "This node lost the Wi-Fi" + std::string(g_core->active() ? " (the cluster link carries on over ESP-NOW)" : ""));
+      else if (h.link == cluster::Link::Wifi)
+        addEvent(0, "This node joined the Wi-Fi");
+      else if (h.link == cluster::Link::AccessPoint)
+        addEvent(1, "This node opened its own access point");
+    }
+    g_selfLink = h.link, g_selfLinkKnown = true;
+  }
+  if (!g_core->active()) return;
+  const uint32_t up = now;
+  for (const cluster::Member &m : g_core->members()) {
+    auto it = std::find_if(g_tracked.begin(), g_tracked.end(), [&](const Tracked &t) { return t.id == m.id; });
+    if (it == g_tracked.end()) {
+      if (g_tracked.size() >= cluster::kMaxMembers * 2) g_tracked.erase(g_tracked.begin());
+      Tracked t;
+      t.id = m.id, t.name = m.name, t.alive = true, t.health = m.health;
+      g_tracked.push_back(t);
+      if (up > 30000) addEvent(0, m.name + " joined the cluster link");  // not the ones found at start-up
+      continue;
+    }
+    Tracked &t = *it;
+    t.name = m.name;
+    if (!t.alive) {
+      // Back: did it restart while it was gone, or was it just out of reach?
+      const uint32_t goneMs = now - t.lostAtMs;
+      t.alive = true;
+      if (m.uptimeS * 1000ull < goneMs + 15000ull) {
+        const int r = m.health.known ? m.health.resetReason : -1;
+        const std::string why = r < 0 ? "" : std::string(": ") + diag::reasonText(r) +
+                                                 (r == 1 ? " (it lost power)" : diag::reasonIsCrash(r) ? " (see its page for the report)" : "");
+        addEvent(r >= 0 && (r == 1 || diag::reasonIsCrash(r)) ? 2 : 1,
+                 m.name + " is back after " + ago(goneMs) + ". It restarted" + why);
+      } else {
+        addEvent(1, m.name + " is back after " + ago(goneMs) + ". It didn't restart: it was out of reach (range, or the radio was blocked)");
+      }
+    } else if (m.health.known && t.health.known) {
+      if (t.health.link == cluster::Link::Wifi && m.health.link != cluster::Link::Wifi)
+        addEvent(1, m.name + " lost the Wi-Fi (now on " + linkText(m.health.link) + "). It's still in the cluster over ESP-NOW");
+      else if (t.health.link != cluster::Link::Wifi && m.health.link == cluster::Link::Wifi)
+        addEvent(0, m.name + " joined the Wi-Fi");
+      if (m.health.crashes > t.health.crashes) addEvent(2, m.name + " crashed and restarted (see its page for the report)");
+    }
+    t.health = m.health;
+  }
+  // Went quiet
+  for (Tracked &t : g_tracked) {
+    if (!t.alive || std::as_const(*g_core).member(t.id)) continue;
+    t.alive = false;
+    t.lostAtMs = now;
+    const int wifi = g_h.wifiAgeS ? g_h.wifiAgeS(t.name) : -1;
+    if (wifi >= 0 && wifi < 12)
+      addEvent(1, t.name + " dropped off the cluster link, but it's still on the Wi-Fi: its ESP-NOW radio isn't reaching this node (range, interference, or another channel)");
+    else if (t.health.known && t.health.link != cluster::Link::Wifi && t.health.link != cluster::Link::Ethernet)
+      addEvent(2, t.name + " went offline. It had no Wi-Fi already, so: it lost power, crashed, or is out of range");
+    else
+      addEvent(2, t.name + " went offline on both the Wi-Fi and the cluster link: it lost power, crashed, or is out of range");
+  }
+}
+
 }  // namespace
 
 void begin(const Hooks &h) {
@@ -642,14 +756,18 @@ void loop() {
     }
   }
   if (g_core->sidusClash()) moveSidusAddress();
+  healthLoop(now);
   static uint32_t lastNet = 0;
   if (now - lastNet >= 2000) {  // our address may change
     lastNet = now;
+    if (g_h.health) g_core->setHealth(g_h.health());
     g_core->setNet(g_h.ip ? g_h.ip() : 0, g_h.cfg->osc ? g_h.cfg->oscPort : 0);
   }
   g_core->tick();
   if (g_core->counter() + 64 >= g_counterMark) saveCounter();
 }
+
+const std::vector<Event> &events() { return g_events; }
 
 const adopt::NewNode &newNode() { return *g_new; }
 const adopt::Scout &scout() { return *g_scout; }

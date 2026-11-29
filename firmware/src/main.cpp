@@ -586,6 +586,24 @@ void setup() {
   };
   ch.board = kBoard;
   ch.firmware = AETHER_FW_LABEL;
+  ch.health = [] {
+    cluster::Health h;
+    const Net::Mode m = g_net.mode();
+    h.link = m == Net::Mode::Wifi       ? cluster::Link::Wifi
+             : m == Net::Mode::Ethernet ? cluster::Link::Ethernet
+             : g_net.apOn()             ? cluster::Link::AccessPoint
+                                        : cluster::Link::None;
+    h.wifiRssi = static_cast<int8_t>(m == Net::Mode::Wifi ? g_net.rssi() : 0);
+    h.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+    h.resetReason = static_cast<uint8_t>(esp_reset_reason());
+    h.crashes = static_cast<uint16_t>(diag::crashCount());
+    return h;
+  };
+  ch.wifiAgeS = [](const std::string &name) {
+    for (const peers::Info &n : g_peers.nodes())
+      if (n.name == name) return static_cast<int>((millis() - n.lastSeenMs) / 1000);
+    return -1;
+  };
   cluster_link::begin(ch);
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 

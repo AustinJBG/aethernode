@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "aether/cluster.h"
@@ -490,6 +491,35 @@ static void test_control_once() {
   TEST_ASSERT_EQUAL(11, ran.size());
 }
 
+static void test_health_in_hello() {
+  FakeClock clock;
+  Air air;
+  Node a(0x0A, 7, clock), b(0x0B, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  Health h;
+  h.link = Link::Wifi;
+  h.wifiRssi = -63;
+  h.heapKB = 52;
+  h.resetReason = 4;
+  h.crashes = 2;
+  a.core.setHealth(h);
+  run(clock, air, 3000);
+  const Member *m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_NOT_NULL(m);
+  TEST_ASSERT_TRUE(m->health.known);
+  TEST_ASSERT_TRUE(m->health.link == Link::Wifi);
+  TEST_ASSERT_EQUAL(-63, m->health.wifiRssi);
+  TEST_ASSERT_EQUAL(52, m->health.heapKB);
+  TEST_ASSERT_EQUAL(4, m->health.resetReason);
+  TEST_ASSERT_EQUAL(2, m->health.crashes);
+  TEST_ASSERT_EQUAL_STRING("a", m->name.c_str());
+  // b sends none (like an older node): still a member, health unknown
+  const Member *mb = std::as_const(a.core).member(b.id());
+  TEST_ASSERT_NOT_NULL(mb);
+  TEST_ASSERT_FALSE(mb->health.known);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_leader_up_longest);
@@ -502,6 +532,7 @@ int main() {
   RUN_TEST(test_other_cluster_and_replays);
   RUN_TEST(test_sidus_clash);
   RUN_TEST(test_frames_fit);
+  RUN_TEST(test_health_in_hello);
   RUN_TEST(test_shared_config);
   RUN_TEST(test_shared_sidus_address_moves);
   return UNITY_END();

@@ -19,6 +19,9 @@ void loop(uint32_t nowMs);
 
 // This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
 const char *restart();
+// The same for any node's reset reason (esp_reset_reason), e.g. from its cluster Hello
+const char *reasonText(int resetReason);
+bool reasonIsCrash(int resetReason);
 // The restart came from a crash or a watchdog
 bool crashed();
 // The last crash's report (kept across restarts), "" if there's none

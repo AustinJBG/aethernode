@@ -33,6 +33,11 @@ nav button:hover{color:var(--ink)}nav button.on{background:var(--p3);color:var(-
 #runBtn{color:var(--ink);font-family:inherit;font-weight:600}#runBtn.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
 /* ---- chips and tags ---- */
 .chip{display:inline-flex;align-items:center;gap:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:6px;border:1px solid var(--line2);color:var(--mute);white-space:nowrap}
+button.chip{background:none;cursor:pointer}
+.netp{position:fixed;z-index:50;width:min(560px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:var(--p1);border:1px solid var(--line2);border-radius:var(--r);padding:10px 14px;box-shadow:var(--shadow)}
+.netp h4{margin:10px 0 6px;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.netp table.mini{width:100%;border-collapse:collapse}.netp table.mini td{padding:4px 6px;border-top:1px solid var(--line2)}
+.evl{list-style:none;margin:0;padding:0}.evl li{padding:4px 0;border-top:1px solid var(--line2);font-size:13px}.evl li.bad{color:var(--bad)}.evl li.warn{color:var(--warn)}
 .chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;display:none}.chip.dot::before{display:block}
 .chip.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
 .chip.acc{color:var(--acc);border-color:var(--acc3)}.chip.bad{background:var(--bad);border-color:var(--bad);color:#160606}
@@ -482,17 +487,43 @@ function renderLive(){renderCards();renderProg();loadProg(false);renderSubs();re
  const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
  $('control').innerHTML=(con.length?'Console: '+con.map(s=>'<b>'+esc(s.name||s.kind)+'</b> ('+(s.kind=='sacn'?'sACN':'Art-Net')+' '+s.priority+')').join(', '):'No console sending.')+
   ' Local priority '+st.localPriority+(con.length?(con.some(s=>s.priority>st.localPriority)?', so the console wins.':', so local wins.'):'.')}
+// ---- the network panel (top bar): every link this node has, and what happened lately ----
+let netOpen=false;
+function toggleNet(e){if(e)e.stopPropagation();netOpen=!netOpen;renderNet()}
+document.addEventListener('click',e=>{if(netOpen&&!e.target.closest('#netPanel')){netOpen=false;renderNet()}});
+function sigChip(r){return '<span class="chip '+(r>=-60?'ok':r>=-72?'warn':'bad')+'">'+r+' dBm</span>'}
+function linkName(l){return {wifi:'Wi-Fi',ethernet:'Ethernet','access-point':'own access point',none:'no network'}[l]||l}
+function netSummary(){const c=st.cluster,m=st.mode;let t=m=='ethernet'?'Ethernet':m=='wifi'?'Wi-Fi':m=='access-point'?'Own access point':'Connecting';
+ let cls=m=='wifi'||m=='ethernet'?'ok':'warn';
+ if(c){const n=c.members.length+1;t+=' · link '+n;if(!c.up)cls='bad'}
+ const bad=(st.events||[]).some(e=>e.level==2&&e.agoS<600);if(bad)cls='bad';
+ return '<button class="chip '+cls+' dot" id="netBtn" onclick="toggleNet(event)" title="Network: every link, and what happened lately">'+t+'</button>'}
+function renderNet(){let p=$('netPanel');if(!netOpen){if(p)p.remove();return}
+ if(!p){p=document.createElement('div');p.id='netPanel';p.className='netp';document.body.appendChild(p)}
+ const c=st.cluster,m=st.mode;
+ let h='<h4>This node</h4><div class="kv">';
+ h+=m=='wifi'?'<b>Wi-Fi</b><span>'+esc(st.ssid)+' '+sigChip(st.rssi)+'</span>':m=='ethernet'?'<b>Ethernet</b><span class="ok">connected</span>':'<b>Wi-Fi</b><span class="warn">'+(m=='connecting'?'connecting...':'not joined')+'</span>';
+ if(st.apSsid)h+='<b>Access point</b><span>'+esc(st.apSsid)+' · '+st.apClients+' connected</span>';
+ h+='<b>Address</b><span class="num">'+esc(st.ip)+'</span>';
+ h+='<b>Cluster link</b><span>'+(!c?'<span class="faint">not in a cluster</span>':!c.up?'<span class="bad">down</span>':'ESP-NOW, channel '+c.wifiChannel+' · '+esc(c.role))+'</span></div>';
+ if(c){h+='<h4>Cluster '+esc(c.name)+'</h4><table class="mini"><tbody>';
+  h+=c.members.map(x=>'<tr><td><b>'+esc(x.name)+'</b>'+(x.id==c.leader?' <span class="chip ok">leader</span>':'')+'</td><td class="small">'+(x.link?linkName(x.link)+(x.rssi?' '+x.rssi+' dBm':''):'')+'</td><td class="small '+(x.ageS>3?'warn':'faint')+'">heard '+x.ageS+' s ago</td>'+
+   '<td class="small '+(x.heapKB&&x.heapKB<20?'bad':'faint')+'">'+(x.heapKB?x.heapKB+' KB':'')+'</td><td class="small '+(BADRESTART[x.restart]?'bad':'faint')+'">'+(x.restart?esc(x.restart):'')+(x.crashes?' · '+x.crashes+'×':'')+'</td></tr>').join('')||'<tr><td class="empty">No other members heard</td></tr>';
+  h+='</tbody></table>'}
+ const ev=(st.events||[]).slice().reverse();
+ h+='<h4>Lately</h4>'+(ev.length?'<ul class="evl">'+ev.map(e=>'<li class="'+(e.level==2?'bad':e.level==1?'warn':'')+'"><span class="faint num">'+(e.at?new Date(e.at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):upFor(e.agoS)+' ago')+'</span> '+esc(e.text)+'</li>').join('')+'</ul>':'<p class="faint small">Nothing has happened since this node started.</p>');
+ if(p.innerHTML!=h)p.innerHTML=h;
+ const b=$('netBtn');if(b){const r=b.getBoundingClientRect();p.style.top=(r.bottom+6)+'px';p.style.left=Math.max(8,Math.min(r.left,innerWidth-p.offsetWidth-8))+'px'}}
 function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.adopt)f.push('<span class="chip acc dot" title="Adopt it from any node on your network: Setup, New nodes nearby">New node · code '+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</span>');
- if(st.mode=='access-point')f.push('<span class="chip warn dot">Own access point</span>');else if(st.mode=='connecting')f.push('<span class="chip warn dot">Connecting</span>');
- else f.push('<span class="chip ok dot">'+(st.mode=='ethernet'?'Ethernet':'Wi-Fi')+'</span>');
+ f.push(netSummary());
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
- $('flags').innerHTML=f.join('')}
+ $('flags').innerHTML=f.join('');renderNet()}
 // In a cluster, another node runs the show: what's done here runs there, and the show changes
 // reach this node a moment later
 const viaLeader=()=>!!(st.cluster&&st.cluster.up&&st.cluster.role!='leader');

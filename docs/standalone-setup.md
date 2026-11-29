@@ -13,6 +13,15 @@ A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight aw
    from the board's MAC address). Password: **aethernode**.
 3. The setup page should open by itself. If it doesn't, browse to **http://192.168.4.1**.
 
+**Already have a node running?** Skip the access point: power the new node up near it, and on the
+running node's page open **Setup > Nodes > New nodes nearby**. The new node shows up within a few
+seconds with a six-digit code; its own page (or its setup access point) shows the same code. Check
+they match and tap **Adopt**. The running node sends it the Wi-Fi network and password, and the
+cluster and its key if it's in one, over an encrypted radio link (ESP-NOW, the key agreed fresh for
+that one node). The new node restarts onto the network and, in a cluster, joins it. Only a node
+with no settings yet can be adopted, and adopting needs the admin password if one is set. A node
+that has a network or a cluster doesn't listen for adoption.
+
 ## 2. Join the production network (optional)
 
 On the setup page, under **Network**: tap **Scan**, pick the network, type its password and tap
@@ -215,6 +224,28 @@ The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted
 cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
 (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
 cluster's channel.
+
+**With no router at all.** A cluster member that can't find its Wi-Fi network opens the cluster's
+own access point, **AetherNode <cluster name>**, on the cluster's channel, and every member opens
+the same one, so a phone stays connected whichever node it's near. The password comes from the
+cluster's key: the Cluster panel shows it (**Show its password**), and it's the same on
+every member. The cluster link carries on over ESP-NOW either way, so the show keeps running. When
+the Wi-Fi comes back, each member joins it again.
+
+**The network panel.** The first chip in the top bar shows how this node is connected (Wi-Fi,
+Ethernet, own access point) and, in a cluster, how many nodes are on the link. It turns red when a
+node had a problem in the last 10 minutes. Tap it for every link: this node's Wi-Fi and signal,
+its access point and who's on it, the cluster link, and each member's network, signal, memory and
+last restart. **Lately** lists what happened and the likely cause:
+
+- a member that went quiet: still on the Wi-Fi (its radio isn't reaching this node), offline on
+  both (lost power, crashed or out of range), or it had no Wi-Fi already;
+- a member that came back: whether it restarted, and why (power on, power dip, crash, stuck), or
+  didn't restart and was just out of reach;
+- a member or this node losing or joining the Wi-Fi, and a crash (the report is on that node's
+  page).
+
+Members send their health in the cluster link's hello, so it works with no Wi-Fi.
 
 **The leader runs the show.** It works out every light's level (looks, cues, the programmer,
 effects, masters and any console) and tells the other members, so the whole cluster shows one look.

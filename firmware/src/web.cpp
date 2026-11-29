@@ -436,6 +436,27 @@ void buildStatus(JsonDocument &d) {
         o["version"] = m.version.counter;
         o["uptimeS"] = m.uptimeS;
         o["ageS"] = (now - m.lastSeenMs) / 1000;
+        if (m.health.known) {
+          // How it's doing (its own report, in its Hello)
+          static const char *const kLink[] = {"none", "wifi", "ethernet", "access-point"};
+          o["link"] = kLink[static_cast<int>(m.health.link)];
+          if (m.health.wifiRssi) o["rssi"] = m.health.wifiRssi;
+          o["heapKB"] = m.health.heapKB;
+          o["restart"] = diag::reasonText(m.health.resetReason);
+          if (m.health.crashes) o["crashes"] = m.health.crashes;
+        }
+      }
+    }
+    // What happened to the nodes lately, newest last
+    {
+      JsonArray ev = d["events"].to<JsonArray>();
+      const uint32_t now = millis();
+      for (const cluster_link::Event &e : cluster_link::events()) {
+        JsonObject o = ev.add<JsonObject>();
+        o["agoS"] = (now - e.atMs) / 1000;
+        if (e.at) o["at"] = e.at;
+        o["level"] = e.level;
+        o["text"] = e.text;
       }
     }
     JsonObject ap = d["aputure"].to<JsonObject>();

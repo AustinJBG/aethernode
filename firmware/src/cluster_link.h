@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "aether/adopt.h"
 #include "aether/cluster.h"
@@ -44,6 +45,18 @@ struct Hooks {
   // to refuse. Runs inside loop(): don't restart from it.
   std::function<bool(const adopt::Creds &c)> adopted;
   std::string board, firmware;  // for the beacon
+  // ---- node health ----
+  std::function<cluster::Health()> health;  // this node's, sent in each Hello
+  // Seconds since this node heard that node's Wi-Fi heartbeat (by its name), -1 = not heard
+  std::function<int(const std::string &name)> wifiAgeS;
+};
+
+// Something that happened to a node (this one or another member): what, and the likely cause
+struct Event {
+  uint32_t atMs = 0;
+  int64_t at = 0;  // wall clock (s), 0 = the clock wasn't set
+  uint8_t level = 0;  // 0 info, 1 warning, 2 problem
+  std::string text;
 };
 
 void begin(const Hooks &h);
@@ -78,6 +91,9 @@ bool liveState(cluster::ShowState &out);
 // Member: the leader's look for a light (before the masters), what the page edits from
 bool liveLook(uint8_t lightId, FixtureValues &out);
 uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
+
+// The last few events, oldest first
+const std::vector<Event> &events();
 
 // ---- adopting new nodes ----
 // This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted

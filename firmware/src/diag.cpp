@@ -104,23 +104,31 @@ std::string report(esp_reset_reason_t why) {
 
 }  // namespace
 
+const char *reasonText(int r) {
+  switch (static_cast<esp_reset_reason_t>(r)) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_EXT: return "reset button";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "stuck (watchdog)";
+    case ESP_RST_BROWNOUT: return "power dip";
+    case ESP_RST_DEEPSLEEP: return "wake";
+    default: return "unknown";
+  }
+}
+
+bool reasonIsCrash(int r) {
+  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+}
+
 void begin() {
   g_keptValid = g_kept.magic == kMagic;
   if (g_keptValid) g_atBoot = g_kept;
   const esp_reset_reason_t why = esp_reset_reason();
-  switch (why) {
-    case ESP_RST_POWERON: g_restart = "power on"; break;
-    case ESP_RST_EXT: g_restart = "reset button"; break;
-    case ESP_RST_SW: g_restart = "restart"; break;
-    case ESP_RST_PANIC: g_restart = "crash"; break;
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT: g_restart = "stuck (watchdog)"; break;
-    case ESP_RST_BROWNOUT: g_restart = "power dip"; break;
-    case ESP_RST_DEEPSLEEP: g_restart = "wake"; break;
-    default: g_restart = "unknown"; break;
-  }
-  g_crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  g_restart = reasonText(why);
+  g_crashed = reasonIsCrash(why);
   memset(&g_kept, 0, sizeof(g_kept));
   g_kept.magic = kMagic;
   heap_caps_register_failed_alloc_callback(onAllocFailed);

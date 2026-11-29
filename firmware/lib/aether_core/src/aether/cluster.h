@@ -109,6 +109,18 @@ class Radio {
   virtual bool send(const uint8_t *frame, size_t n) = 0;
 };
 
+// How a node is doing, in its Hello (after the name: older nodes ignore it)
+enum class Link : uint8_t { None = 0, Wifi = 1, Ethernet = 2, AccessPoint = 3 };
+struct Health {
+  bool known = false;  // the node sent one (0.18 and later)
+  Link link = Link::None;
+  int8_t wifiRssi = 0;    // its Wi-Fi signal (dBm), 0 = not on Wi-Fi
+  uint16_t heapKB = 0;    // free memory
+  uint8_t resetReason = 0;  // why it last started (esp_reset_reason)
+  uint16_t crashes = 0;
+};
+constexpr size_t kHealthBytes = 7;
+
 struct Member {
   uint64_t id = 0;
   std::string name;
@@ -121,6 +133,7 @@ struct Member {
   int rssi = 0;
   uint32_t lastSeenMs = 0;
   uint32_t bootMs = 0;  // when it started, on our clock (from its uptime)
+  Health health;
 };
 
 uint64_t macId(const uint8_t mac[6]);
@@ -136,6 +149,8 @@ class Core {
   void setSelf(uint64_t id, const std::string &name, uint8_t priority, uint16_t sidusAddr);
   // Where the others can reach this node's page and OSC (0 = not on a network)
   void setNet(uint32_t ip, uint16_t oscPort) { self_.ip = ip, self_.oscPort = oscPort; }
+  // How this node is doing, sent in each Hello
+  void setHealth(const Health &h) { self_.health = h, self_.health.known = true; }
   uint64_t selfId() const { return self_.id; }
   void setCounter(uint32_t c) { counter_ = c, ctlSeq_ = static_cast<uint16_t>(c); }  // a restart never reuses a sequence
   uint32_t counter() const { return counter_; }
