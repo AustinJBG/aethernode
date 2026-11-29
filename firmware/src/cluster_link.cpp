@@ -141,9 +141,7 @@ bool aliveNode(uint64_t id) { return id == g_selfId || std::as_const(*g_core).me
 
 uint64_t owner(const FixtureConfig &f) { return f.sentBy && aliveNode(f.sentBy) ? f.sentBy : g_core->leader(); }
 
-bool sameValues(const FixtureValues &a, const FixtureValues &b) {
-  return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
-}
+bool sameValues(const FixtureValues &a, const FixtureValues &b) { return a == b; }
 
 // Became the leader: carry on with the look the last leader had
 void takeOver(uint32_t now) {

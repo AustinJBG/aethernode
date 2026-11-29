@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "0.16.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Aputure white follows the White fader",
+          "detail": "On an Aputure light, White is now the white's own level, all the way down: before, White at 0 with no colour jumped to full white. Like any RGBW light, intensity with no colour and no white is now dark."
+        },
+        {
+          "type": "added",
+          "title": "Colour temperature and green/magenta for Aputure lights",
+          "detail": "Live has Colour temp (2000-10000 K) and Green / magenta (-10 to +10) faders when an Aputure light is selected. They're part of the light's values, so looks, cues, fades, the programmer and clusters keep them; blank means the light's own setting (Lights > kelvin). Companion: /api/fixture/{id} with kelvin= and gm=."
+        },
+        {
+          "type": "added",
+          "title": "7-channel DMX layout",
+          "detail": "Lights > DMX can now pick 5, 4, 1 or 7 channels for each light. 7 channels are intensity, red, green, blue, white, colour temperature (1-255 = 2000-10000 K, 0 = the light's own) and green/magenta (128 = none)."
+        },
+        {
+          "type": "changed",
+          "title": "Cluster link format 3",
+          "detail": "Light values now carry colour temperature and tint: update every member of a cluster to 0.16.0 together."
+        }
+      ]
+    },
+    {
       "version": "0.15.1",
       "stage": "InDev",
       "date": "2026-11-28",

@@ -51,9 +51,19 @@ static FixtureValues fv(uint8_t dim, uint8_t r, uint8_t g, uint8_t b, uint8_t w)
 static void test_render_off_and_white() {
   uint8_t p[10], want[10];
   TEST_ASSERT_FALSE(sidus::render(fv(0, 255, 0, 0, 0), 5600, false, p));
-  // a dimmer alone is white at full
-  TEST_ASSERT_TRUE(sidus::render(fv(255, 0, 0, 0, 0), 3200, false, p));
+  // a dimmer with no colour and no white is dark, like any RGBW light (it was full white)
+  TEST_ASSERT_FALSE(sidus::render(fv(255, 0, 0, 0, 0), 3200, false, p));
+  // W is the white's level: down to 1, and 0 is off (no jump to full)
+  TEST_ASSERT_TRUE(sidus::render(fv(255, 0, 0, 0, 255), 3200, false, p));
   sidus::cct(want, 3200, 1000);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(want, p, 10);
+  TEST_ASSERT_TRUE(sidus::render(fv(255, 0, 0, 0, 1), 3200, false, p));
+  sidus::cct(want, 3200, 4);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(want, p, 10);
+  TEST_ASSERT_FALSE(sidus::render(fv(255, 0, 0, 0, 0), 3200, false, p));
+  // and it scales with intensity
+  TEST_ASSERT_TRUE(sidus::render(fv(128, 0, 0, 0, 255), 3200, false, p));
+  sidus::cct(want, 3200, 502);
   TEST_ASSERT_EQUAL_HEX8_ARRAY(want, p, 10);
   // W at half with the dimmer at full: CCT at 50%
   TEST_ASSERT_TRUE(sidus::render(fv(255, 0, 0, 0, 128), 5600, false, p));
@@ -64,6 +74,32 @@ static void test_render_off_and_white() {
   TEST_ASSERT_EQUAL_HEX8(0x82, p[9]);
   TEST_ASSERT_TRUE(sidus::render(fv(255, 100, 100, 100, 0), 5600, true, p));
   TEST_ASSERT_EQUAL_HEX8(0x81, p[9]);
+}
+
+// The values' colour temperature and tint override the light's own kelvin
+static void test_render_ct_gm() {
+  uint8_t p[10], want[10];
+  FixtureValues v = fv(255, 0, 0, 0, 255);
+  v.ct = kelvinCt(3200);
+  TEST_ASSERT_TRUE(sidus::render(v, 5600, false, p));
+  sidus::cct(want, ctKelvin(v.ct), 1000);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(want, p, 10);
+  TEST_ASSERT_TRUE(ctKelvin(v.ct) >= 3170 && ctKelvin(v.ct) <= 3230);
+  v.gm = tintGm(-4);
+  TEST_ASSERT_TRUE(sidus::render(v, 5600, false, p));
+  sidus::cct(want, ctKelvin(v.ct), 1000, -4);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(want, p, 10);
+  // the ends and the conversions
+  TEST_ASSERT_EQUAL(0, ctKelvin(0));
+  TEST_ASSERT_EQUAL(2000, ctKelvin(1));
+  TEST_ASSERT_EQUAL(10000, ctKelvin(255));
+  TEST_ASSERT_EQUAL(1, kelvinCt(1500));
+  TEST_ASSERT_EQUAL(255, kelvinCt(20000));
+  TEST_ASSERT_EQUAL(0, kelvinCt(0));
+  for (int t = -10; t <= 10; t++) TEST_ASSERT_EQUAL(t, gmTint(tintGm(t)));
+  TEST_ASSERT_EQUAL(128, tintGm(0));
+  TEST_ASSERT_EQUAL(0, gmTint(0));
+  for (unsigned k = 2000; k <= 10000; k += 50) TEST_ASSERT_TRUE(ctKelvin(kelvinCt(k)) + 20u >= k && ctKelvin(kelvinCt(k)) <= k + 20u);
 }
 
 static void test_render_colour() {
@@ -308,6 +344,7 @@ int main() {
   RUN_TEST(test_checksum_and_fields);
   RUN_TEST(test_render_off_and_white);
   RUN_TEST(test_render_colour);
+  RUN_TEST(test_render_ct_gm);
   RUN_TEST(test_driver_powers_on_then_sends_state_twice);
   RUN_TEST(test_driver_newest_wins_and_unchanged_is_skipped);
   RUN_TEST(test_driver_off_and_round_robin);

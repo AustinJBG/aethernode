@@ -61,6 +61,7 @@ bool parsePersonality(const std::string &s, Personality &p) {
   if (s == "5ch") p = Personality::Ch5;
   else if (s == "4ch") p = Personality::Ch4;
   else if (s == "1ch") p = Personality::Ch1;
+  else if (s == "7ch") p = Personality::Ch7;
   else return false;
   return true;
 }
@@ -111,6 +112,7 @@ const char *personalityName(Personality p) {
   switch (p) {
     case Personality::Ch4: return "4ch";
     case Personality::Ch1: return "1ch";
+    case Personality::Ch7: return "7ch";
     default: return "5ch";
   }
 }
@@ -346,7 +348,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
       if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
       std::string pers = "5ch";
       if (!readField<const char *>(fo, "personality", pers, err)) return false;
-      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch or 1ch", false;
+      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch or 7ch", false;
       if (!readField<const char *>(fo, "name", f.name, err)) return false;
       // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
       // without them keeps them

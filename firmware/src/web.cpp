@@ -210,6 +210,10 @@ FixtureValues valuesFrom(const Params &p, uint8_t lightId, FixtureValues v) {
   if (p.has("g")) v.g = clamp255(p.num("g", 0));
   if (p.has("b")) v.b = clamp255(p.num("b", 0));
   if (p.has("w")) v.w = clamp255(p.num("w", 0));
+  // White's colour temperature (ct 0-255, or kelvin) and tint (gm -10..+10); 0 = the light's own
+  if (p.has("ct")) v.ct = clamp255(p.num("ct", 0));
+  if (p.has("kelvin")) v.ct = kelvinCt(static_cast<uint32_t>(std::max(0.0, p.num("kelvin", 0))));
+  if (p.has("gm")) v.gm = tintGm(static_cast<int>(std::lround(p.num("gm", 0))));
   return v;
 }
 
@@ -228,8 +232,9 @@ const char *kindName(SourceKind k) {
 }
 
 void addValues(JsonObject o, const char *key, const FixtureValues &v) {
+  // [dim, r, g, b, w, ct, gm] (ct and gm 0 = the light's own)
   JsonArray a = o[key].to<JsonArray>();
-  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w);
+  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w), a.add(v.ct), a.add(v.gm);
 }
 
 int pathLight() {
@@ -436,6 +441,7 @@ void buildStatus(JsonDocument &d) {
     for (uint8_t c : f.rgbWhite) tw.add(c);
     o["address"] = f.address;
     o["last"] = f.address + footprint(f.personality) - 1;
+    o["personality"] = personalityName(f.personality);
     const int i = patch.indexOfLight(f.lightId);
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
       const size_t k = static_cast<size_t>(i);

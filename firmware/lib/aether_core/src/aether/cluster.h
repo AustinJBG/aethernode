@@ -33,7 +33,7 @@
 namespace aether {
 namespace cluster {
 
-constexpr uint8_t kMagic0 = 0xAE, kMagic1 = 0x4E, kFormat = 2;
+constexpr uint8_t kMagic0 = 0xAE, kMagic1 = 0x4E, kFormat = 3;
 constexpr size_t kMaxFrame = 250;  // ESP-NOW
 constexpr size_t kHeader = 8, kTag = 8;
 constexpr size_t kMaxBody = kMaxFrame - kHeader - kTag;
@@ -48,7 +48,7 @@ constexpr uint32_t kSameBootMs = 10000;  // started within this of each other: t
 enum class Type : uint8_t { Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8 };
 constexpr size_t kMaxLists = 8;
 constexpr size_t kOutputHead = 2;  // flags, count
-constexpr size_t kOutputEntry = 6;  // light ID, dim, r, g, b, w
+constexpr size_t kOutputEntry = 8;  // light ID, dim, r, g, b, w, ct, gm
 constexpr size_t kMaxOutputEntries = (kMaxBody - kOutputHead) / kOutputEntry;
 constexpr size_t kInputHead = 8;   // tag, kind, priority, offset (2), total (2), name length
 constexpr size_t kInputName = 24;

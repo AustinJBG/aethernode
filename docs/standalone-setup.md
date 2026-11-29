@@ -49,9 +49,16 @@ sequence: see the bulb's manual).
 2. Keep it within a few metres of the node and tap **Lights > + Aputure light**. The node finds
    it, pairs it to its own network (not the Sidus app's) and sets it up, in up to about 30 seconds.
    The bulbs pause meanwhile.
-3. It's added as the next light, with 5 channels like a bulb. White (or equal red, green and blue)
-   goes out in CCT mode at the light's colour temperature, set in the K box next to **White from**;
-   a colour goes out in HSI mode.
+3. It's added as the next light, with 5 channels like a bulb. White goes out in CCT mode: the
+   White fader is its level (equal red, green and blue count as white too). A colour goes out in
+   HSI mode, with White paling it. Intensity with no colour and no white is dark, as on any RGBW
+   light.
+
+With an Aputure light selected, Live also has **Colour temp** (2000-10000 K) and **Green /
+magenta** (-10 to +10). Blank means the light's own setting: the K box next to **White from**,
+no tint. Looks, cues and fades keep them. From a console, pick **7 ch** in the light's DMX column:
+intensity, red, green, blue, white, colour temperature (1-255 = 2000-10000 K, 0 = the light's
+own) and green/magenta (128 = none). Companion: `/api/fixture/2?w=255&kelvin=3200&gm=-2`.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and

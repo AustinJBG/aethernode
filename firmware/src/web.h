@@ -5,7 +5,8 @@
 // Playback (SPEC "API for Companion"); values as query args (?dim=255&fade=2) or a JSON body:
 //   POST /api/scene/{id}/go?fade=2      recall a scene (fade in seconds; default the scene's)
 //   POST /api/cue/go, /api/cue/back     cue list GO / BACK; /api/cue/{n}/go jumps to cue n (1-based)
-//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade
+//   POST /api/fixture/{id|all}          dim, r, g, b, w (0-255, missing = unchanged), fade;
+//                                       kelvin (2000-10000, 0 = the light's own) or ct (0-255), gm (-10..10)
 //   POST /api/master?value=0.8          grand master 0-1;  POST /api/blackout?on=1
 //   POST /api/park/{id}                 dim, r, g, b, w;   POST /api/unpark/{id}
 //   POST /api/release                   clear all: programmer, looks, cues, effects and parks

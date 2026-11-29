@@ -9,7 +9,42 @@ namespace aether {
 struct FixtureValues {
   uint8_t dim = 0;
   uint8_t r = 0, g = 0, b = 0, w = 0;
+  // White's colour temperature and green/magenta tint, for lights that have them (Aputure).
+  // 0 = the light's own setting; ct 1-255 spans kCtMinK-kCtMaxK, gm 1-255 spans -10..+10
+  // (128 = none). See ctKelvin and gmTint.
+  uint8_t ct = 0, gm = 0;
+  bool operator==(const FixtureValues &o) const {
+    return dim == o.dim && r == o.r && g == o.g && b == o.b && w == o.w && ct == o.ct && gm == o.gm;
+  }
+  bool operator!=(const FixtureValues &o) const { return !(*this == o); }
 };
+
+constexpr uint16_t kCtMinK = 2000, kCtMaxK = 10000;
+// 0 = none (the light's own)
+inline uint16_t ctKelvin(uint8_t ct) {
+  return ct ? static_cast<uint16_t>(kCtMinK + (static_cast<uint32_t>(ct - 1) * (kCtMaxK - kCtMinK) + 127) / 254) : 0;
+}
+inline uint8_t kelvinCt(uint32_t k) {
+  if (!k) return 0;
+  k = k < kCtMinK ? kCtMinK : k > kCtMaxK ? kCtMaxK : k;
+  return static_cast<uint8_t>(1 + ((k - kCtMinK) * 254 + (kCtMaxK - kCtMinK) / 2) / (kCtMaxK - kCtMinK));
+}
+// -10..+10 (0 for none)
+inline int gmTint(uint8_t gm) {
+  if (!gm) return 0;
+  const int x = (static_cast<int>(gm) - 128) * 10;
+  return x >= 0 ? (x + 63) / 127 : -((-x + 63) / 127);
+}
+inline uint8_t tintGm(int t) {
+  t = t < -10 ? -10 : t > 10 ? 10 : t;
+  const int x = 128 + (t * 127 + (t >= 0 ? 5 : -5)) / 10;
+  return static_cast<uint8_t>(x < 1 ? 1 : x > 255 ? 255 : x);
+}
+// A fade of ct or gm: from or to "the light's own" (0) changes at once
+inline uint8_t fadeWhite(uint8_t a, uint8_t b, float t) {
+  if (!a || !b) return b;
+  return static_cast<uint8_t>(a + (static_cast<float>(b) - a) * t + 0.5f);
+}
 
 struct DriverStatus {
   const char *name = "";

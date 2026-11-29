@@ -50,6 +50,7 @@ std::string showToJson(const Show &show) {
     for (const SceneLight &l : s.lights) {
       JsonArray a = ls.add<JsonArray>();
       a.add(l.lightId), a.add(l.v.dim), a.add(l.v.r), a.add(l.v.g), a.add(l.v.b), a.add(l.v.w);
+      if (l.v.ct || l.v.gm) a.add(l.v.ct), a.add(l.v.gm);  // only lights that use them
     }
   }
   static const char *const kDo[] = {"look", "go", "cue", "release"};
@@ -122,9 +123,10 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
         if (!ls.is<JsonArrayConst>()) return err = "scene lights must be a list", false;
         for (JsonVariantConst le : ls.as<JsonArrayConst>()) {
           JsonArrayConst a = le.as<JsonArrayConst>();
-          if (a.isNull() || a.size() != 6) return err = "each scene light is [id, dim, r, g, b, w]", false;
-          long v[6];
-          for (size_t i = 0; i < 6; i++) {
+          if (a.isNull() || (a.size() != 6 && a.size() != 8))
+            return err = "each scene light is [id, dim, r, g, b, w] or [id, dim, r, g, b, w, ct, gm]", false;
+          long v[8] = {0};
+          for (size_t i = 0; i < a.size(); i++) {
             if (!a[i].is<long>()) return err = "scene light values must be numbers", false;
             v[i] = a[i].as<long>();
             if (v[i] < (i == 0 ? 1 : 0) || v[i] > 255) return err = "scene light values must be 0-255 (id 1-255)", false;
@@ -135,6 +137,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
             if (x.lightId == l.lightId) return err = "a light is listed twice in a scene", false;
           l.v.dim = static_cast<uint8_t>(v[1]), l.v.r = static_cast<uint8_t>(v[2]), l.v.g = static_cast<uint8_t>(v[3]);
           l.v.b = static_cast<uint8_t>(v[4]), l.v.w = static_cast<uint8_t>(v[5]);
+          l.v.ct = static_cast<uint8_t>(v[6]), l.v.gm = static_cast<uint8_t>(v[7]);
           s.lights.push_back(l);
         }
       }
@@ -577,6 +580,8 @@ void Playback::tick() {
       s.cur.g = lerp8(s.from.g, to.g, t);
       s.cur.b = lerp8(s.from.b, to.b, t);
       s.cur.w = lerp8(s.from.w, to.w, t);
+      s.cur.ct = fadeWhite(s.from.ct, to.ct, t);
+      s.cur.gm = fadeWhite(s.from.gm, to.gm, t);
       return false;
     }
     s.cur = to;

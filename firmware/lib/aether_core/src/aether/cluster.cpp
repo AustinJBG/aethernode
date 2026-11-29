@@ -160,6 +160,7 @@ bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
   for (size_t i = 0; i < n; i++) {
     uint8_t *e = b + kOutputHead + i * kOutputEntry;
     e[0] = v[i].lightId, e[1] = v[i].v.dim, e[2] = v[i].v.r, e[3] = v[i].v.g, e[4] = v[i].v.b, e[5] = v[i].v.w;
+    e[6] = v[i].v.ct, e[7] = v[i].v.gm;
   }
   return sendFrame(Type::Output, b, kOutputHead + n * kOutputEntry);
 }
@@ -271,6 +272,7 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
           const uint8_t *e = body + kOutputHead + i * kOutputEntry;
           v[i].lightId = e[0];
           v[i].v.dim = e[1], v[i].v.r = e[2], v[i].v.g = e[3], v[i].v.b = e[4], v[i].v.w = e[5];
+          v[i].v.ct = e[6], v[i].v.gm = e[7];
         }
         onOutput(from == leader(), body[0] & 1, v, cnt);
       }

@@ -15,9 +15,7 @@ constexpr uint32_t kIdentifyHalfMs = 250;  // identify flashes on 250 ms, off 25
 
 namespace {
 
-bool sameValues(const FixtureValues &a, const FixtureValues &b) {
-  return a.dim == b.dim && a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
-}
+bool sameValues(const FixtureValues &a, const FixtureValues &b) { return a == b; }
 
 uint16_t firmwareNumber() {
   // "0.1.0" -> 0x0100 (major.minor in the two bytes Art-Net has)

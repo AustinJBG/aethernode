@@ -450,8 +450,32 @@ void test_programmer_over_looks_clear_edit_update() {
   TEST_ASSERT_FALSE(r.pb.editScene(99));
 }
 
+// A look's colour temperature and tint survive the show JSON; older 6-value lights still load
+static void test_show_json_ct_gm() {
+  Show s;
+  Scene sc;
+  sc.id = 1;
+  sc.name = "warm";
+  SceneLight a, b;
+  a.lightId = 1, a.v.dim = 200, a.v.w = 255, a.v.ct = 40, a.v.gm = 100;
+  b.lightId = 2, b.v.dim = 10, b.v.r = 255;
+  sc.lights.push_back(a);
+  sc.lights.push_back(b);
+  s.scenes.push_back(sc);
+  const std::string j = showToJson(s);
+  TEST_ASSERT_TRUE(j.find("[1,200,0,0,0,255,40,100]") != std::string::npos);
+  TEST_ASSERT_TRUE(j.find("[2,10,255,0,0,0]") != std::string::npos);
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(j, back, err), err.c_str());
+  TEST_ASSERT_TRUE(back.scenes[0].lights[0].v == a.v);
+  TEST_ASSERT_TRUE(back.scenes[0].lights[1].v == b.v);
+  TEST_ASSERT_FALSE(showFromJson("{\"scenes\":[{\"id\":1,\"lights\":[[1,2,3,4,5,6,7]]}]}", back, err));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_show_json_ct_gm);
   RUN_TEST(test_show_json_round_trip_and_checks);
   RUN_TEST(test_live_value_drives_light);
   RUN_TEST(test_scene_fades);
