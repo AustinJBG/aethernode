@@ -525,7 +525,7 @@ void buildStatus(JsonDocument &d) {
       o["control"] = held ? "" : kindName(m.controllerKind(k));
       if (!held) o["source"] = m.controller(k);
       FixtureValues lv0;
-      addValues(o, "out", cluster_link::liveValue(f.lightId, lv0) ? lv0 : m.output(k));  // what the light gets, after master
+      addValues(o, "out", cluster_link::liveValue(f.lightId, lv0) ? lv0 : g_ctx.node->output(k));  // what the light gets, after master
       if (const uint64_t ow = cluster_link::ownerOf(f.lightId)) {
         char oid[16];
         snprintf(oid, sizeof(oid), "%012llx", (unsigned long long)ow);

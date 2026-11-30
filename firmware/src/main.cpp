@@ -673,15 +673,15 @@ void setup() {
 }
 
 // Battery lights (Aputure): each one this node sends to is asked for its battery about once a
-// minute. Asking takes the radio for up to about a second, so it waits for a quiet moment (nothing
-// being sent for 2 s), and goes anyway after 5 minutes without one.
+// minute. Asking takes the radio for most of a second, so it only goes when the lights are still
+// (nothing sent for 2 s) and no bulbs are pairing: a show that never rests isn't interrupted.
 static void batteryLoop(uint32_t now) {
   static uint32_t lastAsk = 0, busySince = 0, quietSince = 0;
   static size_t next = 0;
-  const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir();
+  const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir() && !g_pairing.scanning();
   if (!quiet) quietSince = now;
   if (now - lastAsk < 60000u || !sidus_mesh::keysLoaded() || sidus_mesh::busy()) return;
-  if (now - quietSince < 2000u && now - lastAsk < 5 * 60000u) return;
+  if (now - quietSince < 2000u) return;
   (void)busySince;
   const size_t n = g_cfg.fixtures.size();
   for (size_t k = 0; k < n; k++) {

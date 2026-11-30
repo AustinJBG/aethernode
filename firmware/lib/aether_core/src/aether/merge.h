@@ -94,6 +94,9 @@ class Merger {
   const FixtureValues &output(size_t fixture) const { return out_[fixture].finalV; }
   // The merge result before grand master and blackout (what a scene records)
   const FixtureValues &merged(size_t fixture) const { return out_[fixture].merged; }
+  // A look for this fixture with what goes over it: its effects (not over park or identify),
+  // submaster, grand master and blackout. output() is finish(merged()).
+  FixtureValues finish(size_t fixture, FixtureValues look, uint32_t now) const;
   // Name of the source controlling a fixture ("" = holding last look)
   const char *controller(size_t fixture) const;
   SourceKind controllerKind(size_t fixture) const;

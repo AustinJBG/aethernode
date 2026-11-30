@@ -742,6 +742,69 @@ static void test_sleep_counts() {
   TEST_ASSERT_EQUAL(2, drv.sleeps.size());
 }
 
+// The speed slows the look, not what goes over it: blackout and the grand master act at once,
+// and a member sends the leader's values (already glided) as they come
+static void test_speed_masters_at_once() {
+  NodeRig r;
+  r.cfg.fixtures[0].speed = 10;
+  r.node.applyConfig(r.cfg);
+  FixtureValues full;
+  full.dim = 255, full.w = 255;
+  r.node.park(1, full);
+  r.run(12000);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  r.node.merger().setBlackout(true);
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  r.node.merger().setBlackout(false);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  r.node.merger().setGrandMaster(128);
+  r.run(20);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+  r.node.merger().setGrandMaster(255);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.node.output(0).dim);
+  r.node.setRemote(true);
+  FixtureValues half;
+  half.dim = 128, half.w = 255;
+  r.node.setRemoteValue(1, half);
+  r.run(20);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+}
+
+// Sleep on its own: the light glides to 0 at its speed, then sleeps; a new look first calls it off
+static void test_sleep_glides_down() {
+  NodeRig r;
+  r.cfg.fixtures[0].speed = 10;
+  r.node.applyConfig(r.cfg);
+  FixtureValues full;
+  full.dim = 255, full.w = 255;
+  r.node.park(1, full);
+  r.run(12000);
+  r.node.sleep(1);
+  r.run(3000);
+  TEST_ASSERT_EQUAL(0, r.drv.sleeps.size());
+  TEST_ASSERT_TRUE(r.drv.last(1)->dim > 150 && r.drv.last(1)->dim < 255);
+  r.run(9000);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(1, r.drv.sleeps.size());
+  r.run(2000);  // held at 0 while its look is the same
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  FixtureValues half;
+  half.dim = 128, half.w = 255;
+  r.node.park(1, half);  // wakes it
+  r.run(8000);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+  // called off: a new lit look before it reaches 0
+  r.node.sleep(1);
+  r.run(2000);
+  r.node.park(1, full);
+  r.run(15000);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(1, r.drv.sleeps.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
@@ -770,5 +833,7 @@ int main(int, char **) {
   RUN_TEST(test_sleep_counts);
   RUN_TEST(test_speed_steps);
   RUN_TEST(test_speed_colour);
+  RUN_TEST(test_speed_masters_at_once);
+  RUN_TEST(test_sleep_glides_down);
   return UNITY_END();
 }

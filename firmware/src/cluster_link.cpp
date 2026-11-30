@@ -256,7 +256,7 @@ void leaderSend(uint32_t now) {
   for (const FixtureConfig &f : g_h.cfg->fixtures) {
     const int i = patch.indexOfLight(f.lightId);
     if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
-    const FixtureValues &v = m.output(static_cast<size_t>(i));
+    const FixtureValues &v = node.output(static_cast<size_t>(i));  // glided, then masters
     // A new fire count goes in this send and the next two, so a lost frame doesn't lose it
     const uint8_t fc = node.fireCount(f.lightId);
     if (fc != g_fireSent[f.lightId]) g_fireSent[f.lightId] = fc, g_fireRepeat[f.lightId] = 3;

@@ -371,8 +371,8 @@ void giveAir() {
   const uint8_t off[2] = {0, 0};
   hci::command(hci::kLeSetScanEnable, off, 2);
   g_adv->stop();
+  g_wantAir = false;  // first: the loop mustn't take the radio back for us in between
   g_haveAir = false;
-  g_wantAir = false;
 }
 
 void airSend(uint8_t adType, const uint8_t *d, size_t n, uint32_t ms = 70) {
@@ -1201,9 +1201,9 @@ void readBattery(uint16_t addr) {
   acc[0] = sidus::kOpcode;
   sidus::batteryAsk(acc + 1);
   const uint8_t op[1] = {sidus::kOpcode};
-  for (int tries = 0; tries < 2; tries++) {
+  {  // one try: the next is a minute away, and the radio is the lights'
     sendAccess(addr, nullptr, acc, sizeof(acc));
-    const uint32_t until = millis() + 600;
+    const uint32_t until = millis() + 500;
     while (static_cast<int32_t>(until - millis()) > 0) {
       Access a;
       if (!await(op, 1, a, static_cast<uint32_t>(until - millis()))) break;

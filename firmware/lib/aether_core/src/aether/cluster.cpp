@@ -126,7 +126,7 @@ bool Core::sendFrame(Type t, const uint8_t *body, size_t n) {
 constexpr size_t kHelloHead = 30;
 
 void Core::sendHello() {
-  uint8_t b[kHelloHead + 32 + kHealthBytes];
+  uint8_t b[kHelloHead + 32 + kHealthBytes + 1 + 4 * kMaxBatteries];
   put48(b, self_.id);
   b[6] = self_.priority;
   put16(b + 7, self_.sidusAddr);

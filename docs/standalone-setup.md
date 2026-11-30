@@ -136,7 +136,8 @@ From a console, pick **9 ch**: the 7 channels, then the effect (0-9 none, then 1
 
 **0 and Sleep.** At 0 an Aputure light stays on, dark: coming back from off it would jump, so
 it's never powered down by a fader. **Sleep** in the Effect row powers it down: it dims to 0
-first, and any level wakes it. Companion: `/api/sleep/2`.
+at its speed first, and stays there until a new look; a new level before it gets there calls the
+sleep off, and one after wakes it. Companion: `/api/sleep/2`.
 
 Next to the K box, one setting per light:
 
@@ -152,13 +153,15 @@ about 10 changes a second; an Aputure light takes about 15 messages a second; th
 full in about 7 seconds); higher is quicker in bigger steps; 0 sends each level as it's set. Check
 several lights (or **Bulbs** / **Aputure** to check a type) and **Set checked** to give them one
 speed. It limits cue fades too: a fade quicker than the speed takes as long as the speed needs.
-From dark only the intensity comes up, in the new colour; to dark only it goes down. Effects and
-Identify's flash aren't slowed.
+From dark only the intensity comes up, in the new colour; to dark only it goes down. Effects,
+Identify's flash, Blackout and the masters aren't slowed: they act on the glided look at once.
 
 **Battery.** A battery Aputure light (the MC Pro) shows its charge on its Live card and in the
 Lights table: the plug when it's on cable power, the battery and the time it says it has left when
-it isn't. The node that sends to the light asks it about once a minute, at a quiet moment (asking
-takes the radio for up to a second), and the others in a cluster get it from that node. The light
+it isn't. The node that sends to the light asks it about once a minute, only when the lights are still
+(nothing sent for 2 seconds, no bulbs pairing: asking takes the radio for half a second), and the
+others in a cluster get it from that node. During a show that never rests the reading can get old;
+after 5 minutes it's no longer shown. The light
 doesn't say whether it's charging, only that it's on cable power.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The

@@ -91,7 +91,15 @@ class NodeCore {
   void fire(uint8_t lightId);
   // Put a light to sleep (Aputure: powered down, after dimming to 0). It goes as a fire does: the
   // count's top bit says it's a sleep.
+  // It holds the light at 0 (gliding there at its speed) until a new look for it, and powers it
+  // down once it's there.
   void sleep(uint8_t lightId);
+  // What goes to a light (patch position): its look glided at its speed, then its effects,
+  // submaster, grand master and blackout, which act at once. A leader sends these to the members.
+  const FixtureValues &output(size_t fixture) const {
+    static const FixtureValues none;
+    return fixture < out_.size() ? out_[fixture] : none;
+  }
   // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep. A sleep waits for the
   // light to reach 0 (it steps down at its speed); raising it first cancels it.
   uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }
@@ -170,8 +178,11 @@ class NodeCore {
     uint8_t k = 0, steps = 0;            // steps done, of
     uint16_t stepMs = 0;                 // when its last step was due (low 16 bits of the clock)
     bool moving = false;
+    bool hold = false;                   // asleep: held at 0 until its look changes
+    FixtureValues sleepLook;             // the look when it was put to sleep
   };
   std::vector<Pace> pace_;
+  std::vector<FixtureValues> out_;  // per patch position: what goes to the light
   FixtureValues paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
   void push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
   bool fireAny_ = false;

@@ -605,6 +605,21 @@ static void test_health_in_hello() {
   TEST_ASSERT_TRUE(m->health.batteries[1].cable);
   TEST_ASSERT_EQUAL(100, m->health.batteries[1].pct);
   TEST_ASSERT_EQUAL(52, m->health.heapKB);  // and the rest as it was
+  // As many as fit (8): the Hello has room for them all
+  h.batteries.clear();
+  for (uint8_t i = 0; i < 10; i++) {
+    LightBattery l;
+    l.light = static_cast<uint8_t>(i + 1), l.pct = static_cast<uint8_t>(50 + i), l.minutes = static_cast<uint16_t>(400 + i);
+    h.batteries.push_back(l);
+  }
+  a.core.setHealth(h);
+  a.core.helloNow();
+  run(clock, air, 50);
+  m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_EQUAL(kMaxBatteries, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(8, m->health.batteries[7].light);
+  TEST_ASSERT_EQUAL(57, m->health.batteries[7].pct);
+  TEST_ASSERT_EQUAL(407, m->health.batteries[7].minutes);
   // b sends none (like an older node): still a member, health unknown
   const Member *mb = std::as_const(a.core).member(b.id());
   TEST_ASSERT_NOT_NULL(mb);

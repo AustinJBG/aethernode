@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.11",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Blackout, the masters and effects act at once",
+          "detail": "The speed slowed everything sent to a light, so Blackout faded out over seconds, the grand master and submasters crawled, and the node's own effects were smeared. Now only the look glides; effects, submasters, the grand master and Blackout go over it at once. A leader sends members the finished values, so they no longer slow them a second time."
+        },
+        {
+          "type": "fixed",
+          "title": "Sleep on its own dims the light to 0",
+          "detail": "Sleep only went once the light was already at 0, so Sleep from Companion on a lit light never happened, and a later dim to 0 put it to sleep by surprise. Sleep now takes the light to 0 at its speed itself, then powers it down; it stays at 0 until a new look, and a new level before it gets there calls the sleep off."
+        },
+        {
+          "type": "fixed",
+          "title": "Battery readings no longer pause the lights",
+          "detail": "Asking a light for its battery takes the radio, and after 5 minutes without a quiet moment it went anyway, freezing a running show for up to a second. It now only asks when the lights have been still for 2 seconds and no bulbs are pairing, and tries once for half a second. A full cluster Hello with 8 battery lights no longer overruns its buffer."
+        }
+      ]
+    },
+    {
       "version": "0.19.10",
       "stage": "InDev",
       "date": "2026-11-29",
