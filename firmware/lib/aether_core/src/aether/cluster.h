@@ -120,7 +120,7 @@ class Radio {
 
 // How a node is doing, in its Hello (after the name: older nodes ignore it)
 enum class Link : uint8_t { None = 0, Wifi = 1, Ethernet = 2, AccessPoint = 3 };
-// A battery light's last reading, by the node that reads it (after the health, 0.19.11)
+// A battery light's last reading, by the node that reads it (after the health, 0.19.10)
 struct LightBattery {
   uint8_t light = 0, pct = 0;
   bool cable = false;
