@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.10",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Colours glide at the light's speed too",
+          "detail": "The speed only slowed intensity, so colour changes still jumped. Now the whole light glides: intensity, red, green, blue, white, colour temperature and tint move together, the one that changes most stepping 1% at a time, so red to blue passes through purple. From dark only the intensity comes up, in the new colour; to dark only it goes down."
+        }
+      ]
+    },
+    {
       "version": "0.19.9",
       "stage": "InDev",
       "date": "2026-11-29",

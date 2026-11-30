@@ -682,6 +682,41 @@ static void test_speed_steps() {
   TEST_ASSERT_FALSE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1,"speed":150}]})", r.cfg, err));
 }
 
+// Colour glides too, all channels together: red to blue at 10%/s passes through purple, each
+// step at most 1% on any channel; from dark only the intensity comes up, in the new colour
+static void test_speed_colour() {
+  NodeRig r;
+  r.cfg.fixtures[0].speed = 10;
+  r.node.applyConfig(r.cfg);
+  FixtureValues red, blue;
+  red.dim = 255, red.r = 255;
+  blue.dim = 255, blue.b = 255;
+  r.node.park(1, red);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);  // from dark: red at once, the intensity comes up
+  TEST_ASSERT_TRUE(r.drv.last(1)->dim <= 6);
+  r.run(12000);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+  const size_t n = r.drv.sets.size();
+  r.node.park(1, blue);
+  r.run(5000);
+  const FixtureValues mid = *r.drv.last(1);
+  TEST_ASSERT_TRUE(mid.r >= 115 && mid.r <= 140);
+  TEST_ASSERT_TRUE(mid.b >= 115 && mid.b <= 140);
+  TEST_ASSERT_EQUAL(255, mid.dim);
+  r.run(7000);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  int pr = 255, pb = 0;
+  for (size_t k = n; k < r.drv.sets.size(); k++) {
+    if (r.drv.sets[k].first != 1) continue;
+    const FixtureValues &e = r.drv.sets[k].second;
+    TEST_ASSERT_TRUE(e.r <= pr && pr - e.r <= 3);
+    TEST_ASSERT_TRUE(e.b >= pb && e.b - pb <= 3);
+    pr = e.r, pb = e.b;
+  }
+}
+
 // Sleep goes as a fire does, its count's top bit set: here the driver sleeps; a member sleeps
 // on a count with it, fires on one without
 static void test_sleep_counts() {
@@ -734,5 +769,6 @@ int main(int, char **) {
   RUN_TEST(test_fire_counts);
   RUN_TEST(test_sleep_counts);
   RUN_TEST(test_speed_steps);
+  RUN_TEST(test_speed_colour);
   return UNITY_END();
 }

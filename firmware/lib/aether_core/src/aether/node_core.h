@@ -104,8 +104,9 @@ class NodeCore {
   // sent here gets its value at once.
   void setSends(uint8_t lightId, bool on);
   bool sends(uint8_t lightId) const { return !noSend_[lightId]; }
-  // The fastest a light's intensity moves, % a second in 1% steps (0 = as set): a fader or fade
-  // faster than that is followed at this speed. From its config, or its type's default.
+  // The fastest a light moves, % a second in 1% steps (0 = as set): a fader or fade faster than
+  // that is followed at this speed, intensity and colour together (the channel that moves most
+  // steps 1% at a time). From its config, or its type's default.
   uint8_t speed(uint8_t lightId) const { return speed_[lightId]; }
 
   // Receiving any network data for our universe within the last `withinMs`
@@ -161,11 +162,16 @@ class NodeCore {
   uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
   uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
   uint32_t sleepWait_[8] = {0};  // to sleep once it's at 0
-  // Speed: what's sent steps toward the value in 1% steps
+  // Speed: what's sent glides from where it was toward the value, in 1% steps (per patch entry)
   uint8_t speed_[256] = {0};
-  uint8_t shown_[256] = {0};      // the intensity sent, %
-  uint16_t stepMs_[256] = {0};    // when its last step was due (low 16 bits of the clock)
-  uint32_t moving_[8] = {0};      // stepping
+  uint8_t shown_[256] = {0};  // the intensity sent, % (a sleep waits for 0)
+  struct Pace {
+    FixtureValues from, to, mixTo, out;  // the glide's ends (mixTo: to, with from's colour when dark)
+    uint8_t k = 0, steps = 0;            // steps done, of
+    uint16_t stepMs = 0;                 // when its last step was due (low 16 bits of the clock)
+    bool moving = false;
+  };
+  std::vector<Pace> pace_;
   FixtureValues paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
   void push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
   bool fireAny_ = false;

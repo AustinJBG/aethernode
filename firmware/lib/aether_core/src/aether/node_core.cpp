@@ -43,8 +43,10 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
   sacnOn_ = cfg.sacn;
   artnetOn_ = cfg.artnet;
 
+  const std::vector<Pace> oldPace = pace_;
   pushed_.assign(patch_.size(), FixtureValues());
   everPushed_.assign(patch_.size(), false);
+  pace_.assign(patch_.size(), Pace());
   waitForSource_.assign(patch_.size(), true);
   identifyUntil_.assign(patch_.size(), 0);
   identifyStart_.assign(patch_.size(), 0);
@@ -55,6 +57,7 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
       if (oldIds[j] == patch_[i].lightId && j < oldPushed.size()) {
         pushed_[i] = oldPushed[j];
         everPushed_[i] = oldEver[j];
+        if (j < oldPace.size()) pace_[i] = oldPace[j];
       }
   for (uint8_t &s : speed_) s = 0;
   for (const FixtureConfig &f : cfg.fixtures)
@@ -404,37 +407,65 @@ void NodeCore::push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t 
   everPushed_[i] = true;
 }
 
+namespace {
+bool dark(const FixtureValues &v) { return !v.dim || (!v.r && !v.g && !v.b && !v.w); }
+// 1% steps from a to b for one channel
+int stepsOf(uint8_t a, uint8_t b) { return ((a > b ? a - b : b - a) * 100 + 254) / 255; }
+uint8_t mixOf(uint8_t a, uint8_t b, int k, int n) {
+  return static_cast<uint8_t>(a + ((static_cast<int>(b) - a) * k + (b >= a ? n / 2 : -n / 2)) / n);
+}
+}  // namespace
+
 FixtureValues NodeCore::paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now) {
-  const uint8_t target = static_cast<uint8_t>((v.dim * 100u + 254u) / 255u);  // up: the faintest is 1%
-  uint8_t &sh = shown_[lightId];
+  Pace &p = pace_[i];
   const uint8_t sp = speed_[lightId];
-  // As set: no speed, an effect (sent again it starts over), a flash to find the light
-  // (After a restart it starts from 0, so the first value comes up at its speed too.)
-  const bool asSet = !sp || v.fxEffect() || (i < identifyUntil_.size() && identifyUntil_[i]) ||
-                     (blinkUntil_ && blinkFixture_ == i);
-  if (asSet || sh == target) {
-    sh = target;
-    setBit(moving_, lightId, false);
+  auto settle = [&]() {
+    p.from = p.to = p.mixTo = p.out = v;
+    p.moving = false;
+    shown_[lightId] = dark(v) ? 0 : static_cast<uint8_t>((v.dim * 100u + 254u) / 255u);
     return v;
-  }
-  if (target > sh) setBit(sleepWait_, lightId, false);  // raised: no sleep
+  };
+  // As set: no speed, an effect (sent again it starts over), a flash to find the light.
+  // (After a restart it starts from dark, so the first value comes up at its speed too.)
+  if (!sp || v.fxEffect() || (i < identifyUntil_.size() && identifyUntil_[i]) || (blinkUntil_ && blinkFixture_ == i))
+    return settle();
   const uint16_t per = static_cast<uint16_t>(1000u / sp);
   const uint16_t t = static_cast<uint16_t>(now);
-  if (!bitOf(moving_, lightId)) setBit(moving_, lightId, true), stepMs_[lightId] = static_cast<uint16_t>(t - per);
-  const uint16_t gone = static_cast<uint16_t>(t - stepMs_[lightId]);
+  if (!(v == p.to)) {  // a new value: glide there from where it is
+    p.from = p.out;
+    p.to = p.mixTo = v;
+    // From dark only the intensity comes up (in the new colour); to dark only it goes down
+    if (dark(p.from) && dark(v)) return settle();  // nothing to see
+    if (dark(p.from)) p.from = v, p.from.dim = 0;
+    else if (dark(v)) p.mixTo = p.from, p.mixTo.dim = 0;
+    // Colour temperature and tint 0 mean "the light's own": no glide to or from them
+    if (!p.from.ct || !p.mixTo.ct) p.from.ct = p.mixTo.ct;
+    if (!p.from.gm || !p.mixTo.gm) p.from.gm = p.mixTo.gm;
+    const FixtureValues &a = p.from, &b = p.mixTo;
+    int n = std::max({stepsOf(a.dim, b.dim), stepsOf(a.r, b.r), stepsOf(a.g, b.g), stepsOf(a.b, b.b),
+                      stepsOf(a.w, b.w), stepsOf(a.ct, b.ct), stepsOf(a.gm, b.gm)});
+    p.steps = static_cast<uint8_t>(n > 100 ? 100 : n);
+    p.k = 0;
+    if (!p.moving) p.moving = true, p.stepMs = static_cast<uint16_t>(t - per);  // its first step at once
+    if (v.dim > p.out.dim) setBit(sleepWait_, lightId, false);  // raised: no sleep
+  }
+  if (!p.moving) return p.out;
+  if (!p.steps) return settle();
+  const uint16_t gone = static_cast<uint16_t>(t - p.stepMs);
   if (gone >= per) {
     const int n = gone / per;
-    stepMs_[lightId] = static_cast<uint16_t>(stepMs_[lightId] + n * per);
-    const int d = static_cast<int>(target) - sh;
-    const int m = std::min(n, d < 0 ? -d : d);
-    sh = static_cast<uint8_t>(sh + (d < 0 ? -m : m));
+    p.stepMs = static_cast<uint16_t>(p.stepMs + n * per);
+    p.k = static_cast<uint8_t>(std::min(p.k + n, static_cast<int>(p.steps)));
   }
-  if (sh == target) {
-    setBit(moving_, lightId, false);
-    return v;
-  }
-  FixtureValues o = v;
-  o.dim = static_cast<uint8_t>((sh * 255u + 50u) / 100u);
+  if (p.k >= p.steps) return settle();
+  const FixtureValues &a = p.from, &b = p.mixTo;
+  FixtureValues o = v;  // the effect byte as set
+  o.dim = mixOf(a.dim, b.dim, p.k, p.steps);
+  o.r = mixOf(a.r, b.r, p.k, p.steps), o.g = mixOf(a.g, b.g, p.k, p.steps), o.b = mixOf(a.b, b.b, p.k, p.steps);
+  o.w = mixOf(a.w, b.w, p.k, p.steps);
+  o.ct = mixOf(a.ct, b.ct, p.k, p.steps), o.gm = mixOf(a.gm, b.gm, p.k, p.steps);
+  p.out = o;
+  shown_[lightId] = static_cast<uint8_t>((o.dim * 100u + 254u) / 255u);
   return o;
 }
 
