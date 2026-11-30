@@ -380,7 +380,7 @@ void loop(uint32_t nowMs) {
   start(false, true, "");
 }
 
-void addRoutes(WebServer &server, std::function<bool()> allowed, std::function<void()> cors) {
+void addRoutes(WebServer &server, std::function<bool(bool)> allowed, std::function<void()> cors) {
   WebServer *s = &server;
   // CORS headers go first, so another node's page can read a 401 too (Install on every member)
   auto reply = [s](int code, const std::string &error) {
@@ -399,13 +399,13 @@ void addRoutes(WebServer &server, std::function<bool()> allowed, std::function<v
   });
   server.on("/api/ota/check", HTTP_POST, [allowed, cors, reply] {
     cors();
-    if (!allowed()) return;
+    if (!allowed(false)) return;
     const std::string e = start(false, false, "");
     reply(e.empty() ? 200 : 409, e);
   });
   server.on("/api/ota/install", HTTP_POST, [s, allowed, cors, reply] {
     cors();
-    if (!allowed()) return;
+    if (!allowed(true)) return;
     const std::string e = start(true, false, s->arg("version").c_str());
     reply(e.empty() ? 200 : 409, e);
   });

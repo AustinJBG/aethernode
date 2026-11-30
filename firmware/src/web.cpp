@@ -16,6 +16,7 @@
 #include <cmath>
 #include <string>
 
+#include "aether/access.h"
 #include "aether/osc.h"
 #include "aether/version.h"
 #include "aether/web_guard.h"
@@ -186,31 +187,54 @@ void sendOk(bool restart = false) {
   sendJson(200, d);
 }
 
-// Every change needs the admin password or the API token, if a password is set
-bool credentialsOk() {
+// ---- who may do what (the rules are in aether/access.h) -----------------------------------------
+
+using access::Level;
+
+bool tokenOk() {
   const NodeConfig &c = *g_ctx.cfg;
-  if (c.adminPass.empty()) return true;
-  if (!c.apiToken.empty()) {
-    if (reqArg("token") == c.apiToken.c_str()) return true;
-    if (g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str())) return true;
+  if (c.apiToken.empty()) return false;
+  return reqArg("token") == c.apiToken.c_str() || g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str());
+}
+
+// The verdict on this request, without answering it. badOrigin: it came from another site's page.
+access::Verdict verdict(Level need, bool crossNode, bool &badOrigin) {
+  const NodeConfig &c = *g_ctx.cfg;
+  badOrigin = !access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), crossNode);
+  access::Who w;
+  w.passwordSet = !c.adminPass.empty();
+  w.adminOk = w.passwordSet && g_server.authenticate("admin", c.adminPass.c_str());
+  w.tokenOk = tokenOk();
+  // The node's own access point: whoever is on it has its password (or is standing next to it)
+  w.ownAp = g_ctx.net->apOn() && g_server.client().localIP() == WiFi.softAPIP();
+  return access::decide(need, w);
+}
+
+constexpr const char *kLockedMsg =
+    "Locked until an admin password is set (Setup > Security). On a node with no password, firmware, backups, resets, "
+    "the cluster and the API token can only be changed over the node's own access point.";
+
+// True if the request may go ahead; otherwise it has been answered. crossNode: a route another
+// node's page calls (Update all, Locate, adding a node to a cluster).
+bool allow(Level need, bool crossNode = false) {
+  if (g_control) {
+    // Passed on by a member (which checked its own login): the show's controls, nothing else
+    if (need == Level::Control) return true;
+    g_control->code = 403;
+    return false;
   }
-  return g_server.authenticate("admin", c.adminPass.c_str());
-}
-
-bool authorised() {
-  if (g_control) return true;  // the member checked its own password; the link is the cluster's key
-  if (credentialsOk()) return true;
+  bool badOrigin = false;
+  const access::Verdict v = verdict(need, crossNode, badOrigin);
+  if (badOrigin) return sendError(403, "refused: this request came from a page on another site"), false;
+  if (v == access::Verdict::Allow) return true;
+  if (v == access::Verdict::Locked) return sendError(423, kLockedMsg), false;
   g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
   return false;
 }
 
-// Admin only (not the API token): backups, updates, factory reset
-bool adminOnly() {
-  const NodeConfig &c = *g_ctx.cfg;
-  if (c.adminPass.empty() || g_server.authenticate("admin", c.adminPass.c_str())) return true;
-  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
-  return false;
-}
+bool authorised() { return allow(Level::Control); }  // the API token or the admin login
+bool adminOnly() { return allow(Level::Admin); }     // the admin login: the token isn't enough
+bool risky(bool crossNode = false) { return allow(Level::Risky, crossNode); }
 
 // Request values: query/form args first (Companion's generic HTTP), then a JSON body
 struct Params {
@@ -357,6 +381,8 @@ void buildStatus(JsonDocument &d) {
   if (ota_guard::onTrial()) d["updateTrial"] = true;
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
+  if (c.adminPass.empty()) d["noPassword"] = true;  // the page says so until one is set
+  if (c.clusterName.empty() && c.apPass == access::kOldDefaultApPass) d["apDefault"] = true;
   const InputStats &in = g_ctx.node->stats();
   d["receiving"] = g_ctx.node->receiving();
   d["sacnPackets"] = in.sacnPackets;
@@ -501,6 +527,13 @@ void buildStatus(JsonDocument &d) {
         o["version"] = m.version.counter;
         o["uptimeS"] = m.uptimeS;
         o["ageS"] = (now - m.lastSeenMs) / 1000;
+        if (m.ip) {
+          // From its sealed Hello: the address the page may send this cluster's secrets to
+          char mip[16];
+          snprintf(mip, sizeof(mip), "%u.%u.%u.%u", (unsigned)(m.ip >> 24), (unsigned)(m.ip >> 16 & 255), (unsigned)(m.ip >> 8 & 255),
+                   (unsigned)(m.ip & 255));
+          o["ip"] = mip;
+        }
         if (m.health.known) {
           // How it's doing (its own report, in its Hello)
           static const char *const kLink[] = {"none", "wifi", "ethernet", "access-point"};
@@ -632,7 +665,7 @@ void handleGetConfig() {
 }
 
 void handlePostConfig() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   NodeConfig next = *g_ctx.cfg;
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
@@ -648,7 +681,7 @@ void handlePostConfig() {
 }
 
 void handlePairing() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
   g_ctx.setPairingMode(p.num("on", 0) != 0);
@@ -656,7 +689,7 @@ void handlePairing() {
 }
 
 void handleReboot() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
   g_restartAt = millis() + 500;
@@ -699,22 +732,21 @@ void handleScan() {
 // asks before it uploads firmware, because a refused upload is cut off instead of answered.
 void handleAuth() {
   addCors();
-  if (!authorised()) return;
+  if (!risky(true)) return;
   sendOk();
 }
 
 void handleGetToken() {
-  // Shown only to someone who could change settings anyway
-  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
-    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  // The token, and the access point's password with it (each board has its own since 0.19.15)
+  if (!risky()) return;
   JsonDocument d;
   d["token"] = g_ctx.cfg->apiToken;
+  d["apPass"] = g_ctx.cfg->clusterName.empty() ? g_ctx.cfg->apPass : Net::clusterApPass(*g_ctx.cfg);
   sendJson(200, d);
 }
 
 void handleNewToken() {
-  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
-    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  if (!risky()) return;
   char t[17];
   snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
   g_ctx.cfg->apiToken = t;
@@ -960,6 +992,7 @@ void nodeJson(JsonObject o, const peers::Info &n) {
   if (n.heapKB) o["heapKB"] = n.heapKB, o["heapMinKB"] = n.heapMinKB;
   if (!n.restart.empty()) o["restart"] = n.restart;
   if (n.crashes) o["crashes"] = n.crashes;
+  if (n.clash) o["clash"] = true;  // two addresses are sending this ID
 }
 
 void handleNodes() {
@@ -1014,7 +1047,7 @@ void handleAdoptList() {
 
 // POST /api/adopt {"id"}: send a new node this node's Wi-Fi and cluster (sealed for it alone)
 void handleAdopt() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   const std::string id = p.str("id");
   if (id.size() != 12) return sendError(400, "id: the node's 12-character ID");
@@ -1030,7 +1063,7 @@ void handleAdopt() {
 
 // POST /api/cluster/create {"name"}: a new cluster, with this node's settings and show as its first
 void handleClusterCreate() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   NodeConfig &c = *g_ctx.cfg;
   if (!c.clusterName.empty()) return sendError(409, "this node is already in cluster " + c.clusterName);
@@ -1047,7 +1080,7 @@ void handleClusterCreate() {
 
 // GET /api/cluster/invite: what another node needs to join (the key: admin only, never cross-origin)
 void handleClusterInvite() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   const NodeConfig &c = *g_ctx.cfg;
   if (c.clusterName.empty()) return sendError(409, "this node isn't in a cluster");
   char key[33];
@@ -1066,7 +1099,7 @@ void handleClusterInvite() {
 // settings and show are replaced by the cluster's at the first sync.
 void handleClusterJoin() {
   addCors();
-  if (!adminOnly()) return;
+  if (!risky(true)) return;
   Params p;
   NodeConfig next = *g_ctx.cfg;
   const std::string name = p.str("name"), key = p.str("key");
@@ -1102,7 +1135,7 @@ void handleClusterJoin() {
 // itself if it isn't joined in 90 s. Sent to every member when a cluster moves network.
 void handleWifiTry() {
   addCors();
-  if (!adminOnly()) return;
+  if (!allow(Level::Admin, true)) return;
   Params p;
   std::string err;
   NodeConfig next = *g_ctx.cfg;
@@ -1115,7 +1148,7 @@ void handleWifiTry() {
 }
 
 void handleClusterLeave() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   NodeConfig &c = *g_ctx.cfg;
   c.clusterName.clear();
   memset(c.clusterKey, 0, 16);
@@ -1125,7 +1158,7 @@ void handleClusterLeave() {
 }
 
 void handleAputurePair() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   const std::string err = g_ctx.startAputurePairing();
   if (!err.empty()) return sendError(409, err);
   sendOk();
@@ -1133,7 +1166,7 @@ void handleAputurePair() {
 
 // Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app)
 void handleAputureRemove() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = static_cast<int>(p.num("id", 0));
   NodeConfig &c = *g_ctx.cfg;
@@ -1151,7 +1184,7 @@ void handleAputureRemove() {
 // never passed to the leader; other nodes' pages call it here directly.
 void handleLocate() {
   addCors();
-  if (!authorised()) return;
+  if (!allow(Level::Control, true)) return;
   Params p;
   if (!p.num("on", 1)) {
     g_ctx.locate(0);
@@ -1180,7 +1213,7 @@ void handleIdentify() {
 }
 
 void handleBlinkTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   const long hz = static_cast<long>(p.num("hz", 5));
@@ -1194,7 +1227,7 @@ void handleBlinkTest() {
 }
 
 void handleLedTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   const int id = pathLight();
   // Flash holds the light over every input for the whole test; the node won't send it anything
   // else meanwhile, and when Flash ends the light goes back to its look
@@ -1216,7 +1249,7 @@ uint32_t g_rawHeldUntil = 0;
 LightCommand g_rawCmd;
 
 void handleRawTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
@@ -1250,7 +1283,7 @@ uint32_t g_matchStart = 0, g_matchUntil = 0;  // until 0 = not running
 int g_matchPhase = -1;
 
 void handleWhiteMatch() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
@@ -1362,7 +1395,13 @@ void handleUpdateChunk() {
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
     g_updatePaused = false;
-    g_updateAllowed = credentialsOk();
+    {
+      // The admin login (the API token used to do: it's for running the show, not for replacing
+      // the firmware), from the node's own page or another node's, and on a node with no
+      // password only over its own access point
+      bool badOrigin = false;
+      g_updateAllowed = verdict(Level::Risky, true, badOrigin) == access::Verdict::Allow && !badOrigin;
+    }
     if (!g_updateAllowed) {
       // Not logged in: the rest isn't read. (It used to be read to the end with the watchdogs
       // fed, so anyone could hold the loop for as long as they kept sending.) The page checks
@@ -1418,7 +1457,7 @@ void handleUpdateDone() {
   addCors();
   const bool allowed = g_updateAllowed;
   g_updateAllowed = false;  // each upload earns it again (a POST with no file used to inherit the last one's)
-  if (!allowed) return adminOnly() ? sendError(403, "not allowed") : void();
+  if (!allowed) return risky(true) ? sendError(400, "no firmware file in the request") : void();
   if (!g_updateError.empty() || !g_updatePaused) {
     if (g_updatePaused) Update.abort(), g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
     if (g_updateError.empty()) g_updateError = "no firmware file in the request";
@@ -1433,7 +1472,7 @@ void handleUpdateDone() {
 }
 
 void handleBackup() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   const std::string pw = p.str("password");
   if (pw.size() < 6) return sendError(400, "backup password: at least 6 characters");
@@ -1445,7 +1484,7 @@ void handleBackup() {
 }
 
 void handleRestore() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   JsonDocument d;
   if (deserializeJson(d, reqArg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
   std::string backupJson;
@@ -1468,7 +1507,7 @@ void handleRestore() {
 }
 
 void handleFactoryReset() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   if (p.str("confirm") != "RESET") return sendError(400, "send confirm=RESET");
   g_ctx.store->erase();
@@ -1488,7 +1527,7 @@ void handleGetShow() {
 }
 
 void handlePostShow() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Show next;
   std::string err;
   if (!showFromJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
@@ -1733,7 +1772,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
-  ota_pull::addRoutes(g_server, [] { return adminOnly(); }, addCors);  // pull updates
+  ota_pull::addRoutes(g_server, [](bool install) { return install ? risky(true) : allow(Level::Admin, true); }, addCors);  // pull updates
   g_server.onNotFound(handleNotFound);
   g_server.begin();
   liveBegin();

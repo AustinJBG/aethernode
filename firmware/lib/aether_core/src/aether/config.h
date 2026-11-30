@@ -121,14 +121,20 @@ std::string configToJson(const NodeConfig &cfg, bool includeSecrets);
 // On any error `cfg` is left unchanged and `err` says what's wrong.
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
 
-// What a cluster's members share: the settings from configToJson(cfg, true) without this
-// node's own: its name, network, passwords, API token, Sidus address, cluster fields, and its
+// What a cluster's members share: the settings from configToJson(cfg, true), the admin password
+// and API token included (one login for the cluster), without this node's own: its name,
+// network and access-point passwords, Sidus address, cluster fields, and its
 // inputs, sources and clock (universe, start address, sACN/Art-Net/OSC, local priority, time zone).
 std::string sharedConfigJson(const NodeConfig &cfg);
 // Applies another member's sharedConfigJson. Any per-node field in it is ignored.
 bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
 // The fields sharedConfigJson leaves out (null-terminated list)
 extern const char *const kPerNodeFields[];
+
+// Whether a node may be adopted over the radio (given a Wi-Fi network and a cluster by whoever
+// asks, with no login): only a node nobody has set up yet. One with a network, a cluster, an
+// admin password or a show of its own is somebody's, and is joined from its own page instead.
+bool adoptable(const NodeConfig &cfg, bool hasShow, bool onNetwork);
 
 // Checks every field; used by applyConfigJson.
 bool validateConfig(const NodeConfig &cfg, std::string &err);

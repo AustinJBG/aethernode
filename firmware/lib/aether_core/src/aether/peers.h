@@ -35,6 +35,10 @@ struct Info {
   uint16_t crashes = 0;
   std::string cluster;  // the cluster it belongs to ("" = none)
   uint32_t lastSeenMs = 0;
+  // Heartbeats with this ID are coming from a second address too (heartbeats aren't signed, so
+  // one of them may not be the node). The first address is kept; nothing secret is sent to it.
+  bool clash = false;
+  uint32_t otherMs = 0;  // when the other address was last heard (0 = never)
 };
 
 // The heartbeat for this node

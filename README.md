@@ -27,7 +27,7 @@ No PlatformIO needed to put AetherNode on a board:
   updates**, then **Install**: the node downloads the new firmware itself (in a cluster, **Install
   on every member** on the leader does them all). Or upload
   `aethernode-<version>-<board>-ota.bin` on its **Setup > System > Firmware** page, or
-  `curl -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
+  `curl -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
   (add `-u admin:<password>` once it has an admin password).
 
 A USB install erases the node's settings (Wi-Fi, passwords, lights, mesh key): download a backup

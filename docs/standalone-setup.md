@@ -46,8 +46,12 @@ choose the `-ota.bin` file and tap **Update** (or **Update all nodes**, section 
 terminal or script:
 
 ```powershell
-curl.exe -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
+curl.exe -u admin:<admin-password> -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
 ```
+
+The node must have an admin password for this (section 5): with none set, firmware is only taken
+over the node's own access point (`http://192.168.4.1/api/update`, no `-u`). An upload the node
+won't take is cut off, so curl reports a reset connection, not an error message.
 
 Add `-u admin:<password>` once the node has an admin password. A file built for the other board
 is the wrong one: pick the file for the node's board.
@@ -62,7 +66,11 @@ A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight aw
 
 1. Power the node from any USB supply.
 2. On your phone, join the Wi-Fi network named **aethernode-xxxx** (the last four characters are
-   from the board's MAC address). Password: **aethernode**.
+   from the board's MAC address). Each board makes its own 8-character password the first time it
+   starts: it's printed on the USB console at every start ("Access point password: ...", and in the
+   web installer's log), and Setup > Security > **Show** displays it later. Write it on the node's
+   label. (A node set up before 0.19.15, or after a BOOT-button network reset, uses the old shared
+   password **aethernode** until you change it; the page says so.)
 3. The setup page should open by itself. If it doesn't, browse to **http://192.168.4.1**.
 
 **Already have a node running?** Skip the access point: power the new node up near it, and on the
@@ -71,8 +79,9 @@ seconds with a six-digit code; its own page (or its setup access point) shows th
 they match and tap **Adopt**. The running node sends it the Wi-Fi network and password, and the
 cluster and its key if it's in one, over an encrypted radio link (ESP-NOW, the key agreed fresh for
 that one node). The new node restarts onto the network and, in a cluster, joins it. Only a node
-with no settings yet can be adopted, and adopting needs the admin password if one is set. A node
-that has a network or a cluster doesn't listen for adoption.
+nobody has set up yet can be adopted: one that has a network, a cluster, an admin password, or
+looks and cues of its own doesn't listen for adoption (add it from the Nodes list instead).
+Adopting is done from a node that has an admin password, or over that node's own access point.
 
 ## 2. Join the production network (optional)
 
@@ -302,8 +311,20 @@ Looks and cues are stored on the board and survive a restart.
 - **Names** of looks, cues, cue lists and schedule events hold up to 32 bytes: a longer one is cut
   short (accented letters and symbols take 2 to 4 bytes each).
 
-Updates, backups, restores and factory reset need the admin password once one is set (the API
-token isn't enough).
+**Who can do what.** The **API token** runs the show: lights, looks, cues, masters, effects and
+Locate. Everything else needs the **admin password** once one is set: settings, the show file,
+pairing, the light tests, restart, and above all firmware, backup and restore, factory reset, the
+cluster and the token itself. In a cluster the admin password and the token are the cluster's:
+set either on one member and every member has it, and a node that joins takes them.
+
+**A node with no admin password** (every new node) runs the show and can be set up from anywhere on
+the network, but firmware, backup, restore, factory reset, cluster changes and the token are
+locked unless you're connected to the node's own access point. The page shows **No admin
+password** until you set one. Set it before the node goes on a network other people use.
+
+Requests from a web page on another site are refused whatever the login (a page you happen to have
+open can't drive the node through your browser). Companion, scripts and the node's own pages are
+unaffected.
 
 **More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
 firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to

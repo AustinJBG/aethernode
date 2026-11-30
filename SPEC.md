@@ -46,7 +46,7 @@ Build and test on the WROOM-32 boards already on hand. For the permanent install
 - **Enclosure:** Plastic IP65 box (metal blocks Bluetooth), cable gland for power and Ethernet, mounted high and out of direct sun.
 - **Placement:** Central to the lights. Add a second node if one can't reach the far group (about 100 ft away).
 - **Front-panel basics:** the board's BOOT button forces access-point mode when held at power-up, and does a factory reset when held for 10 s. The on-board LED shows network and data state.
-- **Labelling:** each node is labelled with its name (`aethernode-1`…) and its default access-point password.
+- **Labelling:** each node is labelled with its name (`aethernode-1`…) and its own access-point password (each board makes one at first boot).
 - **Spare:** keep one flashed, configured spare per event. A backup config restores it in a minute.
 - **Power quality:** use a known-good 5 V supply. Brownout detection is on, so a sagging supply restarts the node into its power-up look instead of leaving it in a strange state.
 
@@ -140,7 +140,7 @@ The node runs on the production network when there is one, and on a single cable
 **Security**
 
 - Admin password on the web app and API, with an optional read-only status view without login. An API token for Companion.
-- OTA updates need a password. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
+- OTA updates need the admin password (the API token isn't enough), and on a node with no password are only taken over its own access point; the same goes for backup, restore, factory reset, cluster changes and the token. A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
 - The own-AP network uses WPA2 with a configurable password.
 - sACN and Art-Net have no authentication, which is why they stay on the production VLAN.
 

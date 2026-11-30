@@ -782,7 +782,9 @@ static void adoptLoop(uint32_t now) {
   if (!g_new || !g_scout || !g_radio.up) return;
   const NodeConfig &c = *g_h.cfg;
   const bool net = g_h.onNetwork && g_h.onNetwork();
-  const bool fresh = c.wifiSsid.empty() && c.clusterName.empty() && !net;
+  bool hasShow = !g_h.show->scenes.empty() || !g_h.show->schedule.empty();
+  for (const CueList &l : g_h.show->lists) hasShow = hasShow || !l.cues.empty();
+  const bool fresh = adoptable(c, hasShow, net);
   g_new->setOn(fresh);
   g_new->setHopAllowed(!g_h.apClients || g_h.apClients() == 0);
   g_scout->setOn(!fresh && (net || !c.clusterName.empty()));

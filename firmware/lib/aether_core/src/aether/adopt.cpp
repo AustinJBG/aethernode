@@ -1,5 +1,7 @@
 #include "adopt.h"
 
+#include "access.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -144,7 +146,7 @@ void NewNode::onFrame(const uint8_t *f, size_t n, int rssi) {
       const uint8_t *p = b + 8;
       std::string nm;
       if (!getStr(p, b + bn, nm, 32)) return;
-      heardName_ = nm;
+      heardName_ = access::hostText(nm);  // (unsigned: only what a node name can hold)
       lastHereMs_ = clock_.millis();
       if (ch >= 1 && ch <= kMaxChannel && ch != channel_) {
         channel_ = ch;
@@ -254,6 +256,8 @@ void Scout::onFrame(const uint8_t *f, size_t n, int rssi) {
       memcpy(x.pub, b + 6, kPub);
       const uint8_t *p = b + 6 + kPub;
       if (!getStr(p, end, x.name, 32) || !getStr(p, end, x.board, 24) || !getStr(p, end, x.fw, 24)) return;
+      // A beacon is unsigned and its text goes onto a page: only what a node could have sent
+      x.name = access::hostText(x.name), x.board = access::plainText(x.board, 24), x.fw = access::plainText(x.fw, 24);
       x.rssi = rssi;
       x.lastSeenMs = clock_.millis();
       // Answer at once: it may be hopping, and is only on this channel a moment

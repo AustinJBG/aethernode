@@ -44,7 +44,8 @@ const char *board();
 
 // `allowed` checks the request's credentials (asking for them if not given); `cors` adds the
 // headers that let another node's page call us
-void addRoutes(WebServer &server, std::function<bool()> allowed, std::function<void()> cors);
+// allowed(install): may this request check the feed (false) or install from it (true)?
+void addRoutes(WebServer &server, std::function<bool(bool)> allowed, std::function<void()> cors);
 
 }  // namespace ota_pull
 }  // namespace aether

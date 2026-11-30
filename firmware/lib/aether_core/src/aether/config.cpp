@@ -462,7 +462,9 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   return true;
 }
 
-const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass", "adminPass", "apiToken",
+const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass",
+                                      // (the admin password and API token are the cluster's: a member
+                                      // with none of its own could rewrite everyone's lights and show)
                                       "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
                                       "clusterChannel", "clusterPriority", "clearAdminPass",
                                       // inputs, sources and clock: a member's own, so a change
@@ -504,8 +506,15 @@ bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string
       if (a == 0xFF) return false;
     }
   }
+  // The cluster's one login is taken as it is, "no password" included (applyConfigJson leaves a
+  // secret alone when it's blank). A sender from before 0.19.15 doesn't send it: ours stays.
+  if (d["adminPass"].is<const char *>()) n.adminPass = d["adminPass"].as<const char *>();
   cfg = n;
   return true;
+}
+
+bool adoptable(const NodeConfig &cfg, bool hasShow, bool onNetwork) {
+  return cfg.wifiSsid.empty() && cfg.clusterName.empty() && !onNetwork && cfg.adminPass.empty() && !hasShow;
 }
 
 const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id) {

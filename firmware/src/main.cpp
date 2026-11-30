@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string>
 
+#include "aether/access.h"
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
 #include "aether/config.h"
@@ -160,6 +161,7 @@ static void loadSettings() {
       g_log.write("WARN stored settings are unreadable: running on defaults with the access point, and keeping them\n");
     } else {
       save = true;
+      g_cfg.apPass = access::randomApPass(hwRandom);  // this board's own, not the same word on every node
       static const uint8_t ids[] = AETHER_LIGHT_IDS;
       for (uint8_t id : ids)
         if (id) addLight(g_cfg, id);
@@ -508,6 +510,8 @@ void setup() {
                  (unsigned long)(wifi_trial::kTryMs / 1000));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
+  g_log.printf("Access point password: %s%s\n", g_cfg.apPass.c_str(),
+               g_cfg.apPass == access::kOldDefaultApPass ? " (the old shared default: change it on the Setup page)" : "");
   const bool imported = ok && importTestLight();
   configChanged();
   g_store.markClean();  // loading isn't a change

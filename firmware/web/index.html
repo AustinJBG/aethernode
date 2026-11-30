@@ -298,7 +298,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
-<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set. Mesh key: <span id="keySet"></span>, never shown here.</p></div>
+<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set; it runs the show (looks, cues, lights) and can't change settings or firmware. Mesh key: <span id="keySet"></span>, never shown here. In a cluster the admin password and token are the same on every member. With no admin password, firmware, backups, resets, the cluster and this token can only be changed over the node's own access point.</p><p class="tips num" id="apShow"></p></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
 <input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
 <p class="tips">Upload a firmware.bin built for this board. The node restarts into it; if it doesn't come up properly three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
@@ -536,6 +536,8 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
+ if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node. Set one on Setup, Security. Until then firmware, backups, resets, the cluster and the token only work over the node\'s own access point.">No admin password</span>');
+ if(st.apDefault)f.push('<span class="chip warn" title="This node\'s access point still uses the old password every AetherNode shared. Change it on Setup, Network.">Default access-point password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
@@ -721,8 +723,7 @@ function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('sta
 // Moves every cluster member to the Wi-Fi chosen here, this node last. Each goes back to its old
 // network by itself if it can't join the new one in 90 s.
 async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wifiPass').value;if(!c)return;if(!ssid)return note('Choose a Wi-Fi network');
- let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
- const ms=d.nodes.filter(n=>n.cluster==c.name);
+ const ms=(c.members||[]).filter(m=>m.id!=c.self&&m.ip);  // addresses from the cluster link, not from the node list (which anyone can add to)
  if(!await ask('Move all '+(ms.length+1)+' members of '+c.name+' to '+ssid+'?','Each node restarts onto '+ssid+(pass?'':' (no password: an open network)')+'. One that can\'t join it within 90 s goes back to its current network by itself, so a wrong password can\'t strand it. This node goes last; reconnect to it on the new network afterwards.',{ok:'Move all'}))return;
  const body=JSON.stringify({ssid,pass});let auth=null,moved=[],failed=[];
  for(let i=0;i<ms.length;i++){const n=ms[i];let r,j={};
@@ -736,10 +737,11 @@ function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
 function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
 function clearAdmin(){api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
-async function showToken(){const r=await fetch('/api/token');if(r.ok)$('token').value=(await r.json()).token}
+async function showToken(){const r=await fetch('/api/token'),j=await r.json().catch(()=>({}));if(!r.ok)return note(j.error||'Log in as admin to see it');
+ $('token').value=j.token;$('apShow').textContent=j.apPass?'Access-point password: '+j.apPass:''}
 async function newToken(){if(await ask('Make a new API token?','Companion buttons using the old one stop working.',{ok:'Make new token',danger:true}))api('/api/token/new').then(j=>$('token').value=j.token)}
 async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');if(!await ask('Update the firmware?','Installs '+f.name+' and restarts the node. Lights hold their look meanwhile.',{ok:'Update'}))return;
- if(!(await fetch('/api/auth').catch(()=>({ok:false}))).ok)return note('Log in as admin to update the firmware');
+ {const a=await fetch('/api/auth').catch(()=>null);if(!a||!a.ok){const j=a?await a.json().catch(()=>({})):{};return note(j.error||'Log in as admin to update the firmware')}}
  const x=new XMLHttpRequest(),fd=new FormData(),bar=$('fwBar');fd.append('firmware',f,f.name);bar.style.display='block';
  x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
@@ -755,11 +757,14 @@ function nodeHealth(n){if(!n.heapKB)return '<span class="faint small">-</span>';
 function upFor(s){return s<120?s+' s':s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' d'}
 async function loadNodes(){if(!$('t-setup').classList.contains('on'))return;let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return}
  const all=[{...d.self,me:true},...d.nodes];$('nodesInfo').textContent=all.length+' node'+(all.length==1?'':'s');
- $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':' <span class="chip">standalone</span>')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
+ $('nodes').innerHTML=all.map(n=>'<tr><td><b>'+esc(n.name)+'</b>'+(n.me?' <span class="chip acc">this node</span>':'')+(n.cluster?' <span class="chip'+(n.cluster==d.self.cluster?' ok':'')+'">'+esc(n.cluster)+'</span>':' <span class="chip">standalone</span>')+(n.clash?' <span class="chip bad" title="Two devices on the network are announcing themselves as this node. Nothing is sent to it from here until one stops.">two addresses</span>':'')+(n.id!=n.name?'<div class="faint small num">'+esc(n.id)+'</div>':'')+'</td>'+
   '<td class="num small">'+esc(n.ip)+'</td><td class="num small">'+esc(n.fw)+(n.fw!=d.self.fw?' <span class="chip warn">differs</span>':'')+(n.trial?' <span class="chip warn">on trial</span>':'')+'<div class="faint small">'+esc(n.board)+'</div></td>'+
   '<td>'+nodeSig(n)+'</td><td class="num small">'+upFor(n.uptimeS)+'</td><td>'+nodeHealth(n)+'</td><td class="num">'+n.lights+'</td>'+
-  '<td><button class="btn sm'+(isLocating(n)?' pri':'')+'" onclick="locateNode(\''+esc(n.ip)+'\',\''+esc(n.name)+'\','+!!n.me+')" title="Turns its blue light on solid for 2 minutes, so you can find it">'+(isLocating(n)?'Stop locating':'Locate')+'</button> '+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster?' <button class="btn sm" onclick="addToCluster(\''+esc(n.ip)+'\',\''+esc(n.name)+'\')">Add to cluster</button>':''))+'</td></tr>').join('')}
+  '<td><button class="btn sm'+(isLocating(n)?' pri':'')+'" data-act="locate" data-ip="'+esc(n.ip)+'" data-name="'+esc(n.name)+'" data-me="'+(n.me?1:0)+'" title="Turns its blue light on solid for 2 minutes, so you can find it">'+(isLocating(n)?'Stop locating':'Locate')+'</button> '+(n.me?'':'<a class="btn sm" href="http://'+esc(n.ip)+'/" target="_blank" rel="noopener" title="Opens in a new tab">Open</a>'+(d.self.cluster&&n.cluster!=d.self.cluster&&!n.clash?' <button class="btn sm" data-act="addcl" data-ip="'+esc(n.ip)+'" data-name="'+esc(n.name)+'">Add to cluster</button>':''))+'</td></tr>').join('')}
 setInterval(loadNodes,5000);
+ // Buttons in lists built from what other nodes say carry their details as data, never inside script
+ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const d=b.dataset;
+  if(d.act=='locate')locateNode(d.ip,d.name,d.me=='1');else if(d.act=='addcl')addToCluster(d.ip,d.name);else if(d.act=='adopt')adoptNode(d.id,d.name,d.code)});
 // ---- Locate: a node's blue status LED on solid for 2 minutes, to find it ----
 const locating={};  // ip -> when it stops (ms)
 function isLocating(n){return n.me?!!st.locateS:locating[n.ip]>Date.now()}
@@ -776,7 +781,7 @@ async function loadAdopt(){let d;try{d=await (await fetch('/api/adopt',{cache:'n
  let h='';
  if(d.nearby.length)h='<div class="tw"><table><thead><tr><th>New node</th><th>Board</th><th>Firmware</th><th>Check code</th><th></th></tr></thead><tbody>'+
   d.nearby.map(n=>'<tr><td><b>'+esc(n.name)+'</b><div class="faint small num">'+esc(n.id)+'</div></td><td class="small">'+esc(n.board)+'</td><td class="num small">'+esc(n.fw)+'</td>'+
-   '<td class="num"><b>'+esc(n.code.slice(0,3)+' '+n.code.slice(3))+'</b></td><td><button class="btn sm pri" onclick="adoptNode(\''+esc(n.id)+'\',\''+esc(n.name)+'\',\''+esc(n.code)+'\')">Adopt</button></td></tr>').join('')+'</tbody></table></div>';
+   '<td class="num"><b>'+esc(n.code.slice(0,3)+' '+n.code.slice(3))+'</b></td><td><button class="btn sm pri" data-act="adopt" data-id="'+esc(n.id)+'" data-name="'+esc(n.name)+'" data-code="'+esc(n.code)+'">Adopt</button></td></tr>').join('')+'</tbody></table></div>';
  else if(d.on)h='<p class="faint small">No new nodes heard. A node that has just been flashed, with no Wi-Fi set, shows up here within a few seconds.</p>';
  else h='<p class="faint small">This node needs a network or a cluster to adopt new nodes.</p>';
  if(j)h+='<p class="small '+(j.state=='done'?'ok':j.state=='no answer'?'bad':'')+'">'+(j.state=='sending'?'Adopting '+esc(j.name)+'...':j.state=='done'?esc(j.name)+' was adopted: it\'s restarting onto the network and shows in the list above in about a minute.':j.state=='no answer'?esc(j.name)+" didn't answer. Is it still powered and near this node?":'')+'</p>';
@@ -794,7 +799,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function fwAllMsg(t,bad){const b=$('fwAll');b.style.display='block';b.textContent=t;b.style.borderColor=bad?'var(--bad)':''}
 async function sendFw(base,f,onp){
  // The login is checked first: a node cuts off an upload it will refuse (nodes before 0.19.12 answer 404 here and are sent it as before)
- const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&a.status==401)return{status:401,j:{}};
+ const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&(a.status==401||a.status==423))return{status:a.status,j:await a.json().catch(()=>({}))};
  return new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);
  x.upload.onprogress=e=>onp(e.loaded/e.total);x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
  x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);x.send(fd)})}

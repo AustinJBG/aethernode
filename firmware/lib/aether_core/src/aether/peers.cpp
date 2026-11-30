@@ -1,5 +1,7 @@
 #include "peers.h"
 
+#include "access.h"
+
 #include <ArduinoJson.h>
 
 #include <algorithm>
@@ -37,23 +39,23 @@ bool parse(const char *buf, size_t len, Info &o) {
     std::string v = d[k].is<const char *>() ? d[k].as<const char *>() : "";
     return v.substr(0, max);
   };
+  // Anyone on the network can send one of these: only what a node could have sent is kept
   o.id = str("id", 32);
-  if (o.id.empty()) return false;
-  o.name = str("name", 32);
-  o.fw = str("fw", 32);
-  o.board = str("board", 24);
-  o.mode = str("mode", 12);
+  if (o.id.empty() || o.id != access::hostText(o.id)) return false;
+  o.name = access::hostText(str("name", 32));
+  o.fw = access::plainText(str("fw", 32));
+  o.board = access::plainText(str("board", 24));
+  o.mode = access::plainText(str("mode", 12));
   o.rssi = d["rssi"].is<int>() ? d["rssi"].as<int>() : 0;
   o.uptimeS = d["up"].is<unsigned long>() ? d["up"].as<unsigned long>() : 0;
   o.lights = d["lights"].is<unsigned>() ? static_cast<uint16_t>(std::min(d["lights"].as<unsigned>(), 255u)) : 0;
-  o.cluster = d["cluster"] | "";
-  if (o.cluster.size() > 32) o.cluster.resize(32);
+  o.cluster = access::plainText(d["cluster"] | "");
   o.trial = d["trial"].is<bool>() && d["trial"].as<bool>();
   auto u16 = [&](const char *k) { return d[k].is<unsigned>() ? static_cast<uint16_t>(std::min(d[k].as<unsigned>(), 65535u)) : 0; };
   o.heapKB = u16("heap");
   o.heapMinKB = u16("heapMin");
   o.crashes = u16("crashes");
-  o.restart = str("restart", 24);
+  o.restart = access::plainText(str("restart", 24), 24);
   return true;
 }
 
@@ -64,6 +66,20 @@ bool Table::onPacket(const char *buf, size_t len, const std::string &srcIp, uint
   i.lastSeenMs = now;
   for (Info &n : nodes_)
     if (n.id == i.id) {
+      if (n.ip != srcIp) {
+        // Another address is using this ID. If the one we know has gone quiet, the node has moved
+        // (a new DHCP lease) and the new address is taken. While the known one may still be
+        // there, the newcomer is noted and left out.
+        if (now - n.lastSeenMs < 2 * kIntervalMs) {
+          n.otherMs = now ? now : 1;
+          return false;
+        }
+      } else {
+        // The known address, still sending. If the other one was heard lately, both are live:
+        // two devices are announcing themselves as this node.
+        i.otherMs = n.otherMs;
+        i.clash = n.otherMs && now - n.otherMs < 4 * kIntervalMs;
+      }
       n = i;
       return true;
     }

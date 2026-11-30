@@ -1,0 +1,159 @@
+// Who may do what over the web API, which pages may ask, what text from the network is kept, and
+// which nodes may be adopted.
+#include <unity.h>
+
+#include <set>
+#include <string>
+
+#include "aether/access.h"
+#include "aether/config.h"
+
+using namespace aether;
+using namespace aether::access;
+
+void setUp() {}
+void tearDown() {}
+
+static Who who(bool passwordSet, bool adminOk, bool tokenOk, bool ownAp) {
+  Who w;
+  w.passwordSet = passwordSet, w.adminOk = adminOk, w.tokenOk = tokenOk, w.ownAp = ownAp;
+  return w;
+}
+
+// A new node has no password. Running the show and setting it up work from anywhere; what takes
+// the node over (firmware, backup, reset, cluster, token) only over its own access point.
+static void test_no_password() {
+  const Who lan = who(false, false, false, false), ap = who(false, false, false, true);
+  TEST_ASSERT_TRUE(decide(Level::Control, lan) == Verdict::Allow);
+  TEST_ASSERT_TRUE(decide(Level::Admin, lan) == Verdict::Allow);  // (or no password could ever be set)
+  TEST_ASSERT_TRUE(decide(Level::Risky, lan) == Verdict::Locked);
+  TEST_ASSERT_TRUE(decide(Level::Risky, ap) == Verdict::Allow);
+  // the API token doesn't open it either
+  TEST_ASSERT_TRUE(decide(Level::Risky, who(false, false, true, false)) == Verdict::Locked);
+}
+
+// With a password: the admin login does everything, from anywhere; the API token runs the show
+// and nothing else (it used to flash firmware and clear the admin password)
+static void test_with_password() {
+  const Who nobody = who(true, false, false, false), token = who(true, false, true, false), admin = who(true, true, false, false);
+  for (Level l : {Level::Control, Level::Admin, Level::Risky}) {
+    TEST_ASSERT_TRUE(decide(l, nobody) == Verdict::Login);
+    TEST_ASSERT_TRUE(decide(l, admin) == Verdict::Allow);
+  }
+  TEST_ASSERT_TRUE(decide(Level::Control, token) == Verdict::Allow);
+  TEST_ASSERT_TRUE(decide(Level::Admin, token) == Verdict::Login);
+  TEST_ASSERT_TRUE(decide(Level::Risky, token) == Verdict::Login);
+  // being on the access point is no login once a password exists
+  TEST_ASSERT_TRUE(decide(Level::Risky, who(true, false, false, true)) == Verdict::Login);
+  TEST_ASSERT_TRUE(decide(Level::Admin, who(true, false, true, true)) == Verdict::Login);
+}
+
+static void test_private_origin() {
+  TEST_ASSERT_TRUE(privateOrigin("http://10.0.20.207"));
+  TEST_ASSERT_TRUE(privateOrigin("http://192.168.4.1:80"));
+  TEST_ASSERT_TRUE(privateOrigin("http://172.16.0.9"));
+  TEST_ASSERT_TRUE(privateOrigin("http://172.31.255.254"));
+  TEST_ASSERT_TRUE(privateOrigin("http://aethernode-aa34.local"));
+  TEST_ASSERT_TRUE(privateOrigin("http://Booth.LOCAL:80"));
+  // names that only start like a private address (these used to pass)
+  TEST_ASSERT_FALSE(privateOrigin("http://10.evil.example"));
+  TEST_ASSERT_FALSE(privateOrigin("http://192.168.evil.example"));
+  TEST_ASSERT_FALSE(privateOrigin("http://172.20.evil.example"));
+  TEST_ASSERT_FALSE(privateOrigin("http://10.0.0.1.evil.example"));
+  TEST_ASSERT_FALSE(privateOrigin("http://172.32.0.1"));
+  TEST_ASSERT_FALSE(privateOrigin("http://8.8.8.8"));
+  TEST_ASSERT_FALSE(privateOrigin("http://10.0.0.256"));
+  TEST_ASSERT_FALSE(privateOrigin("https://10.0.20.207"));
+  TEST_ASSERT_FALSE(privateOrigin("http://evil.example"));
+  TEST_ASSERT_FALSE(privateOrigin("http://.local"));
+  TEST_ASSERT_FALSE(privateOrigin("http://a b.local"));
+  TEST_ASSERT_FALSE(privateOrigin("null"));
+  TEST_ASSERT_FALSE(privateOrigin(""));
+}
+
+// A page on another site open in the operator's browser can make it send requests to a node,
+// login and all. They carry that page's Origin, and are refused.
+static void test_origin_allowed() {
+  // no Origin: not a browser page (Companion, curl)
+  TEST_ASSERT_TRUE(originAllowed("", "10.0.20.207", false));
+  // the node's own page, however it was reached
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.207", "10.0.20.207", false));
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-aa34.local", "AetherNode-AA34.local", false));
+  TEST_ASSERT_TRUE(originAllowed("http://192.168.4.1", "192.168.4.1:80", false));
+  // another site's page
+  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", false));
+  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", true));
+  TEST_ASSERT_FALSE(originAllowed("null", "10.0.20.207", true));
+  TEST_ASSERT_FALSE(originAllowed("http://10.evil.example", "10.0.20.207", true));
+  // another node's page: only on the routes made for it
+  TEST_ASSERT_FALSE(originAllowed("http://10.0.20.165", "10.0.20.207", false));
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.165", "10.0.20.207", true));
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-c23c.local", "10.0.20.207", true));
+}
+
+static void test_text_from_the_network() {
+  TEST_ASSERT_EQUAL_STRING("aethernode-6e7c", hostText("aethernode-6e7c").c_str());
+  TEST_ASSERT_EQUAL_STRING("booth-left", hostText("Booth-Left").c_str());
+  TEST_ASSERT_EQUAL_STRING("xalert1", hostText("x');alert(1);//").c_str());
+  TEST_ASSERT_EQUAL_STRING("", hostText("<>\"'").c_str());
+  TEST_ASSERT_EQUAL(32, static_cast<int>(hostText(std::string(80, 'a')).size()));
+  TEST_ASSERT_EQUAL_STRING("0.19.15 InDev", plainText("0.19.15 InDev").c_str());
+  TEST_ASSERT_EQUAL_STRING("stuck (watchdog)", plainText("stuck (watchdog)").c_str());
+  TEST_ASSERT_EQUAL_STRING("ab", plainText("a<>\"'&`\\b").c_str());
+  TEST_ASSERT_EQUAL_STRING("ab", plainText(std::string("a\n\t\x01") + "b").c_str());
+  TEST_ASSERT_EQUAL(24, static_cast<int>(plainText(std::string(80, 'z'), 24).size()));
+}
+
+static uint32_t g_seed = 1;
+static uint32_t fakeRandom() { return g_seed = g_seed * 1664525u + 1013904223u; }
+
+// Each board makes its own access-point password (it used to be one published word)
+static void test_random_ap_password() {
+  std::set<std::string> seen;
+  for (int i = 0; i < 50; i++) {
+    const std::string p = randomApPass(fakeRandom);
+    TEST_ASSERT_EQUAL(8, static_cast<int>(p.size()));
+    for (char c : p) TEST_ASSERT_TRUE((c >= 'a' && c <= 'z') || (c >= '2' && c <= '9'));
+    TEST_ASSERT_TRUE(p.find_first_of("0o1li") == std::string::npos);  // nothing easy to misread off a label
+    TEST_ASSERT_TRUE(p != kOldDefaultApPass);
+    seen.insert(p);
+    NodeConfig c;
+    c.apPass = p;
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(validateConfig(c, err), err.c_str());
+  }
+  TEST_ASSERT_EQUAL(50, static_cast<int>(seen.size()));
+}
+
+// Adoption gives a node a network and a cluster with no login, so only a node nobody has set up
+// may be adopted. (Any node running on its own access point used to be, lights, show and all.)
+static void test_adoptable() {
+  NodeConfig fresh;
+  TEST_ASSERT_TRUE(adoptable(fresh, false, false));
+  TEST_ASSERT_FALSE(adoptable(fresh, false, true));  // on a network already
+  TEST_ASSERT_FALSE(adoptable(fresh, true, false));  // it has looks or cues of its own
+  NodeConfig c = fresh;
+  c.adminPass = "somebody-set-this";
+  TEST_ASSERT_FALSE(adoptable(c, false, false));
+  c = fresh;
+  c.wifiSsid = "venue";
+  TEST_ASSERT_FALSE(adoptable(c, false, false));
+  c = fresh;
+  c.clusterName = "main";
+  TEST_ASSERT_FALSE(adoptable(c, false, false));
+  c = fresh;
+  addLight(c, 3);  // lights alone don't claim it: a board flashed with its lights built in is still new
+  TEST_ASSERT_TRUE(adoptable(c, false, false));
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_no_password);
+  RUN_TEST(test_with_password);
+  RUN_TEST(test_private_origin);
+  RUN_TEST(test_origin_allowed);
+  RUN_TEST(test_text_from_the_network);
+  RUN_TEST(test_random_ap_password);
+  RUN_TEST(test_adoptable);
+  return UNITY_END();
+}

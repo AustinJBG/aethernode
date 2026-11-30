@@ -317,6 +317,19 @@ static void test_shared_config() {
   TEST_ASSERT_EQUAL(9, d.sidusAddr);
   TEST_ASSERT_EQUAL(70, d.sendMs);  // the shared ones are taken
   TEST_ASSERT_EQUAL(1, d.universe);  // inputs stay its own
+  // one login for the cluster (0.19.15): a member with no password of its own used to stay open
+  TEST_ASSERT_EQUAL_STRING("admin-pw", d.adminPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("tok", d.apiToken.c_str());
+  {
+    NodeConfig none = c, member = d;  // the password removed on one member is removed on all
+    none.adminPass.clear();
+    TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(none), member, err), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("", member.adminPass.c_str());
+    // a sender from before 0.19.15 doesn't send it: ours stays
+    member.adminPass = "keep-me";
+    TEST_ASSERT_TRUE(applySharedConfigJson("{\"sendMs\":60}", member, err));
+    TEST_ASSERT_EQUAL_STRING("keep-me", member.adminPass.c_str());
+  }
   TEST_ASSERT_EQUAL(1, d.fixtures.size());
   TEST_ASSERT_EQUAL(5, d.fixtures[0].lightId);
   // a per-node field slipped into the JSON is ignored

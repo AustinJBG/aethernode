@@ -90,11 +90,48 @@ static void test_table_is_bounded() {
   TEST_ASSERT_EQUAL(peers::kMaxPeers, t.nodes().size());
 }
 
+// Heartbeats are unsigned: anyone on the network can send one. Only what a node could have sent is
+// kept (a name with a quote in it used to run as script in the Nodes list).
+static void test_heartbeat_text_is_cleaned() {
+  const char *evil = "{\"aethernode\":1,\"id\":\"aethernode-bb01\",\"name\":\"x');alert(1);//\",\"fw\":\"<b>0.19</b>\",\"cluster\":\"Bob's \\\"rig\\\"\"}";
+  peers::Info i;
+  TEST_ASSERT_TRUE(peers::parse(evil, strlen(evil), i));
+  TEST_ASSERT_EQUAL_STRING("xalert1", i.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("b0.19/b", i.fw.c_str());
+  TEST_ASSERT_EQUAL_STRING("Bobs rig", i.cluster.c_str());
+  // an ID that isn't one a node can have: not a heartbeat
+  const char *badId = "{\"aethernode\":1,\"id\":\"<img src=x>\",\"name\":\"n\"}";
+  TEST_ASSERT_FALSE(peers::parse(badId, strlen(badId), i));
+}
+
+// A second device announcing itself as a node we know doesn't get its address into the list (the
+// page sends the cluster key and passwords to listed addresses), and the row is marked
+static void test_second_address_for_one_id() {
+  peers::Table t;
+  const std::string b = peers::heartbeat(node("aethernode-bb01", "stage"));
+  TEST_ASSERT_TRUE(t.onPacket(b.data(), b.size(), "10.0.20.31", 1000, "me"));
+  TEST_ASSERT_FALSE(t.onPacket(b.data(), b.size(), "10.0.20.99", 3000, "me"));  // the impostor
+  TEST_ASSERT_EQUAL_STRING("10.0.20.31", t.nodes()[0].ip.c_str());
+  TEST_ASSERT_FALSE(t.nodes()[0].clash);  // (might still be the node moving address)
+  TEST_ASSERT_TRUE(t.onPacket(b.data(), b.size(), "10.0.20.31", 6000, "me"));  // the real one is still there
+  TEST_ASSERT_TRUE(t.nodes()[0].clash);
+  TEST_ASSERT_EQUAL_STRING("10.0.20.31", t.nodes()[0].ip.c_str());
+  // the impostor stops: the mark goes
+  TEST_ASSERT_TRUE(t.onPacket(b.data(), b.size(), "10.0.20.31", 30000, "me"));
+  TEST_ASSERT_FALSE(t.nodes()[0].clash);
+  // a node that really moved (its old address quiet for two heartbeats) is taken at the new one
+  TEST_ASSERT_TRUE(t.onPacket(b.data(), b.size(), "10.0.20.40", 41000, "me"));
+  TEST_ASSERT_EQUAL_STRING("10.0.20.40", t.nodes()[0].ip.c_str());
+  TEST_ASSERT_FALSE(t.nodes()[0].clash);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_heartbeat_round_trip);
   RUN_TEST(test_not_heartbeats);
   RUN_TEST(test_table_adds_updates_and_forgets);
   RUN_TEST(test_table_is_bounded);
+  RUN_TEST(test_heartbeat_text_is_cleaned);
+  RUN_TEST(test_second_address_for_one_id);
   return UNITY_END();
 }

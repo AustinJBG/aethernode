@@ -103,6 +103,18 @@ void Net::loop() {
     m = ethUp ? Mode::Ethernet : Mode::Wifi;
   }
 
+#ifdef AETHER_ETH
+  // On the wire: the access point isn't needed. (It stayed up for ever beside the cable.) It comes
+  // back if the cable goes; the Wi-Fi radio stays on for the cluster link.
+  if (ethUp && apOn_ && !cfg_.forceAp) {
+    dns_.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    apOn_ = false;
+    g_retrying = false;
+  }
+#endif
+
   if (m == Mode::Connecting && !apOn_ && now - startMs_ >= cfg_.apFallbackS * 1000UL) startAccessPoint();
 
   if (apOn_ && wifiTried_ && !staUp) {
