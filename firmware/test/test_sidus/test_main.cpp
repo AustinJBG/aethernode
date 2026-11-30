@@ -784,6 +784,18 @@ static void test_fx_dmx_channel_and_config() {
   TEST_ASSERT_TRUE(c.fixtures[0].sidusRgb);
 }
 
+// "sidus scan N" has the radio for N seconds and no light is sent to meanwhile: N is held to
+// 1-30 s (scan 2000000 used to stop a node's output for 23 days)
+static void test_scan_time_is_bounded() {
+  TEST_ASSERT_EQUAL_UINT32(10000, sidusScanMs(false, 0));
+  TEST_ASSERT_EQUAL_UINT32(5000, sidusScanMs(true, 5));
+  TEST_ASSERT_EQUAL_UINT32(30000, sidusScanMs(true, 30));
+  TEST_ASSERT_EQUAL_UINT32(30000, sidusScanMs(true, 31));
+  TEST_ASSERT_EQUAL_UINT32(30000, sidusScanMs(true, 2000000));
+  TEST_ASSERT_EQUAL_UINT32(1000, sidusScanMs(true, 0));
+  TEST_ASSERT_EQUAL_UINT32(1000, sidusScanMs(true, -1));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_payload_vectors);
@@ -810,6 +822,7 @@ int main() {
   RUN_TEST(test_driver_sleep);
   RUN_TEST(test_driver_copy_waits);
   RUN_TEST(test_battery);
+  RUN_TEST(test_scan_time_is_bounded);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }

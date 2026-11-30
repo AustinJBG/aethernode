@@ -18,6 +18,7 @@
 
 #include "aether/osc.h"
 #include "aether/version.h"
+#include "aether/web_guard.h"
 #include "backup.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
@@ -32,7 +33,52 @@ namespace aether {
 
 namespace {
 
-WebServer g_server(80);
+// The stock server with one change: a request is only handed to it once it has all arrived (see
+// web_guard.h). Left alone it waits inside handleClient() for the rest of a request, up to 5 s a
+// gap, and the lights wait with it: a tablet that walked out of range mid-request froze the show.
+class GatedServer : public WebServer {
+ public:
+  using WebServer::WebServer;
+  void handleClient() override {
+    if (_currentStatus == HC_NONE) {
+      _currentClient = _server.available();
+      if (!_currentClient) {
+        if (_nullDelay) delay(1);
+        return;
+      }
+      _currentStatus = HC_WAIT_READ;
+      _statusChange = millis();
+      firstData_ = 0;
+    }
+    if (_currentStatus == HC_WAIT_READ && _currentClient.connected()) {
+      const int avail = _currentClient.available();
+      if (avail > 0) {
+        const uint32_t now = millis();
+        if (!firstData_) firstData_ = now ? now : 1;
+        static char peek[web_guard::kPeek];
+        const int n = lwip_recv(_currentClient.fd(), peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT);
+        if (n > 0) {
+          const web_guard::Gate g = web_guard::requestGate(peek, static_cast<size_t>(n), static_cast<size_t>(avail));
+          if (g != web_guard::Gate::Parse && now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
+          if (g == web_guard::Gate::WaitBody) {  // its sender has gone: dropped, not waited for
+            drop();
+            _currentClient = WiFiClient();
+            _currentStatus = HC_NONE;
+            return;
+          }
+        }
+      }
+    }
+    WebServer::handleClient();
+  }
+  // Closes the connection being served: whatever it was still sending isn't read
+  void drop() { _currentClient.stop(); }
+
+ private:
+  uint32_t firstData_ = 0;  // when the request's first bytes were seen (0 = none yet)
+};
+
+GatedServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
 float g_master = 1.0f;
@@ -601,11 +647,28 @@ void handleReboot() {
   sendOk(true);
 }
 
+// Wi-Fi scan: POST /api/wifi/scan starts one in the background (admin only, at most one every
+// 30 s), GET returns what it found. The scan used to run inside the GET, with no login: the
+// lights stopped for the seconds it took, and any page could ask for it again and again.
+constexpr uint32_t kScanEveryMs = 30000;
+uint32_t g_scanAt = 0;  // when the last scan started (0 = never)
+
+void handleScanStart() {
+  if (!adminOnly()) return;
+  const uint32_t now = millis();
+  if (WiFi.scanComplete() != WIFI_SCAN_RUNNING && (!g_scanAt || now - g_scanAt >= kScanEveryMs)) {
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);  // in the background: the loop carries on
+    g_scanAt = now ? now : 1;
+  }
+  sendOk();
+}
+
 void handleScan() {
-  esp_task_wdt_reset(), diag::beat();
-  const int n = WiFi.scanNetworks();  // blocks for a few seconds
+  const int n = WiFi.scanComplete();
   JsonDocument d;
-  JsonArray a = d.to<JsonArray>();
+  d["scanning"] = n == WIFI_SCAN_RUNNING;
+  JsonArray a = d["networks"].to<JsonArray>();
   for (int i = 0; i < n && i < 20; i++) {
     if (WiFi.SSID(i).isEmpty()) continue;
     JsonObject o = a.add<JsonObject>();
@@ -613,8 +676,15 @@ void handleScan() {
     o["rssi"] = WiFi.RSSI(i);
     o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
   }
-  WiFi.scanDelete();
   sendJson(200, d);
+}
+
+// GET /api/auth: 200 if this request's login would be accepted for a change, else 401. The page
+// asks before it uploads firmware, because a refused upload is cut off instead of answered.
+void handleAuth() {
+  addCors();
+  if (!authorised()) return;
+  sendOk();
 }
 
 void handleGetToken() {
@@ -854,7 +924,7 @@ void handleRelease() {
 // Sidus diagnostics: POST /api/sidus?cmd=selftest|scan runs a "sidus" command, GET returns the output
 void handleSidusGet() { g_server.send(200, "text/plain", sidus_mesh::output().c_str()); }
 void handleSidusPost() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;  // a diagnostic that takes the radio: not for the API token
   sidus_mesh::command(std::string("sidus ") + reqArg("cmd").c_str());
   sendOk();
 }
@@ -1264,15 +1334,28 @@ std::string g_updateError;
 
 void liveUpdating(bool on);  // the live-update server, below
 
+// The whole upload runs inside one handleClient() call, so the loop (and the lights) wait for it.
+// That's only allowed for a logged-in upload of something that can be firmware, for so long.
+constexpr size_t kMaxUploadBytes = 0x1E0000;      // the app slot: nothing bigger can be firmware
+constexpr uint32_t kMaxUploadMs = 4 * 60 * 1000;  // a good link takes under a minute
+uint32_t g_updateStartMs = 0;
+
 void handleUpdateChunk() {
   HTTPUpload &u = g_server.upload();
-  esp_task_wdt_reset(), diag::beat();  // the whole upload runs inside one handleClient() call
   static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
     g_updatePaused = false;
     g_updateAllowed = credentialsOk();
-    if (!g_updateAllowed) return;
+    if (!g_updateAllowed) {
+      // Not logged in: the rest isn't read. (It used to be read to the end with the watchdogs
+      // fed, so anyone could hold the loop for as long as they kept sending.) The page checks
+      // the login first (GET /api/auth), so nobody using it gets here.
+      g_server.drop();
+      return;
+    }
+    esp_task_wdt_reset(), diag::beat();
+    g_updateStartMs = millis();
     g_ctx.drv->clearQueue();
     if (ota_pull::busy()) {  // a downloaded update is being written: this one waits
       g_updateError = "the node is installing a downloaded update";
@@ -1285,7 +1368,15 @@ void handleUpdateChunk() {
     Serial.printf("UPDATE receiving new firmware (free memory %u KB)\n", (unsigned)(ESP.getFreeHeap() / 1024));
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
   } else if (u.status == UPLOAD_FILE_WRITE) {
-    if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
+    if (!g_updateAllowed) return;
+    esp_task_wdt_reset(), diag::beat();
+    const bool tooBig = u.totalSize + u.currentSize > kMaxUploadBytes;
+    if (tooBig || millis() - g_updateStartMs > kMaxUploadMs) {
+      if (g_updateError.empty()) g_updateError = tooBig ? "the file is too big to be firmware" : "the upload took too long";
+      g_server.drop();  // the "interrupted" call that follows puts the radio and inputs back
+      return;
+    }
+    if (g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
       g_updateError = Update.errorString();
     if (u.totalSize - logged >= 128 * 1024) {  // where it got to, if it ever stops
       logged = u.totalSize;
@@ -1293,24 +1384,31 @@ void handleUpdateChunk() {
                     (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(diag::largestBlock() / 1024));
     }
   } else if (u.status == UPLOAD_FILE_END) {
-    if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+    if (g_updateAllowed) esp_task_wdt_reset(), diag::beat();
+    if (g_updateAllowed && g_updatePaused && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
     if (g_updateAllowed) Serial.printf("UPDATE received %u KB%s%s\n", (unsigned)(u.totalSize / 1024), g_updateError.empty() ? "" : ": ", g_updateError.c_str());
   } else if (u.status == UPLOAD_FILE_ABORTED) {
+    // Only an upload that began writing has anything to undo. (Update belongs to a pull
+    // download while one is running: aborting it from here corrupted that.)
+    if (!g_updatePaused) return;
     Update.abort();
-    g_updateError = "upload interrupted";
-    Serial.printf("UPDATE interrupted after %u KB: keeping the current firmware\n", (unsigned)(u.totalSize / 1024));
-    if (g_updatePaused) g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
+    if (g_updateError.empty()) g_updateError = "upload interrupted";
+    Serial.printf("UPDATE stopped after %u KB (%s): keeping the current firmware\n", (unsigned)(u.totalSize / 1024), g_updateError.c_str());
+    g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
   }
 }
 
 void handleUpdateDone() {
   addCors();
-  if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
-  if (!g_updateError.empty()) {
-    Update.abort();
-    if (g_updatePaused) g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
+  const bool allowed = g_updateAllowed;
+  g_updateAllowed = false;  // each upload earns it again (a POST with no file used to inherit the last one's)
+  if (!allowed) return adminOnly() ? sendError(403, "not allowed") : void();
+  if (!g_updateError.empty() || !g_updatePaused) {
+    if (g_updatePaused) Update.abort(), g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
+    if (g_updateError.empty()) g_updateError = "no firmware file in the request";
     return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
   }
+  g_updatePaused = false;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
   ota_guard::startTrial();
@@ -1570,6 +1668,9 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/pairing", HTTP_POST, handlePairing);
   g_server.on("/api/reboot", HTTP_POST, handleReboot);
   g_server.on("/api/wifi/scan", HTTP_GET, handleScan);
+  g_server.on("/api/wifi/scan", HTTP_POST, handleScanStart);
+  g_server.on("/api/auth", HTTP_GET, handleAuth);
+  g_server.on("/api/auth", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/token", HTTP_GET, handleGetToken);
   g_server.on("/api/token/new", HTTP_POST, handleNewToken);
 
@@ -1659,28 +1760,33 @@ WiFiClient g_liveC[kLiveClients];
 String g_liveLast;
 uint32_t g_liveAt = 0, g_liveFullAt = 0;
 
-bool wsHandshake(WiFiClient &c) {
-  c.setTimeout(400);
-  String key;
-  const uint32_t start = millis();
-  for (int n = 0; n < 40 && millis() - start < 600; n++) {  // at most 0.6 s for a slow or silent one
-    String line = c.readStringUntil('\n');
-    line.trim();
-    if (line.isEmpty()) break;
-    if (line.length() > 19 && line.substring(0, 18).equalsIgnoreCase("Sec-WebSocket-Key:")) key = line.substring(18), key.trim();
-  }
-  if (key.isEmpty() || key.length() > 64) return false;
-  const String in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+// A page that has connected and is still sending its request. The request is collected as it
+// arrives, a loop pass at a time: nothing here waits. (It used to be read with a timeout meant as
+// 400 ms that WiFiClient takes in seconds, so one connection that sent nothing held the loop
+// until the watchdog restarted the node.)
+struct LivePending {
+  bool on = false;
+  WiFiClient c;
+  uint32_t at = 0;
+  std::string head;
+};
+constexpr int kLivePending = 2;
+LivePending g_livePend[kLivePending];
+
+// The reply that makes it a WebSocket; false if it couldn't be made or sent
+bool wsAccept(WiFiClient &c, const std::string &key) {
+  const std::string in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   uint8_t sha[20];
-  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.length(), sha) != 0) return false;
+  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.size(), sha) != 0) return false;
   unsigned char acc[32];
   size_t n = 0;
   if (mbedtls_base64_encode(acc, sizeof(acc) - 1, &n, sha, sizeof(sha)) != 0) return false;
   acc[n] = 0;
-  c.print("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
-  c.print(reinterpret_cast<const char *>(acc));
-  c.print("\r\n\r\n");
-  return true;
+  char reply[160];
+  const int len = snprintf(reply, sizeof(reply),
+                           "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                           reinterpret_cast<const char *>(acc));
+  return lwip_send(c.fd(), reply, static_cast<size_t>(len), MSG_DONTWAIT) == len;
 }
 
 // One frame in one go, without waiting. False if it didn't all go: the page isn't keeping up
@@ -1715,6 +1821,7 @@ void liveBegin() { g_live.begin(); }
 void liveUpdating(bool on) {
   if (on) {
     for (WiFiClient &c : g_liveC) c.stop();
+    for (LivePending &p : g_livePend) p.c.stop(), p.head = std::string(), p.on = false;
     g_live.end();
   } else {
     g_live.begin();
@@ -1722,20 +1829,46 @@ void liveUpdating(bool on) {
 }
 
 void liveLoop() {
-  // New connections
+  // New connections wait in a pending slot until their request has arrived
   WiFiClient nc = g_live.available();
   if (nc) {
+    LivePending *free = nullptr;
+    for (LivePending &p : g_livePend)
+      if (!p.on) free = &p;
+    if (free) {
+      free->on = true;
+      free->c = nc;
+      free->at = millis();
+      free->head.clear();
+    } else {
+      nc.stop();  // two are already mid-request: this one tries again in 3 s
+    }
+  }
+  for (LivePending &p : g_livePend) {
+    if (!p.on) continue;
+    web_guard::Ws r = web_guard::Ws::More;
+    std::string key;
+    char buf[256];
+    while (r == web_guard::Ws::More && p.c.available() > 0) {
+      const int n = p.c.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf));
+      if (n <= 0) break;
+      r = web_guard::wsFeed(p.head, buf, static_cast<size_t>(n), key);
+    }
+    if (r == web_guard::Ws::More && p.c.connected() && millis() - p.at < web_guard::kWsHandshakeMs) continue;
     int slot = -1;
     for (int i = 0; i < kLiveClients; i++)
       if (!g_liveC[i] || !g_liveC[i].connected()) slot = i;
-    if (slot < 0 || !wsHandshake(nc)) {
-      nc.print("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
-      nc.stop();
-    } else {
-      g_liveC[slot] = nc;
+    if (r == web_guard::Ws::Ready && slot >= 0 && wsAccept(p.c, key)) {
+      g_liveC[slot] = p.c;
       g_liveC[slot].setNoDelay(true);
       g_liveFullAt = 0;  // send the new page everything at once
+    } else if (r == web_guard::Ws::Ready) {
+      static const char busy[] = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n";
+      lwip_send(p.c.fd(), busy, sizeof(busy) - 1, MSG_DONTWAIT);
     }
+    p.c.stop();  // (a page that got a slot keeps its connection: g_liveC holds it too)
+    p.head = std::string();
+    p.on = false;
   }
   // Drop closed ones; a close frame (opcode 8) from a page closes it
   bool any = false;

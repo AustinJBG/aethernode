@@ -196,4 +196,12 @@ class RoutingDriver : public OutputDriver {
   bool sidusTurn_ = false;
 };
 
+// "sidus scan [seconds]": how long to listen, in ms. 10 s with no number, otherwise 1-30 s: the
+// scan has the radio, so no light gets anything until it ends (an unbounded one stopped a node's
+// output for days).
+inline uint32_t sidusScanMs(bool given, int seconds) {
+  if (!given) return 10000;
+  return static_cast<uint32_t>(seconds < 1 ? 1 : seconds > 30 ? 30 : seconds) * 1000;
+}
+
 }  // namespace aether

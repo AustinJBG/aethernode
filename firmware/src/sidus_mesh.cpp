@@ -1298,7 +1298,7 @@ void runLine(const char *line) {
   if (cmd == "selftest") return selftest();
   if (cmd == "scan") {
     if (!takeAir()) return say("Couldn't get the radio\n"), void();
-    scanBeacons(n >= 2 ? static_cast<uint32_t>(a) * 1000 : 10000);
+    scanBeacons(sidusScanMs(n >= 2, a));  // 1-30 s: no light is sent to while it listens
     giveAir();
     return;
   }

@@ -286,6 +286,9 @@ static void pollUdp(WiFiUDP &u, uint16_t port) {
     const int n = u.parsePacket();
     if (n <= 0) return;
     const int len = u.read(buf, sizeof(buf));
+    // Drops what didn't fit. WiFiUDP hands out no new packet while any of the last one is unread,
+    // so one datagram bigger than the buffer used to stop that input until the network restarted.
+    u.flush();
     if (len <= 0) continue;
     const IPAddress from = u.remoteIP();
     const uint8_t src[4] = {from[0], from[1], from[2], from[3]};
@@ -489,6 +492,7 @@ static void peersLoop(uint32_t now) {
     const int n = g_peerUdp.parsePacket();
     if (n <= 0) break;
     const int len = g_peerUdp.read(buf, sizeof(buf) - 1);
+    g_peerUdp.flush();  // the rest of an oversize one (see pollUdp)
     if (len > 0) g_peers.onPacket(buf, static_cast<size_t>(len), g_peerUdp.remoteIP().toString().c_str(), now, selfId);
   }
 }
@@ -783,6 +787,7 @@ void loop() {
       const int n = g_oscUdp.parsePacket();
       if (n <= 0) break;
       const int len = g_oscUdp.read(obuf, sizeof(obuf));
+      g_oscUdp.flush();  // the rest of an oversize one (see pollUdp)
       if (len > 0) g_web.onOsc(obuf, static_cast<size_t>(len));
     }
   }
