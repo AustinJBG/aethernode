@@ -293,6 +293,22 @@ void leaderSend(uint32_t now) {
   s.blackout = m.blackout();
   s.programmer = static_cast<uint8_t>(std::min<size_t>(255, g_h.playback->programmerCount()));
   s.editing = g_h.playback->editing();
+  // What else the members' pages show of the show: it all lives here, on the leader
+  for (const GroupConfig &g : g_h.cfg->groups) s.masters.push_back({g.id, node.groupMaster(g.id)});
+  for (const Effects::Running &r : node.effects().running()) {
+    cluster::ShowState::Fx f;
+    f.id = r.id;
+    f.type = static_cast<uint8_t>(r.spec.type);
+    f.periodMs = static_cast<uint16_t>(std::min<uint32_t>(65535, r.spec.periodMs));
+    f.size = r.spec.size;
+    f.spread = r.spec.spread;
+    f.lights = r.spec.lights;
+    s.effects.push_back(std::move(f));
+  }
+  for (const FixtureConfig &f : g_h.cfg->fixtures) {
+    const int i = patch.indexOfLight(f.lightId);
+    if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount() && m.parked(static_cast<size_t>(i))) s.parked.push_back(f.lightId);
+  }
   g_core->sendState(s);
 }
 

@@ -135,10 +135,33 @@ struct ShowState {
   bool blackout = false;
   uint8_t programmer = 0;  // lights in the programmer
   uint16_t editing = 0;    // the look being edited, 0 = none
+  // 0.19.19: the submasters, the running effects and the parked lights. They live on the leader,
+  // and a member's page showed its own (always full, none, none): no Stop for an effect started
+  // there, a submaster that jumped back, a parked light that couldn't be unparked. They follow
+  // the fields above in the frame, so a node from before ignores them.
+  struct Master {
+    uint8_t group = 0, level = 255;
+  };
+  struct Fx {
+    uint8_t id = 0, type = 0;
+    uint16_t periodMs = 0;
+    uint8_t size = 0, spread = 0;
+    bool lightsKnown = true;      // false: its lights didn't fit in the frame
+    std::vector<uint8_t> lights;
+  };
+  bool more = false;  // the sender gave these (a leader from before 0.19.19 doesn't)
+  bool cut = false;   // not all of them fitted
+  std::vector<Master> masters;
+  std::vector<Fx> effects;
+  std::vector<uint8_t> parked;  // light IDs
   ShowState() {
     for (int16_t &c : cues) c = -1;
   }
 };
+// The 0.19.19 part of a State frame: into `out` (what fits in `cap`; returns its length), and back
+// (false if it's damaged: the state then has none of it).
+size_t encodeStateMore(const ShowState &s, uint8_t *out, size_t cap);
+bool decodeStateMore(const uint8_t *b, size_t n, ShowState &s);
 
 struct LightValue {
   uint8_t lightId = 0;

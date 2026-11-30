@@ -148,6 +148,8 @@ tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inse
 .prog{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 .accs{display:flex;gap:8px;flex-wrap:wrap}.accs button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;background:var(--c)}.accs button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
 /* ---- toast and dialogs ---- */
+#lostBar{position:sticky;top:0;z-index:60;background:var(--bad);color:#fff;padding:9px 16px;text-align:center;font-weight:600}
+body.lost main{opacity:.4;filter:grayscale(.6);pointer-events:none}
 #msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9}
 dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:var(--shadow)}
 dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}dialog[open]{animation:pop .16s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
@@ -164,6 +166,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 .cl-d{margin:2px 0 10px 86px;color:var(--mute);font-size:14px;line-height:1.55}@media(max-width:520px){.cl-d{margin-left:0}.cl-b{flex-basis:66px}}
 </style>
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
+<div id="lostBar" role="alert" hidden></div>
 <header><div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 12.5L49 42L15 42Z" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" opacity=".4"/><path d="M32 32V12.5M32 32L49 42M32 32L15 42" stroke="var(--acc)" stroke-width="3.5" stroke-linecap="round"/><circle cx="32" cy="12.5" r="5.5" fill="var(--acc)"/><circle cx="49" cy="42" r="5.5" fill="var(--acc)"/><circle cx="15" cy="42" r="5.5" fill="var(--acc)"/><circle cx="32" cy="32" r="7.5" fill="var(--ink)"/><circle cx="32" cy="32" r="3" fill="var(--acc)"/></svg><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div></div>
 <nav><button data-t="live" class="on">Live</button><button data-t="cues">Cues</button><button data-t="scenes">Looks</button><button data-t="lights">Lights</button><button data-t="setup">Setup</button><span class="navrun">Show</span></nav>
 <div id="flags"></div><button id="runBtn" title="Show mode: just GO, looks, master and blackout, nothing to edit">Show mode</button><button id="ver" title="What's new">v-</button></header>
@@ -321,12 +324,12 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <p class="tips" style="margin-top:4px">Changes to AetherNode. Tap a line for details.</p><div id="logBody">Loading...</div></div></dialog>
 <script>
 const $=id=>document.getElementById(id),Q=s=>document.querySelectorAll(s);
-let cfg=null,show=null,st=null,lastEdit=0,cuesDirty=false,mode=localStorage.mode||'enc',units=localStorage.units||'pct';
+let cfg=null,show=null,st=null,lastEdit=0,lastPost=0,cuesDirty=false,mode=localStorage.mode||'enc',units=localStorage.units||'pct';
 let sel=new Set(JSON.parse(localStorage.sel||'[]'));
 function note(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',3500)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function api(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
- const j=await r.json().catch(()=>({}));if(!r.ok){note(j.error||('Error '+r.status));throw new Error(j.error)}return j}
+async function api(u,b,quiet){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status));const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
 function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
 Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));
@@ -469,13 +472,14 @@ function battTag(b){const left=b.minutes?Math.floor(b.minutes/60)+'h'+String(b.m
  return '<span style="'+(b.cable?'':b.pct<=20?'color:var(--bad)':b.pct<=40?'color:var(--warn)':'')+'" title="'+(b.cable?'On cable power (the light doesn&#39;t say whether it&#39;s charging)':'On battery'+(left?', about '+left+' left':''))+(b.mv?' &middot; battery '+(b.mv/1000).toFixed(2)+' V':'')+'">'+(b.cable?'&#x1F50C; ':'&#x1F50B; ')+b.pct+'%'+(!b.cable&&left?' '+left:'')+'</span>'}
 // ---- output ----
 // ---- submasters and effects ----
-let subsKey='';
+let subsKey='';const subHold={};
 function renderSubs(){const g=groups();$('subsPn').style.display=g.length?'':'none';const key=JSON.stringify(g.map(x=>[x.id,x.name]));
  if(key!=subsKey){subsKey=key;$('subs').innerHTML=g.map(x=>'<div class="enc" data-g="'+x.id+'"><span class="l" title="'+esc(x.name)+'">'+esc(x.name)+'</span><input type="range" min="0" max="100" value="100"><b class="num">100</b></div>').join('');
   Q('#subs .enc').forEach(e=>{const id=e.dataset.g,r=e.querySelector('input'),b=e.querySelector('b');
-   r.oninput=()=>{b.textContent=r.value;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
+   r.oninput=()=>{b.textContent=r.value;subHold[id]=Date.now()+2500;push('g'+id,()=>api('/api/group/'+id+'/master',{value:r.value/100}))};
    onWheel(e,ev=>wheelRange(r,ev,10))})}
- const lv=st&&st.groupMasters||[];Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r)return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
+ // On a member these are the leader's levels (a leader from before 0.19.19 does not send them: the faders then stay where they were put). A fader just moved here is left alone until the leader has it.
+ const lv=st&&st.groupMasters||[];if(st&&st.leaderExtras===false)return;Q('#subs .enc').forEach(e=>{const id=+e.dataset.g,m=lv.find(x=>x.id==id),r=e.querySelector('input');if(!m||q['g'+id]||document.activeElement==r||Date.now()<(subHold[id]||0))return;const v=Math.round(m.level/2.55);r.value=v;e.querySelector('b').textContent=v})}
 function subsFull(){groups().forEach(x=>api('/api/group/'+x.id+'/master',{value:1}));setTimeout(tick,300)}
 function fxTargets(){const cur=$('fxOn').value,o=[['sel','Selected lights'],['all','All lights'],...groups().map(x=>['g'+x.id,x.name])];
  const html=o.map(([v,n])=>'<option value="'+v+'"'+(v==cur?' selected':'')+'>'+esc(n)+'</option>').join('');if($('fxOn').innerHTML!=html)$('fxOn').innerHTML=html}
@@ -483,8 +487,8 @@ function fxStart(){let t=$('fxOn').value;if(t=='sel'){const ids=[...sel].filter(
  api('/api/effect',{type:$('fxType').value,target:t,period:+$('fxPeriod').value,size:$('fxSize').value/100,spread:$('fxSpread').value/100}).then(()=>{note('Effect started');tick()})}
 function fxStop(id){api('/api/effect/'+id+'/stop').then(tick)}
 const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?g.name:ids.length==st.lights.length?'all lights':'lights '+ids.join(', ')};
-function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length?'':'none';
- $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
+function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length||(viaLeader()&&st.leaderExtras===false)?'':'none';
+ $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(x.lightsCut?'its lights':lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
 function clearLocal(){api('/api/release').then(()=>{note('Everything local cleared');tick()})}
 // ---- programmer: clear, edit a look, update ----
@@ -497,10 +501,11 @@ function cancelEdit(){api('/api/programmer/cancel?fade='+pFade()).then(()=>{note
 function renderProg(){const pr=st.programmer||{count:0,editing:0},b=$('progEdit');
  $('progN').textContent=pr.count?pr.count+' in programmer':'';
  b.style.display=pr.editing?'':'none';if(pr.editing)$('progEditN').textContent=pr.editingName||('Look '+pr.editing)}
-$('master').oninput=e=>{$('masterV').textContent=e.target.value;push('m',()=>api('/api/master',{value:e.target.value/100}))};
+let mHold=0;
+$('master').oninput=e=>{$('masterV').textContent=e.target.value;mHold=Date.now()+2500;push('m',()=>api('/api/master',{value:e.target.value/100}))};
 onWheel($('master').closest('.enc'),ev=>wheelRange($('master'),ev,10));
 function renderLive(){renderCards();renderProg();loadProg(false);renderSubs();renderFx();
- if(!q.m&&document.activeElement!==$('master')){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
+ if(!q.m&&document.activeElement!==$('master')&&Date.now()>mHold){$('master').value=Math.round(st.master*100);$('masterV').textContent=Math.round(st.master*100)}
  $('bo').className='btn grow '+(st.blackout?'lit':'bad');$('bo').textContent=st.blackout?'Blackout on':'Blackout';
  const con=st.sources.filter(s=>s.kind=='sacn'||s.kind=='artnet');
  $('control').innerHTML=(con.length?'Console: '+con.map(s=>'<b>'+esc(s.name||s.kind)+'</b> ('+(s.kind=='sacn'?'sACN':'Art-Net')+' '+s.priority+')').join(', '):'No console sending.')+
@@ -523,9 +528,11 @@ function renderNet(){let p=$('netPanel');if(!netOpen){if(p)p.remove();return}
  h+=m=='wifi'?'<b>Wi-Fi</b><span>'+esc(st.ssid)+' '+sigChip(st.rssi)+'</span>':m=='ethernet'?'<b>Ethernet</b><span class="ok">connected</span>':'<b>Wi-Fi</b><span class="warn">'+(m=='connecting'?'connecting...':'not joined')+'</span>';
  if(st.apSsid)h+='<b>Access point</b><span>'+esc(st.apSsid)+' · '+st.apClients+' connected</span>';
  h+='<b>Address</b><span class="num">'+esc(st.ip)+'</span>';
- h+='<b>Cluster link</b><span>'+(!c?'<span class="faint">not in a cluster</span>':!c.up?'<span class="bad">down</span>':'ESP-NOW, channel '+c.wifiChannel+' · '+esc(c.role))+'</span></div>';
+ h+='<b>Cluster link</b><span>'+(!c?'<span class="faint">not in a cluster</span>':!c.up?'<span class="bad">down</span>':'ESP-NOW, channel '+c.wifiChannel+' · '+esc(c.role))+'</span>';
+ if(c&&c.up)h+='<b>Settings and show</b><span>version '+c.version+' · shared over the cluster link (ESP-NOW), not the Wi-Fi</span><b>Control from this page</b><span>'+(c.role=='leader'?'runs on this node, which sends every level to the others over the cluster link':'goes to '+esc(c.leaderName||'the leader')+' over the cluster link')+'</span>';
+ h+='</div>';
  if(c){h+='<h4>Cluster '+esc(c.name)+'</h4><table class="mini"><tbody>';
-  h+=c.members.map(x=>'<tr><td><b>'+esc(x.name)+'</b>'+(x.id==c.leader?' <span class="chip ok">leader</span>':'')+'</td><td class="small">'+(x.link?linkName(x.link)+(x.rssi?' '+x.rssi+' dBm':''):'')+'</td><td class="small '+(x.ageS>3?'warn':'faint')+'">heard '+x.ageS+' s ago</td>'+
+  h+=c.members.map(x=>'<tr><td><b>'+esc(x.name)+'</b>'+(x.id==c.leader?' <span class="chip ok">leader</span>':'')+'</td><td>'+(x.version==c.version?'<span class="chip ok" title="It holds the same settings and show as this node">in step</span>':'<span class="chip warn" title="It holds version '+x.version+' of the settings and show; this node holds '+c.version+'">'+(x.version>c.version?'newer':'behind')+'</span>')+'</td><td class="small" title="Its own network. The cluster link to it is ESP-NOW.">'+(x.link?linkName(x.link)+(x.rssi?' '+x.rssi+' dBm':''):'')+'</td><td class="small '+(x.ageS>3?'warn':'faint')+'">heard '+x.ageS+' s ago</td>'+
    '<td class="small '+(x.heapKB&&x.heapKB<20?'bad':'faint')+'">'+(x.heapKB?x.heapKB+' KB':'')+'</td><td class="small '+(BADRESTART[x.restart]?'bad':'faint')+'">'+(x.restart?esc(x.restart):'')+(x.crashes?' · '+x.crashes+'×':'')+'</td></tr>').join('')||'<tr><td class="empty">No other members heard</td></tr>';
   h+='</tbody></table>'}
  const ev=(st.events||[]).slice().reverse();
@@ -534,7 +541,8 @@ function renderNet(){let p=$('netPanel');if(!netOpen){if(p)p.remove();return}
  const b=$('netBtn');if(b){const r=b.getBoundingClientRect();p.style.top=(r.bottom+6)+'px';p.style.left=Math.max(8,Math.min(r.left,innerWidth-p.offsetWidth-8))+'px'}}
 function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.adopt)f.push('<span class="chip acc dot" title="Adopt it from any node on your network: Setup, New nodes nearby">New node · code '+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</span>');
- f.push(netSummary());
+ f.push(netSummary());{const s=syncChip();if(s)f.push(s)}
+ if(fwDiff.length)f.push('<button class="chip warn" onclick="openFw()" title="'+esc('This node runs v'+st.firmware+'. '+fwDiff.map(n=>n.name+' runs v'+n.fw).join(', ')+'. A fix only helps once every node has it: update them all on Setup, System.')+'">Firmware differs</button>');
  if(st.locateS)f.push('<button class="chip acc dot" onclick="locateNode(st.ip,st.name,true)" title="This node\'s blue light is on solid. Tap to stop">Locating · '+st.locateS+' s</button>');
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
@@ -545,28 +553,75 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
  $('flags').innerHTML=f.join('');renderNet()}
+// In a cluster: has what was just saved reached every member? They hold it when their version
+// of the settings and show is the cluster's newest. A change made from this page is followed
+// until they all have it; a member that stays behind is named until it catches up.
+let syncV=0,syncAt=0,syncOk=0,stepBad=0;
+function syncChip(){const c=st.cluster;if(!c||!c.up||c.role=='starting'){syncV=syncAt=stepBad=0;return ''}
+ const now=Date.now(),n=c.members.length+1,behind=c.members.filter(m=>m.version!=c.version),ok=c.synced&&!behind.length;
+ if(c.version!=syncV){if(syncV&&now-lastPost<8000)syncAt=now;syncV=c.version}
+ if(ok){stepBad=0;if(syncAt){syncAt=0;syncOk=now}
+  return n>1&&now-syncOk<6000?'<span class="chip ok" title="Every member holds version '+c.version+' of the settings and show">Saved on all '+n+' nodes</span>':''}
+ if(!stepBad)stepBad=now;
+ if(now-stepBad<6000)return syncAt?'<span class="chip acc dot">Sending to the other nodes</span>':'';
+ syncAt=0;
+ return '<button class="chip warn" onclick="toggleNet(event)" title="Not every member holds the newest settings and show (version '+c.version+'). Tap to see each member.">'+(c.synced?esc(behind.map(m=>m.name).join(', '))+' out of step':'This node is catching up')+'</button>'}
+// Firmware on the cluster's other nodes: a fix only helps once every node has it
+let fwDiff=[];
+async function checkFw(){try{const d=await (await fetchT('/api/nodes',5000)).json(),me=d.self;fwDiff=me.cluster?d.nodes.filter(n=>n.cluster==me.cluster&&!n.clash&&n.fw&&n.fw!=me.fw).map(n=>({name:n.name,fw:n.fw})):[]}catch(e){}}
+function openFw(){openTab('setup');setupSec('system')}
+setTimeout(checkFw,4000);setInterval(checkFw,30000);
 // In a cluster, another node runs the show: what's done here runs there, and the show changes
 // reach this node a moment later
 const viaLeader=()=>!!(st.cluster&&st.cluster.up&&st.cluster.role!='leader');
-function nextSceneId(){let id=1;while(show.scenes.some(x=>x.id==id))id++;return id}
-async function waitScene(id){for(let i=0;i<20;i++){const f=await (await fetch('/api/show')).json();if(f.scenes.some(x=>x.id==id))return f;await new Promise(r=>setTimeout(r,500))}throw new Error('The leader recorded it, but the show hasn\'t reached this node yet')}
+// ---- the show: this page's copy, and which revision of the node's show it is ----
+// showRev goes back with every save, and the node only takes a save made on top of the revision
+// it holds: a page that had been open for hours used to save its old copy over everything
+// recorded and re-timed elsewhere since. When the node's revision moves on, the page loads the
+// show again. Unsaved cue and schedule edits are kept through that; if the lists were changed
+// elsewhere too (showClash), Save asks which to keep.
+let showRev=0,showSeen=0,cleanLS='',showClash=false;
+const lsKey=s=>JSON.stringify([s.lists,s.schedule||[]]);
+async function fetchShow(){const r=await fetch('/api/show',{cache:'no-store'});if(!r.ok)throw new Error('The node could not send the show just now');return[await r.json(),+r.headers.get('X-Show-Version')||0]}
+function takeShow(f,rev){if(cuesDirty&&show){if(lsKey(f)!=cleanLS)showClash=true;f.lists=show.lists;f.schedule=show.schedule}else{cleanLS=lsKey(f);showClash=false}show=f;showRev=showSeen=rev;dirtyMark()}
+async function loadShow(){const[f,rev]=await fetchShow();takeShow(f,rev);renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
+// Saves this page's copy. false: not saved (and the page has said why)
+async function postShow(force){if(showClash&&!force)return showConflict('');
+ try{const j=await api('/api/show'+(showRev&&!force?'?base='+showRev:''),show,true);if(j.showVersion)showRev=showSeen=j.showVersion;cleanLS=lsKey(show);showClash=false;dirtyMark();return true}
+ catch(e){if(e.status!=409){note(e.message||'Not saved');return false}return showConflict(e.message)}}
+async function showConflict(why){
+ if(!cuesDirty){await loadShow().catch(()=>{});note('Not saved: '+(why||'the show was changed somewhere else')+'. The newest show is loaded: make the change again.');return false}
+ if(await ask('The show was changed somewhere else','Looks or cues were changed from another page or controller while you were editing here. Load the newest show? Your unsaved cue and schedule changes are lost.',{ok:'Load the newest'})){dirty(false);await loadShow().catch(()=>{});renderCues();return false}
+ if(!await ask('Save your cues over it?','Your cue lists and schedule replace the ones saved from elsewhere. The looks stay as they are now.',{ok:'Save mine',danger:true}))return false;
+ try{const[f,rev]=await fetchShow();f.lists=show.lists;f.schedule=show.schedule;show=f;showRev=showSeen=rev}catch(e){note(e.message);return false}
+ return postShow(true)}
+// A new look. On the leader (or a node on its own) the node picks its number. From a member the
+// leader records it and cannot answer, so this page picks the number from the newest show and
+// sends it as a new look: if another page took that number meanwhile the leader records nothing
+// (it used to replace that page's look), and this page tries the next one.
+async function recNew(b){if(!viaLeader())return (await api('/api/scene/record',b)).id;
+ for(let t=0;t<3;t++){const[f]=await fetchShow();let id=1;while(f.scenes.some(x=>x.id==id))id++;const name=b.name||('Look '+id);
+  await api('/api/scene/record',{...b,name,id,new:1});if(await waitScene(id,name))return id}
+ throw new Error('Not recorded: other pages kept taking the next look number. Try again.')}
+// Waits for the leader's new look to reach this node. true: it is here; false: that number went to another look
+async function waitScene(id,name){for(let i=0;i<24;i++){await sleep(500);let f;try{[f]=await fetchShow()}catch(e){continue}const s=f.scenes.find(x=>x.id==id);if(s)return s.name==name||name.startsWith(s.name)}
+ throw new Error('The new look has not reached this node yet. Check the Looks tab in a moment before recording it again.')}
 // ---- scenes ----
-async function loadShow(){show=await (await fetch('/api/show')).json();renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
 function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this look is recalled"><span class="faint small">s</span></div>'+
  '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button><button class="btn sm" onclick="renameScene('+s.id+')">Rename</button>'+
  '<button class="btn sm" onclick="powerUp('+s.id+')" title="The look the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
-function record(){const b={name:$('recName').value.trim(),fade:+$('recFade').value};if(viaLeader())b.id=nextSceneId();
- api('/api/scene/record',b).then(async j=>{$('recName').value='';const id=j.id||b.id;if(j.via)await waitScene(id).catch(e=>note(e.message));note('Recorded look '+id);loadShow()})}
+function record(){recNew({name:$('recName').value.trim(),fade:+$('recFade').value}).then(id=>{$('recName').value='';note('Recorded look '+id);loadShow()}).catch(e=>{if(e.message)note(e.message)})}
 async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
-async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);api('/api/show',show).then(loadShow)}
-function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;api('/api/show',show).then(()=>{note('Fade saved');loadShow()})}
+async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);if(await postShow())loadShow()}
+function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;postShow().then(ok=>{if(ok){note('Fade saved');loadShow()}})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
 async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
 // ---- cues ----
-function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on;$('saveSch').disabled=!on}
+function dirty(on){cuesDirty=on;$('dirty').style.display=on?'':'none';$('saveCues').disabled=!on;$('saveSch').disabled=!on;dirtyMark()}
+function dirtyMark(){$('dirty').textContent=showClash?'Unsaved · changed elsewhere':'Unsaved'}
 // Cue lists: the one on screen is curList (per browser)
 let curList=+localStorage.curList||1;
 function CL(){let l=show.lists.find(x=>x.id==curList);if(!l){l=show.lists[0];curList=l.id}return l}
@@ -576,7 +631,7 @@ function renderLists(){if(!show)return;const pl=st&&st.playback.lists||[],cur=CL
   return '<button class="btn sm'+(l.id==cur.id?' on':'')+'" onclick="pickList('+l.id+')" title="Cue list '+l.id+' (API: /api/list/'+l.id+'/go)">'+esc(l.name)+at+'</button>'}).join('')+'</span><span class="sp"></span>'+
   '<button class="btn sm ghost" onclick="listRename()">Rename</button>'+(show.lists.length>1?'<button class="btn sm ghost" onclick="listDelete()">Delete</button>':'')+
   (show.lists.length<8?'<button class="btn sm" onclick="listNew()" title="Another cue list, with its own GO">+ List</button>':'')}
-function saveLists(msg){return api('/api/show',show).then(()=>{dirty(false);note(msg);loadShow()})}
+function saveLists(msg){return postShow().then(ok=>{if(ok){dirty(false);note(msg);loadShow()}})}
 async function listNew(){let id=1;while(show.lists.some(l=>l.id==id))id++;
  const n=await askText('New cue list','List '+id,{ok:'Add list',text:'A cue list has its own GO, BACK and place, and runs alongside the others. Saves any cue changes too.'});if(!n||!n.trim())return;
  show.lists.push({id,name:n.trim().slice(0,32),cues:[]});curList=id;localStorage.curList=id;saveLists('Cue list added')}
@@ -618,11 +673,10 @@ function moveCue(i,d){const j=i+d;if(j<0||j>=CL().cues.length)return;[CL().cues[
 $('cues').addEventListener('change',e=>{const i=e.target.dataset.i,f=e.target.dataset.f;if(i==null)return;dirty(true);const c=CL().cues[i];
  if(f=='follow')c.follow=e.target.checked;else if(f=='name')c.name=e.target.value;else if(f=='fade')c.fade=e.target.value===''?-1:+e.target.value;else c[f]=+e.target.value});
 async function recordCue(){const n=CL().cues.length+1,name=await askText('Record cue '+n,'Cue '+n,{ok:'Record',text:'Stores what is lit now as a new look, and adds cue '+n+' to recall it.'});if(!name)return;
- const b={name,fade:+$('recFade').value||2};if(viaLeader())b.id=nextSceneId();
- const j=await api('/api/scene/record',b),id=j.id||b.id,fresh=j.via?await waitScene(id):await (await fetch('/api/show')).json();show.scenes=fresh.scenes;CL().cues.push({scene:id,name,fade:-1,delay:0,follow:false,followWait:0});
- api('/api/show',show).then(()=>{dirty(false);note('Recorded cue '+n);loadShow()})}
+ try{const id=await recNew({name,fade:+$('recFade').value||2}),[f,rev]=await fetchShow();takeShow(f,rev);CL().cues.push({scene:id,name,fade:-1,delay:0,follow:false,followWait:0});
+  if(await postShow()){dirty(false);note('Recorded cue '+CL().cues.length);loadShow()}}catch(e){if(e.message)note(e.message)}}
 function addCue(){if(!show.scenes.length)return note('Record a look first');CL().cues.push({scene:show.scenes[0].id,name:'',fade:-1,delay:0,follow:false,followWait:0});dirty(true);renderCues()}
-function saveShow(){api('/api/show',show).then(()=>{dirty(false);note('Cue list saved');loadShow()})}
+function saveShow(){postShow().then(ok=>{if(ok){dirty(false);note('Cue list saved');loadShow()}})}
 function cueGo(){if(cuesDirty)note('Unsaved changes: GO runs the saved cue list');api('/api/list/'+CL().id+'/go').then(tick)}
 function cueBack(){api('/api/list/'+CL().id+'/back').then(tick)}
 // This list's place, from the status (list 1 only, from a node before 0.5.0)
@@ -748,8 +802,8 @@ async function newToken(){if(await ask('Make a new API token?','Companion button
 async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');if(!await ask('Update the firmware?','Installs '+f.name+' and restarts the node. Lights hold their look meanwhile.',{ok:'Update'}))return;
  {const a=await fetch('/api/auth').catch(()=>null);if(!a||!a.ok){const j=a?await a.json().catch(()=>({})):{};return note(j.error||'Log in as admin to update the firmware')}}
  const x=new XMLHttpRequest(),fd=new FormData(),bar=$('fwBar');fd.append('firmware',f,f.name);bar.style.display='block';
- x.upload.onprogress=e=>{bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
- x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');setTimeout(()=>location.reload(),15000)}else{note(j.error||'Update failed');bar.style.display='none'}};
+ x.upload.onprogress=e=>{lostHold=Date.now()+20000;bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
+ x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');reloadWhenBack('Firmware installed. The node is restarting: this page reloads when it is back.')}else{note(j.error||'Update failed');bar.style.display='none'}};
  x.onerror=()=>note('Upload failed');x.open('POST','/api/update');x.send(fd)}
 // ---- Nodes ----
 function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</span>';if(n.mode!='wifi')return '<span class="faint small">'+esc(n.mode)+'</span>';
@@ -806,7 +860,7 @@ async function sendFw(base,f,onp){
  // The login is checked first: a node cuts off an upload it will refuse (nodes before 0.19.12 answer 404 here and are sent it as before)
  const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&(a.status==401||a.status==423))return{status:a.status,j:await a.json().catch(()=>({}))};
  return new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);
- x.upload.onprogress=e=>onp(e.loaded/e.total);x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
+ x.upload.onprogress=e=>{if(!base)lostHold=Date.now()+20000;onp(e.loaded/e.total)};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
  x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);x.send(fd)})}
 // Waits for a node to restart and end its trial (its health check). Returns what went wrong, or ''.
 async function waitHealthy(base,name){await sleep(8000);const until=Date.now()+240000;let back=false;
@@ -827,7 +881,7 @@ async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choos
   const bad=await waitHealthy(base,n.name+step);if(bad)return fwAllMsg('Stopped: '+n.name+' '+bad+'. The rest are unchanged.',true)}
  let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
  if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
- fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');setTimeout(()=>location.reload(),15000)}
+ fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');reloadWhenBack('Firmware installed. The node is restarting: this page reloads when it is back.')}
 // ---- Cluster ----
 let clSig='';
 function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
@@ -864,7 +918,7 @@ async function backup(){const pw=$('bkPass').value;if(pw.length<6)return note('B
  a.download=(cfg?cfg.name:'aethernode')+'-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();note('Backup downloaded')}
 async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose a backup file first');let b;try{b=JSON.parse(await f.text())}catch(e){return note('That file is not a backup')}
  if(!await ask('Restore this backup?',"Replaces this node's settings, lights, scenes and cues, then restarts it.",{ok:'Restore',danger:true}))return;
- api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');setTimeout(()=>location.reload(),12000)})}
+ api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');reloadWhenBack('Backup restored. The node is restarting: this page reloads when it is back.')})}
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set yet (needs internet)'}
@@ -916,17 +970,30 @@ function renderRun(){if(!document.body.classList.contains('run')||!show||!st)ret
   const sEl=e.querySelector('[data-s]'),busy=p.waiting||(id==1&&st.playback.fading);sEl.textContent=p.waiting?'delay':id==1&&st.playback.fading?'fading':c?c+' of '+n:'ready';sEl.className='chip'+(busy?' warn':c?' ok':'')})}
 document.addEventListener('keydown',e=>{if(e.code=='Space'&&document.body.classList.contains('run')&&!$('ask').open&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();const l=show&&show.lists.find(x=>x.cues.length);if(l)runGo(l.id)}});
 // ---- poll ----
-async function tick(){try{await paint(await (await fetch('/api/status')).json())}catch(e){if(!wsOk)$('flags').innerHTML='<span class="chip bad">No connection to the node</span>'}}
+// The node sends its status at least every 2 s. When nothing has come for 7 s and it does not
+// answer either, the page says so and greys out. It used to go on showing the last levels and
+// cue as if they were live: a node that loses power sends nothing to close the connection.
+let lastFrame=Date.now(),lost=false,lostHold=0,ticking=false;
+function fetchT(u,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(u,{cache:'no-store',signal:c.signal}).finally(()=>clearTimeout(t))}
+function setLost(on,text){if(on&&Date.now()<lostHold)return;const b=$('lostBar');if(on)b.textContent=text||'Connection to the node lost. What is shown here may be out of date. Retrying...';
+ if(lost==on)return;lost=on;b.hidden=!on;document.body.classList.toggle('lost',on)}
+async function tick(){if(ticking)return;ticking=true;try{const r=await fetchT('/api/status',4000);await paint(await r.json())}catch(e){if(Date.now()-lastFrame>7000)setLost(true)}finally{ticking=false}}
+// After something that restarts the node: say so, and reload when it answers again
+async function reloadWhenBack(text){lostHold=0;setLost(true,text);await sleep(6000);for(;;){setLost(true,text);try{const r=await fetchT('/api/status',3000);if(r.ok){location.reload();return}}catch(e){}await sleep(2000)}}
 // Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
 let ws=null,wsOk=false;
-function wsOpen(){try{ws=new WebSocket('ws://'+location.hostname+':81/')}catch(e){return}
- ws.onopen=()=>{wsOk=true};ws.onmessage=e=>{try{paint(JSON.parse(e.data))}catch(x){}};
- ws.onclose=()=>{wsOk=false;setTimeout(wsOpen,3000)}}
+function wsOpen(){let me;try{me=ws=new WebSocket('ws://'+location.hostname+':81/')}catch(e){return}
+ me.onopen=()=>{if(ws===me)wsOk=true};me.onmessage=e=>{if(ws!==me)return;try{paint(JSON.parse(e.data))}catch(x){}};
+ me.onclose=()=>{if(ws!==me)return;ws=null;wsOk=false;setTimeout(wsOpen,3000)}}
+// A socket to a node that has gone never closes by itself: drop it once it has been quiet too long
+function wsDrop(){const old=ws;ws=null;wsOk=false;if(old){try{old.close()}catch(e){}}setTimeout(wsOpen,3000)}
 let painting=false;
-async function paint(s){if(painting)return;painting=true;try{st=s;
+async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
+ // the show changed (another page, Companion, the cluster): load it again, but not under a field being typed in
+ if(show&&st.showVersion&&st.showVersion!=showRev&&st.showVersion!=showSeen&&!(document.activeElement&&document.activeElement.closest('#scenes,#cues,#sched'))){showSeen=st.showVersion;loadShow().catch(()=>{showSeen=0})}
  flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();renderRun();
 }finally{painting=false}}
-setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(!wsOk)tick()},1000);wsOpen();
+setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(wsOk&&Date.now()-lastFrame>7000)wsDrop();if(!wsOk)tick()},1000);wsOpen();
 </script></body></html>

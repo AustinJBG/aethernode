@@ -65,6 +65,11 @@ struct WebContext {
   Show *show;
   ShowStore *showStore;
   const uint32_t *configVersion;  // bumped on every settings change, so open pages reload them
+  // The show's revision on this node: it changes with every change to the show (from a page,
+  // Companion or the cluster), so open pages reload it, and a page's whole-show save is only
+  // taken on top of the revision it loaded. It starts at a random number, so one from before a
+  // restart doesn't match.
+  uint32_t *showVersion;
   std::function<void(bool)> setPairingMode;
   std::function<bool()> pairingMode;
   std::function<uint32_t()> pairingSecondsLeft;

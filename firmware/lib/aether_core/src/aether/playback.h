@@ -91,6 +91,13 @@ bool showFromJson(const char *json, size_t n, Show &show, std::string &err);
 // recorded and then make the whole saved show unreadable).
 void clipUtf8(std::string &s, size_t maxBytes = 32);
 const Scene *findScene(const Show &show, uint16_t id);
+
+// A whole show from a page, which says which revision of the show it loaded (hasBase false: a
+// sender that doesn't say, as before 0.19.19; taken as it is). Stale: the show has changed since
+// (another page, Companion, the cluster) and none of it is taken, or that work would be undone.
+// Applied: the show is replaced and the revision goes up.
+enum class ShowEdit : uint8_t { Applied, Stale, Bad };
+ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err);
 uint16_t nextSceneId(const Show &show);
 const CueList *findList(const Show &show, uint8_t id);
 size_t cueCount(const Show &show);  // across every list
@@ -129,7 +136,9 @@ class Playback {
 
   // Record what's lit right now (from any source) as a new scene, or over an existing one (id).
   // Returns the scene's id, 0 if the show is full.
-  uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0);
+  // mustBeNew: `id` is for a new look, so if a look has it already nothing is recorded (0). A
+  // page that picked the next free id from an old copy of the show replaced another page's look.
+  uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0, bool mustBeNew = false);
 
   // Cue lists (list = its id, 1-8)
   bool cueGo(uint8_t list = 1);    // next cue (the first, if none is running)

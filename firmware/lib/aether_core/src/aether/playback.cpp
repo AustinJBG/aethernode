@@ -414,8 +414,21 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   return true;
 }
 
-uint16_t Playback::record(const std::string &nameIn, uint32_t fadeMs, uint16_t id) {
+ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err) {
+  if (hasBase && base != rev) {
+    err = "the show was changed somewhere else since this page loaded it";
+    return ShowEdit::Stale;
+  }
+  Show next;
+  if (!showFromJson(json, n, next, err)) return ShowEdit::Bad;
+  show = std::move(next);
+  if (!++rev) rev = 1;
+  return ShowEdit::Applied;
+}
+
+uint16_t Playback::record(const std::string &nameIn, uint32_t fadeMs, uint16_t id, bool mustBeNew) {
   if (id > 999) return 0;  // ids are 1-999: a show holding another couldn't be loaded again
+  if (mustBeNew && id && findScene(show_, id)) return 0;
   std::string name = nameIn;
   clipUtf8(name);
   Scene s;

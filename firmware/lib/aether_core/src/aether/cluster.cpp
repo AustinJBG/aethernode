@@ -254,16 +254,106 @@ bool Core::sendOutput(bool snapshot, const LightValue *v, size_t n) {
 // State: cues (2 each), master, flags (1 = blackout), programmer count, editing (2)
 constexpr size_t kStateLen = 2 * kMaxLists + 5;
 
+// After them (0.19.19): flags (1 = cut short), then three lists, each with its count first:
+// submasters (group, level), effects (id, type, period ms (2), size, spread, lights or 255 = not
+// listed, the light IDs) and parked light IDs.
+size_t encodeStateMore(const ShowState &s, uint8_t *out, size_t cap) {
+  size_t n = 1;
+  bool cut = false;
+  // Every effect's id and settings go before anything that can be left out (its lights, the
+  // parked lights): a member's page can always stop an effect it's shown.
+  const size_t fxN = s.effects.size() > 255 ? 255 : s.effects.size();
+  const size_t keep = 2 + 7 * fxN;  // the two counts still to come, and the effects
+  if (cap < 2 + keep) return 0;
+  uint8_t *count = out + n++;
+  *count = 0;
+  for (const ShowState::Master &m : s.masters) {
+    if (n + 2 + keep > cap || *count == 255) {
+      cut = true;
+      break;
+    }
+    out[n++] = m.group, out[n++] = m.level;
+    ++*count;
+  }
+  count = out + n++;
+  *count = 0;
+  for (size_t i = 0; i < fxN; i++) {
+    const ShowState::Fx &f = s.effects[i];
+    const size_t after = 7 * (fxN - i - 1) + 1;  // the effects still to come, and the last count
+    const bool lights = f.lightsKnown && f.lights.size() < 255 && n + 7 + f.lights.size() + after <= cap;
+    if (!lights) cut = true;
+    out[n++] = f.id, out[n++] = f.type;
+    put16(out + n, f.periodMs), n += 2;
+    out[n++] = f.size, out[n++] = f.spread;
+    out[n++] = lights ? static_cast<uint8_t>(f.lights.size()) : 255;
+    if (lights)
+      for (uint8_t id : f.lights) out[n++] = id;
+    ++*count;
+  }
+  count = out + n++;
+  *count = 0;
+  for (uint8_t id : s.parked) {
+    if (n + 1 > cap || *count == 255) {
+      cut = true;
+      break;
+    }
+    out[n++] = id;
+    ++*count;
+  }
+  out[0] = cut || s.cut || fxN < s.effects.size() ? 1 : 0;
+  return n;
+}
+
+bool decodeStateMore(const uint8_t *b, size_t n, ShowState &s) {
+  ShowState t;
+  size_t i = 0;
+  auto have = [&](size_t k) { return i + k <= n; };
+  if (!have(2)) return false;
+  t.cut = b[i++] & 1;
+  for (uint8_t c = b[i++]; c; c--) {
+    if (!have(2)) return false;
+    ShowState::Master m;
+    m.group = b[i++], m.level = b[i++];
+    t.masters.push_back(m);
+  }
+  if (!have(1)) return false;
+  for (uint8_t c = b[i++]; c; c--) {
+    if (!have(7)) return false;
+    ShowState::Fx f;
+    f.id = b[i++], f.type = b[i++];
+    f.periodMs = get16(b + i), i += 2;
+    f.size = b[i++], f.spread = b[i++];
+    const uint8_t k = b[i++];
+    f.lightsKnown = k != 255;
+    if (f.lightsKnown) {
+      if (!have(k)) return false;
+      f.lights.assign(b + i, b + i + k);
+      i += k;
+    }
+    t.effects.push_back(f);
+  }
+  if (!have(1)) return false;
+  const uint8_t c = b[i++];
+  if (!have(c)) return false;
+  t.parked.assign(b + i, b + i + c);
+  s.more = true;
+  s.cut = t.cut;
+  s.masters = std::move(t.masters);
+  s.effects = std::move(t.effects);
+  s.parked = std::move(t.parked);
+  return true;
+}
+
 bool Core::sendState(const ShowState &s) {
   if (!active_) return false;
-  uint8_t b[kStateLen];
+  uint8_t b[kMaxBody];
   for (size_t i = 0; i < kMaxLists; i++) put16(b + 2 * i, static_cast<uint16_t>(s.cues[i]));
   uint8_t *p = b + 2 * kMaxLists;
   p[0] = s.master;
   p[1] = s.blackout ? 1 : 0;
   p[2] = s.programmer;
   put16(p + 3, s.editing);
-  return sendFrame(Type::State, b, sizeof(b));
+  return sendFrame(Type::State, b, kStateLen + encodeStateMore(s, b + kStateLen, kMaxBody - kStateLen));
 }
 
 bool Core::sendControl(const std::string &cmd) {
@@ -382,6 +472,7 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
         s.blackout = p[1] & 1;
         s.programmer = p[2];
         s.editing = get16(p + 3);
+        if (bn > kStateLen) decodeStateMore(body + kStateLen, bn - kStateLen, s);
         onState(from == leader(), s);
       }
       break;

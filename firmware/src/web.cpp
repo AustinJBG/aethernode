@@ -320,7 +320,20 @@ int pathLight() {
   return id >= 1 && id <= 255 ? static_cast<int>(id) : -1;
 }
 
-void showChanged() { g_ctx.showStore->markDirty(millis()); }
+void showChanged() {
+  if (!++*g_ctx.showVersion) *g_ctx.showVersion = 1;
+  g_ctx.showStore->markDirty(millis());
+}
+
+// A member: a request that changes the show has just gone to the leader, and the changed show
+// hasn't come back yet. A whole show saved from this node's page in that gap would go out as the
+// newest and undo it.
+uint32_t g_showAtLeaderMs = 0, g_showAtLeaderRev = 0;
+bool showAtLeader() {
+  if (!g_showAtLeaderMs) return false;
+  if (*g_ctx.showVersion != g_showAtLeaderRev || millis() - g_showAtLeaderMs > 4000) g_showAtLeaderMs = 0;
+  return g_showAtLeaderMs != 0;
+}
 
 // ---- setup -----------------------------------------------------------------------------------
 
@@ -346,6 +359,7 @@ void buildStatus(JsonDocument &d) {
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
+  d["showVersion"] = *g_ctx.showVersion;
   d["resetReason"] = diag::resetCode();  // 6/7 = watchdog, 32 = network stuck
   d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
   if (diag::memoryLow()) d["memoryLow"] = true;
@@ -397,14 +411,36 @@ void buildStatus(JsonDocument &d) {
   const bool member = cluster_link::liveState(live);  // another node runs the show: show its state
   d["master"] = member ? live.master / 255.0 : g_master;
   {
+    // The submasters, effects and parks are the leader's: a member shows those (they used to be
+    // this node's own: full, none and none, whatever the leader was doing)
+    const bool theirs = member && live.more;
+    if (member) d["leaderExtras"] = theirs;  // false: a leader from before 0.19.19 doesn't send them
     JsonArray gm = d["groupMasters"].to<JsonArray>();
     for (const GroupConfig &g : c.groups) {
       JsonObject o = gm.add<JsonObject>();
       o["id"] = g.id;
-      o["level"] = g_ctx.node->groupMaster(g.id);
+      uint8_t level = theirs ? 255 : g_ctx.node->groupMaster(g.id);
+      if (theirs)
+        for (const cluster::ShowState::Master &x : live.masters)
+          if (x.group == g.id) level = x.level;
+      o["level"] = level;
     }
     JsonArray fx = d["effects"].to<JsonArray>();
+    if (theirs) {
+      for (const cluster::ShowState::Fx &r : live.effects) {
+        JsonObject o = fx.add<JsonObject>();
+        o["id"] = r.id;
+        o["type"] = effectName(static_cast<EffectType>(r.type));
+        JsonArray l = o["lights"].to<JsonArray>();
+        for (uint8_t id : r.lights) l.add(id);
+        if (!r.lightsKnown) o["lightsCut"] = true;
+        o["period"] = r.periodMs / 1000.0;
+        o["size"] = r.size;
+        o["spread"] = r.spread;
+      }
+    }
     for (const Effects::Running &r : g_ctx.node->effects().running()) {
+      if (theirs) break;
       JsonObject o = fx.add<JsonObject>();
       o["id"] = r.id;
       o["type"] = effectName(r.spec.type);
@@ -613,7 +649,12 @@ void buildStatus(JsonDocument &d) {
     const int i = patch.indexOfLight(f.lightId);
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
       const size_t k = static_cast<size_t>(i);
-      o["parked"] = m.parked(k);
+      bool parked = m.parked(k);
+      if (member && live.more) {
+        parked = false;
+        for (uint8_t id : live.parked) parked = parked || id == f.lightId;
+      }
+      o["parked"] = parked;
       // Who controls it: "" (nobody: holding its last look), local, park, identify, or a
       // console (sacn/artnet, with its name)
       const bool held = m.controller(k)[0] == '\0';
@@ -1526,17 +1567,31 @@ void handleGetShow() {
   const std::string json = showToJson(*g_ctx.show);
   if (json.empty()) return sendError(503, "not enough free memory just now: try again");
   g_server.sendHeader("Cache-Control", "no-store");
+  g_server.sendHeader("X-Show-Version", String(*g_ctx.showVersion));  // to send back as ?base= with a save
   g_server.send(200, "application/json", json.c_str());
 }
 
+// POST /api/show?base=<revision>: the whole show, on top of the revision the page loaded (the
+// X-Show-Version of its GET, or the status's showVersion). 409 if the show has changed since: a
+// page open since morning used to undo everything recorded and re-timed from other pages. With no
+// base (Companion, a script, a page from before 0.19.19) it's taken as it is.
 void handlePostShow() {
   if (!adminOnly()) return;
-  Show next;
+  const bool hasBase = g_server.hasArg("base");
+  if (hasBase && showAtLeader())
+    return sendError(409, "the cluster's leader is still making the last change to the show: try again in a moment");
+  const String &body = reqArg("plain");
   std::string err;
-  if (!showFromJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
-  *g_ctx.show = next;
+  uint32_t rev = *g_ctx.showVersion;
+  const ShowEdit r = applyShowEdit(body.c_str(), body.length(), hasBase, strtoul(g_server.arg("base").c_str(), nullptr, 10), rev,
+                                   *g_ctx.show, err);
+  if (r == ShowEdit::Stale) return sendError(409, err);
+  if (r == ShowEdit::Bad) return sendError(400, err);
   showChanged();
-  sendOk();
+  JsonDocument d;
+  d["ok"] = true;
+  d["showVersion"] = *g_ctx.showVersion;
+  sendJson(200, d);
 }
 
 void handleRecord() {
@@ -1545,8 +1600,13 @@ void handleRecord() {
   const int32_t fade = fadeArgMs(p);
   const double want = p.num("id", 0);
   if (!(want >= 0 && want <= 999)) return sendError(400, "look id must be 1-999");
+  // new: the id is for a new look (a page on a member picks it, as the leader can't send one
+  // back). If a look has it by now, nothing is recorded: it used to be replaced.
+  const bool isNew = p.num("new", 0) != 0;
+  if (isNew && want > 0 && findScene(*g_ctx.show, static_cast<uint16_t>(want)))
+    return sendError(409, "look " + std::to_string(static_cast<int>(want)) + " already exists");
   const uint16_t id = g_ctx.playback->record(p.str("name"), fade < 0 ? 2000 : static_cast<uint32_t>(fade),
-                                             static_cast<uint16_t>(want));
+                                             static_cast<uint16_t>(want), isNew);
   if (!id) return sendError(409, "the show is full");
   showChanged();
   JsonDocument d;
@@ -1701,6 +1761,14 @@ bool passToLeader() {
               cmd.length() > cluster::kMaxControl ? "too long to pass on to the cluster's leader"
                                                   : "the cluster has no leader to pass this to");
     return true;
+  }
+  {
+    // the show changes there, and comes back as a new version of the cluster's show
+    const String u = g_server.uri();
+    if (u.endsWith("/record") || u.endsWith("/update") || u.endsWith("/delete") || u == "/api/powerup") {
+      g_showAtLeaderMs = millis() | 1;
+      g_showAtLeaderRev = *g_ctx.showVersion;
+    }
   }
   JsonDocument d;
   d["ok"] = true;

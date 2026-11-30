@@ -78,6 +78,7 @@ static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // readin
 static uint32_t g_netGen = 0;
 static std::string g_ntpApplied;  // tz + server the clock was last started with
 static uint32_t g_configVersion = 1;
+static uint32_t g_showVersion = 1;  // see WebContext::showVersion
 
 static bool g_pairingMode = false;
 static uint32_t g_pairingUntil = 0;
@@ -576,6 +577,8 @@ void setup() {
   ctx.show = &g_show;
   ctx.showStore = &g_showStore;
   ctx.configVersion = &g_configVersion;
+  g_showVersion = esp_random() | 1;
+  ctx.showVersion = &g_showVersion;
   ctx.setPairingMode = setPairingMode;
   ctx.pairingMode = [] { return g_pairingMode; };
   ctx.pairingSecondsLeft = pairingSecondsLeft;
@@ -628,6 +631,7 @@ void setup() {
     configChanged();
     g_store.saveNow(g_cfg);
     g_showStore.saveNow(g_show);
+    if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
     if (inputs) restartUdp();
   };
   ch.saveSettings = [] { g_store.markDirty(millis()); };

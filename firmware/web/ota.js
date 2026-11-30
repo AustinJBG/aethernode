@@ -26,7 +26,9 @@ function render(j){ota=j;const L=j.latest,S={'up-to-date':['ok','up to date'],av
  flag.style.display=j.newer?'':'none';flag.textContent='v'+(L?L.version.split(' ')[0]:'')+' is out';
  if(cfg&&document.activeElement!=$('otaFeed'))$('otaFeed').value=cfg.otaFeed||'';if(cfg)$('otaAuto').checked=!!cfg.otaAutoCheck}
 async function load(base=''){const r=await fetch(base+'/api/ota',{cache:'no-store'});return r.json()}
-async function refresh(){try{render(await load())}catch(e){}}
+async function refresh(){try{render(await load())}catch(e){}
+ // A member does not ask the feed (the leader does, for the cluster): its notice comes from the leader
+ try{const c=st&&st.cluster;if(c&&c.up&&c.role=='member'&&c.leaderIp&&!(ota&&ota.newer)){const j=await load('http://'+c.leaderIp);if(j.newer&&j.latest){flag.style.display='';flag.textContent='v'+j.latest.version.split(' ')[0]+' is out'}}}catch(e){}}
 async function post(base,path){const r=await fetch(base+path,{method:'POST',headers:fwAuth?{Authorization:fwAuth}:{}});let j={};try{j=await r.json()}catch(e){}return{status:r.status,j}}
 // Asks a node to install, follows its download; '' when it's restarting into the new one, 'same' if it already runs it, else what went wrong
 async function installOn(base,name,v,show){for(;;){let r;try{r=await post(base,'/api/ota/install?version='+encodeURIComponent(v))}catch(e){return "didn't answer"}

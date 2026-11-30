@@ -603,6 +603,33 @@ static void test_show_frames() {
   TEST_ASSERT_TRUE(sb.blackout);
   TEST_ASSERT_EQUAL(3, sb.programmer);
   TEST_ASSERT_EQUAL(300, sb.editing);
+  TEST_ASSERT_TRUE(sb.more);  // the submasters, effects and parks came too (none)
+  TEST_ASSERT_EQUAL(0, static_cast<int>(sb.masters.size() + sb.effects.size() + sb.parked.size()));
+
+  // A member's page shows the leader's submasters, effects and parked lights (0.19.19)
+  s.masters = {{1, 77}, {4, 255}};
+  ShowState::Fx fx;
+  fx.id = 9, fx.type = 2, fx.periodMs = 60000, fx.size = 200, fx.spread = 31, fx.lights = {3, 1, 2};
+  s.effects = {fx};
+  s.parked = {2, 250};
+  TEST_ASSERT_TRUE(a.core.sendState(s));
+  TEST_ASSERT_EQUAL(4, sb.cues[0]);
+  TEST_ASSERT_TRUE(sb.more);
+  TEST_ASSERT_FALSE(sb.cut);
+  TEST_ASSERT_EQUAL(2, static_cast<int>(sb.masters.size()));
+  TEST_ASSERT_EQUAL(4, sb.masters[1].group);
+  TEST_ASSERT_EQUAL(77, sb.masters[0].level);
+  TEST_ASSERT_EQUAL(1, static_cast<int>(sb.effects.size()));
+  TEST_ASSERT_EQUAL(9, sb.effects[0].id);
+  TEST_ASSERT_EQUAL(2, sb.effects[0].type);
+  TEST_ASSERT_EQUAL(60000, sb.effects[0].periodMs);
+  TEST_ASSERT_EQUAL(200, sb.effects[0].size);
+  TEST_ASSERT_EQUAL(31, sb.effects[0].spread);
+  TEST_ASSERT_TRUE(sb.effects[0].lightsKnown);
+  TEST_ASSERT_EQUAL(3, static_cast<int>(sb.effects[0].lights.size()));
+  TEST_ASSERT_EQUAL(3, sb.effects[0].lights[0]);  // in order
+  TEST_ASSERT_EQUAL(2, static_cast<int>(sb.parked.size()));
+  TEST_ASSERT_EQUAL(250, sb.parked[1]);
 
   // console input: only the leader takes it, with the slots where they belong
   int atA = 0, atC = 0;
@@ -902,6 +929,61 @@ static void test_room_to_apply() {
   TEST_ASSERT_TRUE(roomFor(1000000, 1000000) == kMaxBlob);
 }
 
+// More than one frame holds: what's sent says it was cut short, every effect still has its id (so
+// its Stop works), and what arrives is whole. Damaged bytes give none of it.
+static void test_show_state_more_than_fits() {
+  ShowState s;
+  for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
+  for (uint8_t e = 1; e <= 8; e++) {
+    ShowState::Fx f;
+    f.id = e, f.type = 1, f.periodMs = 2000, f.size = 255, f.spread = 255;
+    for (int l = 1; l <= 60; l++) f.lights.push_back(static_cast<uint8_t>(l));
+    s.effects.push_back(f);
+  }
+  for (int l = 1; l <= 200; l++) s.parked.push_back(static_cast<uint8_t>(l));
+  uint8_t b[kMaxBody];
+  const size_t cap = kMaxBody - (2 * kMaxLists + 5);
+  const size_t n = encodeStateMore(s, b, cap);
+  TEST_ASSERT_TRUE(n <= cap);
+  ShowState back;
+  TEST_ASSERT_TRUE(decodeStateMore(b, n, back));
+  TEST_ASSERT_TRUE(back.more);
+  TEST_ASSERT_TRUE(back.cut);
+  TEST_ASSERT_EQUAL(32, static_cast<int>(back.masters.size()));
+  TEST_ASSERT_EQUAL(96, back.masters[31].level);
+  TEST_ASSERT_EQUAL(8, static_cast<int>(back.effects.size()));  // every one can be stopped
+  TEST_ASSERT_TRUE(back.effects[0].lightsKnown);                // the first's lights fitted
+  TEST_ASSERT_EQUAL(60, static_cast<int>(back.effects[0].lights.size()));
+  TEST_ASSERT_FALSE(back.effects[7].lightsKnown);               // the last's didn't
+  TEST_ASSERT_EQUAL(8, back.effects[7].id);
+  TEST_ASSERT_TRUE(back.parked.size() < 200);
+  // through a real frame as well
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), m(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, m, "m1", 100);
+  run(clock, air, 1500);
+  ShowState got;
+  m.core.onState = [&](bool, const ShowState &x) { got = x; };
+  TEST_ASSERT_TRUE(a.core.sendState(s));
+  TEST_ASSERT_TRUE(got.more);
+  TEST_ASSERT_TRUE(got.cut);
+  TEST_ASSERT_EQUAL(8, static_cast<int>(got.effects.size()));
+  // damaged: cut off anywhere, it's refused whole and the state keeps what it had
+  for (size_t k = 0; k < n; k++) {
+    ShowState d;
+    d.parked = {7};
+    if (!decodeStateMore(b, k, d)) {
+      TEST_ASSERT_FALSE(d.more);
+      TEST_ASSERT_EQUAL(1, static_cast<int>(d.parked.size()));
+    }
+  }
+  ShowState none;
+  TEST_ASSERT_FALSE(decodeStateMore(b, 0, none));
+  TEST_ASSERT_EQUAL(0, encodeStateMore(s, b, 3));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_leader_keeps_the_lead);
@@ -927,5 +1009,6 @@ int main() {
   RUN_TEST(test_refused_version_is_not_claimed_and_is_asked_for_again_later);
   RUN_TEST(test_version_too_big_for_memory_is_refused);
   RUN_TEST(test_room_to_apply);
+  RUN_TEST(test_show_state_more_than_fits);
   return UNITY_END();
 }

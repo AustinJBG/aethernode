@@ -377,6 +377,33 @@ to its old network by itself.
    the leader's takes the lead from it. **Leave cluster** keeps the node's current lights and show
    but stops sharing.
 
+**What the top of the page tells you.** These show on every tab, on every member's page:
+
+- **Saved on all 3 nodes** appears for a few seconds after you save something (a look, a cue list,
+  a setting) once every member holds it. While it's on its way you see **Sending to the other
+  nodes**. The settings and the show travel over the cluster link (ESP-NOW), not the Wi-Fi.
+- **aethernode-xxxx out of step** stays up for as long as a member doesn't hold the newest
+  settings and show. Tap it, or the network chip beside it, for the list: each member, whether
+  it's in step, its own network link and when it was last heard, plus how control from this page
+  travels (it runs here on the leader; from a member it goes to the leader over the cluster link).
+- **Firmware differs** means a member runs another firmware version than this node. A fix only
+  helps once every node has it, and nodes on different versions may not share everything: tap it
+  to go to **Setup > System** and update them all.
+- **v0.x is out** means a newer firmware has been published. It needs **Check once a day** ticked
+  under **Setup > System > Updates** (off by default, shared by the cluster); the leader checks
+  and every member's page shows it.
+- A red bar, **Connection to the node lost**, with the page greyed out, means the node has stopped
+  answering this page (power, Wi-Fi, a restart): what's on screen may be out of date. The page
+  keeps retrying and comes back by itself.
+
+**Several people editing.** Each page keeps a copy of the show and loads it again when it changes
+anywhere (another page, Companion, another member). A save made from an out-of-date copy is
+refused, not applied: the page loads the newest show and asks you to make the change again. If
+you have unsaved cue or schedule changes and someone else changes the cue lists meanwhile, the
+**Unsaved** mark says so and **Save** asks whether to load theirs or save yours over it. Recording
+a look from a member's page never replaces a look recorded elsewhere in the same moment: it takes
+the next free number.
+
 The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
 cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
 (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the

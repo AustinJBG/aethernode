@@ -637,6 +637,81 @@ static void test_no_memory_never_gives_part_of_a_show_or_settings() {
   TEST_ASSERT_EQUAL(60, static_cast<int>(keep.scenes.size()));
 }
 
+// A full universe with these slots first (the sender's whole frame, as a console sends it)
+static std::vector<uint8_t> dmx(std::initializer_list<uint8_t> first) {
+  std::vector<uint8_t> s(512, 0);
+  size_t i = 0;
+  for (uint8_t v : first) s[i++] = v;
+  return s;
+}
+
+// A page on a member picked "the next free id" from its copy of the show, which another page had
+// since used: Record replaced that look and said "Recorded". A new look now never replaces one.
+void test_record_as_new_never_replaces_a_look() {
+  Rig r;
+  r.sacn(dmx({200, 255, 0, 0, 0, 100, 0, 255, 0, 0}));
+  r.run(50);
+  const uint16_t id = r.pb.record("The designer's", 1500);
+  TEST_ASSERT_TRUE(id > 0);
+  const Scene before = *findScene(r.show, id);
+  r.sacn(dmx({10, 0, 0, 255, 0, 10, 0, 0, 255, 0}));
+  r.run(50);
+  TEST_ASSERT_EQUAL(0, r.pb.record("Tablet", 500, id, true));  // taken: nothing is recorded
+  const Scene *after = findScene(r.show, id);
+  TEST_ASSERT_NOT_NULL(after);
+  TEST_ASSERT_EQUAL_STRING("The designer's", after->name.c_str());
+  TEST_ASSERT_EQUAL(1500, after->fadeMs);
+  TEST_ASSERT_TRUE(after->lights[0].v == before.lights[0].v);
+  TEST_ASSERT_EQUAL(1, static_cast<int>(r.show.scenes.size()));
+  // a free id is recorded as asked, and Re-record (not new) still replaces
+  TEST_ASSERT_EQUAL(id + 1, r.pb.record("Tablet", 500, id + 1, true));
+  TEST_ASSERT_EQUAL(id, r.pb.record("", 700, id));
+  TEST_ASSERT_EQUAL(700, findScene(r.show, id)->fadeMs);
+  TEST_ASSERT_FALSE(findScene(r.show, id)->lights[0].v == before.lights[0].v);
+}
+
+// A page that has been open since morning saved one fade, and with it its whole old copy of the
+// show: every look and cue changed from other pages since was undone. A show is now only taken
+// from a page that loaded the revision the node holds.
+void test_stale_show_is_not_taken() {
+  Rig r;
+  r.scene(1, 1000, fv(255, 255, 0, 0), fv(0, 0, 0, 0));
+  uint32_t rev = 41;
+  const std::string morning = showToJson(r.show);  // the page's copy
+  // another page records a look: the show moves on
+  r.sacn(dmx({200, 255, 0, 0, 0, 100, 0, 255, 0, 0}));
+  r.run(50);
+  TEST_ASSERT_TRUE(r.pb.record("Evening", 1000) > 0);
+  rev++;
+  const std::string now = showToJson(r.show);
+  std::string err;
+  TEST_ASSERT_TRUE(ShowEdit::Stale == applyShowEdit(morning.data(), morning.size(), true, 41, rev, r.show, err));
+  TEST_ASSERT_EQUAL(42, rev);
+  TEST_ASSERT_EQUAL_STRING(now.c_str(), showToJson(r.show).c_str());  // nothing undone
+  TEST_ASSERT_FALSE(err.empty());
+  // the page loads the show again and makes its change on top of it
+  Show mine;
+  TEST_ASSERT_TRUE(showFromJson(now, mine, err));
+  mine.scenes[0].fadeMs = 2500;
+  const std::string edit = showToJson(mine);
+  TEST_ASSERT_TRUE(ShowEdit::Applied == applyShowEdit(edit.data(), edit.size(), true, 42, rev, r.show, err));
+  TEST_ASSERT_EQUAL(43, rev);
+  TEST_ASSERT_EQUAL(2500, r.show.scenes[0].fadeMs);
+  TEST_ASSERT_EQUAL(2, static_cast<int>(r.show.scenes.size()));
+  // a show that can't be read changes nothing, and a sender that names no revision (Companion,
+  // a script, a page from before) is taken as before
+  const char *bad = "{\"scenes\":[{\"id\":1},{\"id\":1}]}";
+  TEST_ASSERT_TRUE(ShowEdit::Bad == applyShowEdit(bad, strlen(bad), true, 43, rev, r.show, err));
+  TEST_ASSERT_EQUAL(43, rev);
+  TEST_ASSERT_EQUAL(2, static_cast<int>(r.show.scenes.size()));
+  TEST_ASSERT_TRUE(ShowEdit::Applied == applyShowEdit(morning.data(), morning.size(), false, 0, rev, r.show, err));
+  TEST_ASSERT_EQUAL(44, rev);
+  TEST_ASSERT_EQUAL(1, static_cast<int>(r.show.scenes.size()));
+  rev = 0xFFFFFFFFu;  // the revision is never 0
+  TEST_ASSERT_TRUE(ShowEdit::Applied == applyShowEdit(morning.data(), morning.size(), true, 0xFFFFFFFFu, rev, r.show, err));
+  TEST_ASSERT_EQUAL(1, rev);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_show_json_ct_gm);
@@ -657,5 +732,7 @@ int main(int, char **) {
   RUN_TEST(test_recorded_long_name_still_loads);
   RUN_TEST(test_show_with_long_names_loads_shortened);
   RUN_TEST(test_no_memory_never_gives_part_of_a_show_or_settings);
+  RUN_TEST(test_record_as_new_never_replaces_a_look);
+  RUN_TEST(test_stale_show_is_not_taken);
   return UNITY_END();
 }
