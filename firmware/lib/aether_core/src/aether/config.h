@@ -59,6 +59,9 @@ struct NodeConfig {
   std::string apPass = "aethernode";  // WPA2: 8-63 characters
   bool forceAp = false;               // start the access point straight away
   uint32_t apFallbackS = 30;          // join Wi-Fi for this long before starting the access point
+  // A fixed address instead of one from the network (DHCP): all blank = automatic. Ethernet's on a
+  // wired board, the Wi-Fi's otherwise. The DNS server is optional (the gateway is used).
+  std::string staticIp, staticMask, staticGateway, staticDns;
   // Inputs
   uint16_t universe = 1;  // sACN numbering; Art-Net port-address universe - 1
   uint16_t startAddress = 1;

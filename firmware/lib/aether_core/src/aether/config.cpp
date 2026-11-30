@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include "json_alloc.h"
+#include "net_policy.h"
 
 #include "ota_feed.h"
 
@@ -130,6 +131,10 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["wifiSsid"] = c.wifiSsid;
   d["forceAp"] = c.forceAp;
   d["apFallbackS"] = c.apFallbackS;
+  d["staticIp"] = c.staticIp;
+  d["staticMask"] = c.staticMask;
+  d["staticGateway"] = c.staticGateway;
+  d["staticDns"] = c.staticDns;
   d["universe"] = c.universe;
   d["startAddress"] = c.startAddress;
   d["sacn"] = c.sacn;
@@ -220,6 +225,7 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.universe < 1 || c.universe > 63999) return err = "universe must be 1-63999", false;
   if (c.startAddress < 1 || c.startAddress > 512) return err = "start address must be 1-512", false;
   if (c.apFallbackS < 5 || c.apFallbackS > 600) return err = "access point fallback must be 5-600 s", false;
+  if (!net_policy::validStatic(c.staticIp, c.staticMask, c.staticGateway, c.staticDns, err)) return false;
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
   if (!c.otaFeed.empty() && !ota_feed::validUrl(c.otaFeed))
@@ -288,6 +294,9 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<const char *>(o, "wifiSsid", n.wifiSsid, err)) return false;
   if (!readField<bool>(o, "forceAp", n.forceAp, err)) return false;
   if (!readUint(o, "apFallbackS", n.apFallbackS, 5, 600, err)) return false;
+  if (!readField<const char *>(o, "staticIp", n.staticIp, err) || !readField<const char *>(o, "staticMask", n.staticMask, err) ||
+      !readField<const char *>(o, "staticGateway", n.staticGateway, err) || !readField<const char *>(o, "staticDns", n.staticDns, err))
+    return false;
   if (!readUint(o, "universe", n.universe, 1, 63999, err)) return false;
   if (!readUint(o, "startAddress", n.startAddress, 1, 512, err)) return false;
   if (!readField<bool>(o, "sacn", n.sacn, err)) return false;
@@ -465,7 +474,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
 const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass",
                                       // (the admin password and API token are the cluster's: a member
                                       // with none of its own could rewrite everyone's lights and show)
-                                      "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
+                                      "forceAp", "apFallbackS", "staticIp", "staticMask", "staticGateway", "staticDns", "sidusAddr", "clusterName", "clusterKey",
                                       "clusterChannel", "clusterPriority", "clearAdminPass",
                                       // inputs and sources: a member's own, so a change can't cut
                                       // another node off what it's listening to. (The time zone is
@@ -527,7 +536,8 @@ const GroupConfig *findGroup(const NodeConfig &cfg, uint8_t id) {
 
 bool networkChanged(const NodeConfig &a, const NodeConfig &b) {
   return a.name != b.name || a.wifiSsid != b.wifiSsid || a.wifiPass != b.wifiPass || a.apPass != b.apPass ||
-         a.forceAp != b.forceAp || a.apFallbackS != b.apFallbackS || a.multicast != b.multicast || a.osc != b.osc || a.oscPort != b.oscPort ||
+         a.forceAp != b.forceAp || a.apFallbackS != b.apFallbackS || a.staticIp != b.staticIp || a.staticMask != b.staticMask ||
+         a.staticGateway != b.staticGateway || a.staticDns != b.staticDns || a.multicast != b.multicast || a.osc != b.osc || a.oscPort != b.oscPort ||
          a.universe != b.universe || a.sacn != b.sacn || a.artnet != b.artnet;
 }
 
@@ -628,6 +638,7 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.adminPass = d.adminPass;
   cfg.forceAp = d.forceAp;
   cfg.apFallbackS = d.apFallbackS;
+  cfg.staticIp.clear(), cfg.staticMask.clear(), cfg.staticGateway.clear(), cfg.staticDns.clear();  // (a wrong one is how a node gets lost)
   cfg.clusterName.clear();
   std::fill(cfg.clusterKey, cfg.clusterKey + 16, 0);
 }

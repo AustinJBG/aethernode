@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.19.17",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A Wi-Fi drop no longer sends the node to its access point",
+          "detail": "When the Wi-Fi dropped, even for a moment, a node opened its own access point at once and then looked for the Wi-Fi only 15 seconds in every minute, and not at all while a phone was connected to it: a router restarting took the nodes off the network for minutes. A node that has been on the Wi-Fi now waits 3 minutes before opening its access point and tries the network every 5 seconds meanwhile, so it's back within seconds of the network returning. It tries on the channel the cluster link uses, so a cluster keeps running while the router is away. On its access point it keeps trying whoever is connected."
+        },
+        {
+          "type": "added",
+          "title": "Fixed address",
+          "detail": "A node can be given a fixed address, subnet mask, gateway and DNS server on Setup > Network, for a network with no DHCP. It applies to the cable on a wired node and to the Wi-Fi on others, and all four left blank means automatic, as before. The settings are checked before they're saved, the BOOT-button network reset clears them, and a wired node with a fixed address keeps its own access point up for 3 minutes after power-up as a way back in."
+        }
+      ]
+    },
+    {
       "version": "0.19.16",
       "stage": "InDev",
       "date": "2026-11-30",

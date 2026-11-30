@@ -119,7 +119,7 @@ The node runs on the production network when there is one, and on a single cable
 
 **Addressing and discovery**
 
-- DHCP with a reservation by default, static IP optional. If Ethernet gets no DHCP answer, fall back to a configured static address so a direct laptop cable still works.
+- DHCP with a reservation by default, static IP optional (address, mask, gateway and DNS on Setup > Network). Not built yet: falling back to a configured address when Ethernet gets no DHCP answer; today a fixed address is used always or not at all.
 - mDNS name per node (`aethernode-1.local`), so you never have to hunt for an IP.
 - Answers Art-Net ArtPoll with its name, IP and universe, so Onyx and other consoles list it.
 - Prints mode and IP over USB at boot. The on-board LED shows the state: no network, network up, receiving data.

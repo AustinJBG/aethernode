@@ -90,13 +90,28 @@ On the setup page, under **Network**: tap **Scan**, pick the network, type its p
 (or the node's IP from your router) to get back to the page.
 
 If the network isn't there at power-up, the node keeps trying for 30 seconds and then starts its
-own access point again, so you can always reach it. It looks for the Wi-Fi again every minute.
+own access point again, so you can always reach it. On the access point it looks for the Wi-Fi
+again every 30 seconds (every 2 minutes while a phone is connected to it), and drops the access
+point when it joins.
+
+If the Wi-Fi goes away while the node is on it (a router restarting, say), the node waits 3
+minutes before opening its access point. Meanwhile it tries the network every 5 seconds on the
+channel it was on, so it's back within seconds of the network returning, and a cluster carries on
+running over its own link the whole time.
+
+**A fixed address.** On a network with no DHCP, give the node its address under **Setup >
+Network**: the address, the subnet mask and the gateway (the DNS server is optional), then **Save
+and restart**. It applies to the cable on a WT32-ETH01 and to the Wi-Fi on other boards; leave all
+four blank to go back to automatic. If the node can't be reached afterwards, the address was
+wrong for that network: hold **BOOT** for 10 seconds to clear the network settings, or on a wired
+node switch it off and on, after which its own access point stays up for 3 minutes.
 
 Set an **admin password** under **Security** before the node goes on a shared network. Without
 one, anyone on the network can change its settings.
 
-The WT32-ETH01 build joins a wired network on its own (DHCP): plug in Ethernet and find it at
-http://aethernode-xxxx.local.
+The WT32-ETH01 build joins a wired network on its own (DHCP, or the fixed address above): plug in
+Ethernet and find it at http://aethernode-xxxx.local. Once the cable has an address the node's own
+access point switches off; it comes back if the cable goes.
 
 ## 3. Pair lights
 

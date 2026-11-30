@@ -1,0 +1,88 @@
+#include "net_policy.h"
+
+#include <cctype>
+
+namespace aether {
+namespace net_policy {
+
+bool parseIp4(const std::string &s, uint32_t &out) {
+  size_t at = 0;
+  uint32_t v = 0;
+  for (int i = 0; i < 4; i++) {
+    if (at >= s.size() || !isdigit(static_cast<unsigned char>(s[at]))) return false;
+    uint32_t n = 0;
+    int digits = 0;
+    while (at < s.size() && isdigit(static_cast<unsigned char>(s[at])) && digits < 4) n = n * 10 + static_cast<uint32_t>(s[at++] - '0'), digits++;
+    if (digits > 3 || n > 255) return false;
+    v = (v << 8) | n;
+    if (i < 3) {
+      if (at >= s.size() || s[at] != '.') return false;
+      at++;
+    }
+  }
+  if (at != s.size()) return false;
+  out = v;
+  return true;
+}
+
+bool validStatic(const std::string &ip, const std::string &mask, const std::string &gateway, const std::string &dns,
+                 std::string &err) {
+  if (ip.empty() && mask.empty() && gateway.empty() && dns.empty()) return true;  // automatic
+  uint32_t a = 0, m = 0, g = 0, d = 0;
+  if (!parseIp4(ip, a) || !parseIp4(mask, m) || !parseIp4(gateway, g))
+    return err = "fixed address: the address, the subnet mask and the gateway are all needed, as numbers like 10.0.20.50 (or leave all blank for automatic)", false;
+  if (!dns.empty() && !parseIp4(dns, d)) return err = "fixed address: the DNS server isn't an address", false;
+  // A mask is ones then zeros, and leaves room for more than the two reserved addresses
+  const uint32_t inv = ~m;
+  if (m == 0 || (inv & (inv + 1)) != 0 || inv < 3) return err = "fixed address: that isn't a subnet mask (255.255.255.0 is the usual one)", false;
+  if ((a & m) != (g & m)) return err = "fixed address: the gateway isn't on the same subnet as the address", false;
+  if ((a & inv) == 0 || (a & inv) == inv) return err = "fixed address: that address is the subnet's own or its broadcast address", false;
+  if (a == g) return err = "fixed address: the address and the gateway are the same", false;
+  if ((a >> 24) == 0 || (a >> 24) == 127 || (a >> 24) >= 224) return err = "fixed address: that isn't an address a node can have", false;
+  return true;
+}
+
+WifiFallback::Do WifiFallback::step(const In &in) {
+  if (in.staUp) {
+    joined_ = true;
+    lostAt_ = 0;
+    trying_ = false;
+    quiet_ = false;
+    tries_ = 0;
+    return in.apOn ? Do::StopAp : Do::None;
+  }
+  if (!lostAt_) lostAt_ = in.nowMs ? in.nowMs : 1;
+  if (!in.apOn) {
+    const uint32_t grace = joined_ && kRejoinGraceMs > in.fallbackMs ? kRejoinGraceMs : in.fallbackMs;
+    if (in.nowMs - lostAt_ >= grace) {
+      lastTry_ = in.nowMs;
+      trying_ = false;
+      tries_ = 0;
+      return Do::StartAp;
+    }
+    if (!joined_) return Do::None;  // never joined: the driver is still looking, as at every start
+    if (!quiet_) {
+      quiet_ = true;
+      lastTry_ = in.nowMs - kQuickMs + kFirstTryMs;  // the first try comes soon: most drops are short
+      return Do::Quiet;
+    }
+    if (in.nowMs - lastTry_ < kQuickMs) return Do::None;
+    lastTry_ = in.nowMs;
+    tries_++;
+    return tries_ % 6 == 0 ? Do::TryAny : Do::TryKnown;
+  }
+  if (!trying_) {
+    if (in.nowMs - lastTry_ < (in.apClients ? kRetryBusyMs : kRetryMs)) return Do::None;
+    trying_ = true;
+    lastTry_ = in.nowMs;
+    tries_++;
+    return tries_ % 3 == 0 ? Do::TryAny : Do::TryKnown;
+  }
+  if (in.nowMs - lastTry_ < (in.apClients ? kTryBusyMs : kTryMs)) return Do::None;
+  trying_ = false;
+  lastTry_ = in.nowMs;
+  return Do::StopTrying;
+}
+
+}  // namespace net_policy
+}  // namespace aether

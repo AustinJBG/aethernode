@@ -1,0 +1,199 @@
+// What a node does when its Wi-Fi goes away, and whether a fixed address makes sense.
+#include <unity.h>
+
+#include <string>
+
+#include "aether/config.h"
+#include "aether/net_policy.h"
+
+using namespace aether;
+using namespace aether::net_policy;
+using Do = WifiFallback::Do;
+
+void setUp() {}
+void tearDown() {}
+
+static WifiFallback::In in(uint32_t now, bool staUp, bool apOn, uint8_t clients = 0) {
+  WifiFallback::In i;
+  i.nowMs = now, i.staUp = staUp, i.apOn = apOn, i.apClients = clients, i.fallbackMs = 30000;
+  return i;
+}
+
+// A node that has never joined (wrong password, network not there): its access point after the
+// configured 30 s, as before, and the driver's own search is left running until then
+static void test_never_joined_opens_the_access_point_after_the_setting() {
+  WifiFallback f;
+  for (uint32_t t = 1000; t < 31000; t += 100) TEST_ASSERT_TRUE(f.step(in(t, false, false)) == Do::None);
+  TEST_ASSERT_TRUE(f.step(in(31000, false, false)) == Do::StartAp);
+  TEST_ASSERT_FALSE(f.joinedBefore());
+}
+
+// The case that took the nodes off the network for minutes: the Wi-Fi drops on a node that was
+// on it. It used to open its access point at once. Now it waits 3 minutes, trying the channel it
+// knows every 5 s (and every channel on each sixth try), and is back within seconds of the
+// network returning.
+static void test_a_drop_is_waited_out_with_quick_tries() {
+  WifiFallback f;
+  TEST_ASSERT_TRUE(f.step(in(1000, true, false)) == Do::None);
+  TEST_ASSERT_TRUE(f.joinedBefore());
+  const uint32_t lost = 600000;
+  TEST_ASSERT_TRUE(f.step(in(lost, false, false)) == Do::Quiet);  // the driver's non-stop search is stopped
+  int known = 0, any = 0;
+  uint32_t first = 0, apAt = 0;
+  for (uint32_t t = lost + 100; t <= lost + 200000 && !apAt; t += 100) {
+    const Do d = f.step(in(t, false, false));
+    if (d == Do::TryKnown) known++;
+    if (d == Do::TryAny) any++;
+    if ((d == Do::TryKnown || d == Do::TryAny) && !first) first = t;
+    if (d == Do::StartAp) apAt = t;
+    TEST_ASSERT_TRUE(d != Do::Quiet && d != Do::StopAp && d != Do::StopTrying);
+  }
+  TEST_ASSERT_EQUAL_UINT32(lost + 500, first);       // most drops are short: the first try comes soon
+  TEST_ASSERT_EQUAL_UINT32(lost + 180000, apAt);     // 3 minutes, not at once
+  TEST_ASSERT_EQUAL(36, known + any);                // every 5 s
+  TEST_ASSERT_EQUAL(6, any);                         // each sixth looks on every channel
+}
+
+static void test_back_on_the_wifi_during_the_wait() {
+  WifiFallback f;
+  f.step(in(1000, true, false));
+  TEST_ASSERT_TRUE(f.step(in(50000, false, false)) == Do::Quiet);
+  TEST_ASSERT_TRUE(f.step(in(50500, false, false)) == Do::TryKnown);
+  TEST_ASSERT_TRUE(f.step(in(52000, true, false)) == Do::None);  // joined: nothing more to do
+  // and a later drop starts over: its own 3 minutes, its own first quick try
+  TEST_ASSERT_TRUE(f.step(in(900000, false, false)) == Do::Quiet);
+  TEST_ASSERT_TRUE(f.step(in(900400, false, false)) == Do::None);
+  TEST_ASSERT_TRUE(f.step(in(900500, false, false)) == Do::TryKnown);
+  for (uint32_t t = 900600; t < 900000 + 180000; t += 100) TEST_ASSERT_TRUE(f.step(in(t, false, false)) != Do::StartAp);
+  TEST_ASSERT_TRUE(f.step(in(900000 + 180000, false, false)) == Do::StartAp);
+}
+
+// On its access point it keeps looking for the Wi-Fi: every 30 s for 15 s, and with a phone
+// connected (it used not to look at all then) every 2 minutes for 8 s. When it joins, the access
+// point goes.
+static void test_on_the_access_point_it_keeps_trying() {
+  WifiFallback f;
+  uint32_t t = 1000;
+  for (; f.step(in(t, false, false)) != Do::StartAp; t += 100) TEST_ASSERT_TRUE(t < 40000);
+  const uint32_t ap = t;
+  // nobody connected
+  Do seq[6];
+  uint32_t at[6];
+  int n = 0;
+  for (t = ap + 100; n < 6; t += 100) {
+    const Do d = f.step(in(t, false, true, 0));
+    if (d != Do::None) seq[n] = d, at[n] = t, n++;
+    TEST_ASSERT_TRUE(t < ap + 400000);
+  }
+  TEST_ASSERT_TRUE(seq[0] == Do::TryKnown && at[0] == ap + 30000);
+  TEST_ASSERT_TRUE(seq[1] == Do::StopTrying && at[1] == ap + 45000);
+  TEST_ASSERT_TRUE(seq[2] == Do::TryKnown && at[2] == ap + 75000);
+  TEST_ASSERT_TRUE(seq[3] == Do::StopTrying);
+  TEST_ASSERT_TRUE(seq[4] == Do::TryAny);  // each third try looks on every channel
+  TEST_ASSERT_TRUE(seq[5] == Do::StopTrying);
+  // a phone on the access point: still tried, less often and for less long
+  const uint32_t busy = t;
+  uint32_t tryAt = 0, stopAt = 0;
+  for (; !stopAt; t += 100) {
+    const Do d = f.step(in(t, false, true, 1));
+    if ((d == Do::TryKnown || d == Do::TryAny) && !tryAt) tryAt = t;
+    if (d == Do::StopTrying) stopAt = t;
+    TEST_ASSERT_TRUE(t < busy + 400000);
+  }
+  TEST_ASSERT_TRUE(tryAt != 0);
+  TEST_ASSERT_UINT32_WITHIN(200, 120000, tryAt - at[5]);
+  TEST_ASSERT_EQUAL_UINT32(8000, stopAt - tryAt);
+  // the Wi-Fi is back
+  TEST_ASSERT_TRUE(f.step(in(t, true, true, 1)) == Do::StopAp);
+  TEST_ASSERT_TRUE(f.step(in(t + 100, true, false)) == Do::None);
+}
+
+// Across the 49.7-day wrap of the millisecond clock
+static void test_across_the_clock_wrap() {
+  WifiFallback f;
+  f.step(in(1000, true, false));
+  const uint32_t lost = 0xFFFFFFFFu - 60000;  // a minute before the wrap
+  TEST_ASSERT_TRUE(f.step(in(lost, false, false)) == Do::Quiet);
+  int tries = 0;
+  uint32_t apAfter = 0;
+  for (uint32_t dt = 100; dt <= 200000 && !apAfter; dt += 100) {
+    const Do d = f.step(in(lost + dt, false, false));
+    tries += d == Do::TryKnown || d == Do::TryAny;
+    if (d == Do::StartAp) apAfter = dt;
+  }
+  TEST_ASSERT_EQUAL_UINT32(180000, apAfter);
+  TEST_ASSERT_EQUAL(36, tries);
+}
+
+static void test_ip4() {
+  uint32_t v = 0;
+  TEST_ASSERT_TRUE(parseIp4("10.0.20.50", v));
+  TEST_ASSERT_EQUAL_HEX32(0x0A001432, v);
+  TEST_ASSERT_TRUE(parseIp4("255.255.255.0", v));
+  TEST_ASSERT_EQUAL_HEX32(0xFFFFFF00, v);
+  for (const char *bad : {"", "10.0.20", "10.0.20.50.1", "10.0.20.256", "10.0.20.-1", "10.0.20.5 ", " 10.0.20.5", "10..20.5", "a.b.c.d", "10.0.20.0005", "10,0,20,5"})
+    TEST_ASSERT_FALSE_MESSAGE(parseIp4(bad, v), bad);
+}
+
+static void test_fixed_address() {
+  std::string err;
+  TEST_ASSERT_TRUE(validStatic("", "", "", "", err));  // automatic
+  TEST_ASSERT_TRUE_MESSAGE(validStatic("10.0.20.50", "255.255.255.0", "10.0.20.1", "", err), err.c_str());
+  TEST_ASSERT_TRUE_MESSAGE(validStatic("192.168.1.200", "255.255.255.0", "192.168.1.1", "8.8.8.8", err), err.c_str());
+  TEST_ASSERT_TRUE_MESSAGE(validStatic("172.16.5.9", "255.255.0.0", "172.16.0.1", "", err), err.c_str());
+  // part of it missing
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "", "", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.255.255.0", "", "", err));
+  TEST_ASSERT_FALSE(validStatic("", "", "", "8.8.8.8", err));
+  // not a mask
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.0.255.0", "10.0.20.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "0.0.0.0", "10.0.20.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.255.255.255", "10.0.20.50", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.255.255.254", "10.0.20.51", "", err));
+  // the gateway somewhere else
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.255.255.0", "10.0.21.1", "", err));
+  // the subnet's own address, its broadcast address, the gateway's
+  TEST_ASSERT_FALSE(validStatic("10.0.20.0", "255.255.255.0", "10.0.20.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.255", "255.255.255.0", "10.0.20.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.1", "255.255.255.0", "10.0.20.1", "", err));
+  // not an address a node can have
+  TEST_ASSERT_FALSE(validStatic("127.0.0.5", "255.255.255.0", "127.0.0.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("224.0.0.5", "255.255.255.0", "224.0.0.1", "", err));
+  TEST_ASSERT_FALSE(validStatic("10.0.20.50", "255.255.255.0", "10.0.20.1", "dns.example", err));
+}
+
+// The settings keep it, refuse nonsense, never share it across a cluster, and the BOOT-button
+// network reset clears it (a wrong fixed address is how a node gets lost)
+static void test_fixed_address_in_the_settings() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson(R"({"staticIp":"10.0.20.50","staticMask":"255.255.255.0","staticGateway":"10.0.20.1"})", c, err));
+  TEST_ASSERT_EQUAL_STRING("10.0.20.50", c.staticIp.c_str());
+  NodeConfig back;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c, true), back, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.50", back.staticIp.c_str());
+  TEST_ASSERT_EQUAL_STRING("255.255.255.0", back.staticMask.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.1", back.staticGateway.c_str());
+  TEST_ASSERT_TRUE(networkChanged(NodeConfig(), c));  // it needs a restart to take effect
+  NodeConfig keep = c;
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"staticGateway":"10.0.99.1"})", keep, err));
+  TEST_ASSERT_EQUAL_STRING("10.0.20.1", keep.staticGateway.c_str());  // refused, and nothing changed
+  const std::string shared = sharedConfigJson(c);
+  TEST_ASSERT_TRUE(shared.find("10.0.20.50") == std::string::npos);
+  TEST_ASSERT_TRUE(shared.find("staticIp") == std::string::npos);
+  resetNetwork(c);
+  TEST_ASSERT_TRUE(c.staticIp.empty() && c.staticMask.empty() && c.staticGateway.empty() && c.staticDns.empty());
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_never_joined_opens_the_access_point_after_the_setting);
+  RUN_TEST(test_a_drop_is_waited_out_with_quick_tries);
+  RUN_TEST(test_back_on_the_wifi_during_the_wait);
+  RUN_TEST(test_on_the_access_point_it_keeps_trying);
+  RUN_TEST(test_across_the_clock_wrap);
+  RUN_TEST(test_ip4);
+  RUN_TEST(test_fixed_address);
+  RUN_TEST(test_fixed_address_in_the_settings);
+  return UNITY_END();
+}

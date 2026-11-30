@@ -1,6 +1,7 @@
 #include "net.h"
 
 #include <ESPmDNS.h>
+#include <cstring>
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
 #ifdef AETHER_ETH
@@ -12,15 +13,21 @@ namespace aether {
 namespace {
 #ifdef AETHER_ETH
 volatile bool g_ethUp = false;
+bool g_ethFixed = false;  // a fixed address: up as soon as the cable is
 void onEthEvent(WiFiEvent_t e) {
   if (e == ARDUINO_EVENT_ETH_GOT_IP) g_ethUp = true;
+  if (e == ARDUINO_EVENT_ETH_CONNECTED && g_ethFixed) g_ethUp = true;
   if (e == ARDUINO_EVENT_ETH_DISCONNECTED || e == ARDUINO_EVENT_ETH_STOP) g_ethUp = false;
 }
 #endif
-constexpr uint32_t kRetryEveryMs = 60000;  // in access-point fallback, look for the Wi-Fi again
-constexpr uint32_t kRetryForMs = 15000;
-uint32_t g_lastRetryMs = 0;
-bool g_retrying = false;
+// A wired node with a fixed address keeps its start-up access point this long, so one given a
+// wrong address can still be reached (after a power cycle) and put right
+constexpr uint32_t kFixedGraceMs = 180000;
+IPAddress ipOf(const std::string &s) {
+  IPAddress a;
+  a.fromString(s.c_str());
+  return a;
+}
 }  // namespace
 
 void Net::begin(const NodeConfig &cfg) {
@@ -28,17 +35,25 @@ void Net::begin(const NodeConfig &cfg) {
   startMs_ = millis();
   WiFi.persistent(false);  // our own settings store holds the credentials
   WiFi.setHostname(cfg_.name.c_str());
+  const bool fixed = !cfg_.staticIp.empty();
+  const IPAddress fip = ipOf(cfg_.staticIp), fgw = ipOf(cfg_.staticGateway), fmask = ipOf(cfg_.staticMask),
+                  fdns = ipOf(cfg_.staticDns.empty() ? cfg_.staticGateway : cfg_.staticDns);
 #ifdef AETHER_ETH
+  g_ethFixed = fixed;
   WiFi.onEvent(onEthEvent);
   // WT32-ETH01: LAN8720 at PHY address 1, power on GPIO16, MDC 23, MDIO 18, clock in on GPIO0
   ETH.begin(1, 16, 23, 18, ETH_PHY_LAN8720, ETH_CLOCK_GPIO0_IN);
   ETH.setHostname(cfg_.name.c_str());
+  if (fixed) ETH.config(fip, fgw, fmask, fdns);  // (after begin, in this Arduino core)
 #endif
   if (cfg_.forceAp || cfg_.wifiSsid.empty()) {
-    startAccessPoint();
+    startAp();
   } else {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+#ifndef AETHER_ETH
+    if (fixed) WiFi.config(fip, fgw, fmask, fdns);
+#endif
     WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
     wifiTried_ = true;
   }
@@ -63,6 +78,11 @@ std::string Net::clusterApPass(const NodeConfig &c) {
 }
 
 void Net::startAccessPoint() {
+  manualAp_ = true;
+  startAp();
+}
+
+void Net::startAp() {
   if (apOn_) return;
   WiFi.mode(wifiTried_ ? WIFI_AP_STA : WIFI_AP);
   // In a cluster: the cluster's network, on its channel (the cluster link shares the radio)
@@ -72,13 +92,18 @@ void Net::startAccessPoint() {
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
   if (wifiTried_) {
-    // Scanning for a missing network makes the access point hop channels, so retry now and then
-    // instead of all the time
+    // Looking for a missing network all the time makes the access point hop channels: from here
+    // the Wi-Fi is tried now and then instead (net_policy.h)
     WiFi.setAutoReconnect(false);
     WiFi.disconnect();
-    g_lastRetryMs = millis();
-    g_retrying = false;
   }
+}
+
+void Net::stopAp() {
+  dns_.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);  // (the radio stays on for the cluster link)
+  apOn_ = false;
 }
 
 void Net::loop() {
@@ -90,45 +115,62 @@ void Net::loop() {
   const bool ethUp = false;
 #endif
 
-  Mode m = ethUp ? Mode::Ethernet : staUp ? Mode::Wifi : apOn_ ? Mode::AccessPoint : Mode::Connecting;
-
-  // Joined the Wi-Fi after falling back: the access point isn't needed any more
-  if (staUp && apOn_ && !cfg_.forceAp) {
-    dns_.stop();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    apOn_ = false;
-    g_retrying = false;
-    m = ethUp ? Mode::Ethernet : Mode::Wifi;
+  // Where the Wi-Fi is, for a quick try at it later
+  if (staUp && !staWasUp_) {
+    if (const uint8_t *bssid = WiFi.BSSID()) {
+      memcpy(lastBssid_, bssid, 6);
+      lastChannel_ = static_cast<uint8_t>(WiFi.channel());
+      haveKnown_ = lastChannel_ >= 1 && lastChannel_ <= 13;
+    }
   }
+  staWasUp_ = staUp;
 
 #ifdef AETHER_ETH
   // On the wire: the access point isn't needed. (It stayed up for ever beside the cable.) It comes
   // back if the cable goes; the Wi-Fi radio stays on for the cluster link.
-  if (ethUp && apOn_ && !cfg_.forceAp) {
-    dns_.stop();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    apOn_ = false;
-    g_retrying = false;
-  }
+  if (ethUp && apOn_ && !cfg_.forceAp && !manualAp_ && (cfg_.staticIp.empty() || now - startMs_ >= kFixedGraceMs)) stopAp();
 #endif
 
-  if (m == Mode::Connecting && !apOn_ && now - startMs_ >= cfg_.apFallbackS * 1000UL) startAccessPoint();
-
-  if (apOn_ && wifiTried_ && !staUp) {
-    if (!g_retrying && now - g_lastRetryMs >= kRetryEveryMs && WiFi.softAPgetStationNum() == 0) {
-      WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
-      g_retrying = true;
-      g_lastRetryMs = now;
-    } else if (g_retrying && now - g_lastRetryMs >= kRetryForMs) {
-      WiFi.disconnect();
-      g_retrying = false;
-      g_lastRetryMs = now;
+  // The Wi-Fi came back, or went away (net_policy.h)
+  if (wifiTried_ && !cfg_.forceAp && !manualAp_ && !ethUp) {
+    net_policy::WifiFallback::In in;
+    in.nowMs = now;
+    in.staUp = staUp;
+    in.apOn = apOn_;
+    in.apClients = apOn_ ? static_cast<uint8_t>(WiFi.softAPgetStationNum()) : 0;
+    in.fallbackMs = cfg_.apFallbackS * 1000UL;
+    using Do = net_policy::WifiFallback::Do;
+    switch (fallback_.step(in)) {
+      case Do::Quiet:
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect();
+        break;
+      case Do::StartAp:
+        startAp();
+        break;
+      case Do::StopAp:
+        stopAp();
+        break;
+      case Do::TryKnown:
+        if (haveKnown_) {
+          WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str(), lastChannel_, lastBssid_);
+          break;
+        }
+        [[fallthrough]];
+      case Do::TryAny:
+        WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
+        break;
+      case Do::StopTrying:
+        WiFi.disconnect();
+        break;
+      default:
+        break;
     }
   }
-  if (!staUp && mode_ == Mode::Wifi) startMs_ = now;  // lost the Wi-Fi: the fallback timer starts again
+
+  const Mode m = ethUp ? Mode::Ethernet : staUp ? Mode::Wifi : apOn_ ? Mode::AccessPoint : Mode::Connecting;
+  // No Wi-Fi network set and nothing else up (a wired node with its cable out): the access point
+  if (!wifiTried_ && m == Mode::Connecting && !apOn_ && now - startMs_ >= cfg_.apFallbackS * 1000UL) startAp();
 
   if (apOn_) dns_.processNextRequest();
   if (m != mode_) setMode(m);

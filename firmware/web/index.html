@@ -293,7 +293,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f">Wi-Fi password <span id="passSet" class="faint"></span></label><input id="wifiPass" type="password" placeholder="leave blank to keep">
 <label class="f">Access-point password (8+ characters)</label><input id="apPass" type="password" placeholder="leave blank to keep">
 <label class="ck" style="margin-top:12px"><input type="checkbox" id="forceAp"> Always start the access point</label>
-<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><p class="tips">Saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself.</p></div>
+<label class="f" style="margin-top:16px" for="stIp">Fixed address <span class="faint">(leave all four blank to get one from the network)</span></label>
+<div class="row"><input type="text" id="stIp" class="grow" placeholder="Address, e.g. 10.0.20.50" aria-label="Fixed address" maxlength="15" inputmode="decimal"><input type="text" id="stMask" class="grow" placeholder="Subnet mask, e.g. 255.255.255.0" aria-label="Subnet mask" maxlength="15" inputmode="decimal"></div>
+<div class="row"><input type="text" id="stGw" class="grow" placeholder="Gateway, e.g. 10.0.20.1" aria-label="Gateway" maxlength="15" inputmode="decimal"><input type="text" id="stDns" class="grow" placeholder="DNS server (optional)" aria-label="DNS server" maxlength="15" inputmode="decimal"></div>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><p class="tips">Saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself. A fixed address is for a network with no DHCP: it applies to the cable on a wired node and to the Wi-Fi otherwise. If the node can't be reached on it afterwards, hold BOOT for 10 s to clear the network settings, or on a wired node switch it off and on: its own access point then stays up for 3 minutes.</p></div>
 <div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" placeholder="leave blank to keep">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
@@ -699,6 +702,7 @@ function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.o
 async function loadCfg(){cfg=await (await fetch('/api/config')).json();if(document.activeElement!==$('spAp'))$('spAp').value=cfg.aputureSpeed??15;if(document.activeElement!==$('spBulb'))$('spBulb').value=cfg.bulbSpeed??15;renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
  $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
+[['stIp','staticIp'],['stMask','staticMask'],['stGw','staticGateway'],['stDns','staticDns']].forEach(p=>{if(document.activeElement!==$(p[0]))$(p[0]).value=cfg[p[1]]||''});
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
  $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
@@ -732,7 +736,8 @@ async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wif
   r.ok?moved.push(n.name):failed.push(n.name+' ('+(j.error||r.status)+')')}
  if(failed.length&&!await ask('Not every member took it','Moving: '+(moved.join(', ')||'none')+'. Not moved: '+failed.join(', ')+'. Move this node too?',{ok:'Move this node'}))return;
  api('/api/wifi/try',{ssid,pass}).then(()=>note('Moving to '+ssid+': reconnect to '+st.name+'.local on it in a minute'))}
-function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked};
+function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked,
+  staticIp:$('stIp').value.trim(),staticMask:$('stMask').value.trim(),staticGateway:$('stGw').value.trim(),staticDns:$('stDns').value.trim()};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
 function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}

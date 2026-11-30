@@ -10,6 +10,7 @@
 #include <IPAddress.h>
 
 #include "aether/config.h"
+#include "aether/net_policy.h"
 
 namespace aether {
 
@@ -19,14 +20,14 @@ class Net {
 
   void begin(const NodeConfig &cfg);
   void loop();
-  void startAccessPoint();  // now, until restart (BOOT held 3 s)
+  void startAccessPoint();  // now, until restart (BOOT held 3 s): the Wi-Fi isn't looked for meanwhile
 
   Mode mode() const { return mode_; }
   const char *modeName() const;
   bool up() const { return mode_ != Mode::Connecting; }
   bool apOn() const { return apOn_; }
   IPAddress ip() const;
-  bool dhcp() const { return true; }
+  bool dhcp() const { return cfg_.staticIp.empty(); }
   int rssi() const;
   String ssid() const;
   // The access point's name: the node's own, or in a cluster the one every member opens, so a
@@ -40,6 +41,14 @@ class Net {
 
  private:
   void setMode(Mode m);
+  void startAp();
+  void stopAp();
+  net_policy::WifiFallback fallback_;
+  bool manualAp_ = false;   // asked for by hand: stays until restart
+  bool staWasUp_ = false;
+  bool haveKnown_ = false;  // where the Wi-Fi was last seen, for a quick try
+  uint8_t lastChannel_ = 0;
+  uint8_t lastBssid_[6] = {0};
   NodeConfig cfg_;
   Mode mode_ = Mode::Connecting;
   bool apOn_ = false;

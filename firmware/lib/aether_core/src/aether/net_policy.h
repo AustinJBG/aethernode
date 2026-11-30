@@ -1,0 +1,70 @@
+// Network decisions that don't need the network to test: what a node does when its Wi-Fi goes
+// away, and whether a fixed address makes sense. Pure C++; net.cpp does what these say.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace aether {
+namespace net_policy {
+
+// ---- a fixed address ---------------------------------------------------------------------------
+// "a.b.c.d", four numbers 0-255 -> a in the top byte. False for anything else.
+bool parseIp4(const std::string &s, uint32_t &out);
+// All four blank: the address comes from the network (DHCP). Otherwise the address, the mask and
+// the gateway are all needed and must agree (a real mask, the gateway on the same subnet, the
+// address not the subnet's own or its broadcast); the DNS server is optional. `err` says what's wrong.
+bool validStatic(const std::string &ip, const std::string &mask, const std::string &gateway, const std::string &dns,
+                 std::string &err);
+
+// ---- Wi-Fi that goes away -----------------------------------------------------------------------
+// A node that can't join its Wi-Fi opens its own access point, so there's always a way in. That
+// used to happen the moment the Wi-Fi dropped (the timer it waited on was only ever started at
+// boot), and once on its access point the node looked for the Wi-Fi 15 s in every 60, and not at
+// all while a phone was connected to it: a router restarting mid-show took the nodes off the
+// network for minutes.
+//
+// Now a node that has been on the Wi-Fi since it started waits kRejoinGraceMs for it to come back
+// before it opens the access point, trying every kQuickMs meanwhile; one that has never joined (a
+// wrong password, a network that isn't there) opens it after the configured time, as before. On
+// the access point it keeps trying, whoever is connected: every kRetryMs, or every kRetryBusyMs
+// while someone is using the access point (a try can interrupt them).
+//
+// The tries look where the Wi-Fi was last seen: one channel, which is the channel the cluster
+// link is on, so the radio doesn't leave it. Left to itself the Wi-Fi driver looks on every
+// channel without a pause, and a node doing that hears little of the cluster: its lights would
+// stop following the leader for as long as the router was away. Every sixth try (every third on
+// the access point) looks everywhere, in case the network came back on another channel.
+class WifiFallback {
+ public:
+  static constexpr uint32_t kRejoinGraceMs = 180000;
+  static constexpr uint32_t kQuickMs = 5000, kFirstTryMs = 500;
+  static constexpr uint32_t kRetryMs = 30000, kRetryBusyMs = 120000;
+  static constexpr uint32_t kTryMs = 15000, kTryBusyMs = 8000;
+
+  struct In {
+    uint32_t nowMs = 0;
+    bool staUp = false;      // joined to the Wi-Fi
+    bool apOn = false;       // the node's own access point is up
+    uint8_t apClients = 0;   // devices connected to it
+    uint32_t fallbackMs = 30000;  // the setting: how long a node that has never joined waits
+  };
+  enum class Do : uint8_t {
+    None,
+    Quiet,       // just lost the Wi-Fi: stop the driver's own non-stop search (the tries below replace it)
+    StartAp,     // open the access point (and stop the background rejoining: it makes the access point hop channels)
+    StopAp,      // back on the Wi-Fi: the access point isn't needed
+    TryKnown,    // try the Wi-Fi where it was last seen (one channel: quick, and doesn't disturb the access point)
+    TryAny,      // try it wherever it is (every third try: it may have changed channel)
+    StopTrying,  // that try is over
+  };
+  Do step(const In &in);
+  bool joinedBefore() const { return joined_; }
+
+ private:
+  bool joined_ = false, trying_ = false, quiet_ = false;
+  uint32_t lostAt_ = 0, lastTry_ = 0, tries_ = 0;
+};
+
+}  // namespace net_policy
+}  // namespace aether
