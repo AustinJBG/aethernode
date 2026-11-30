@@ -8,8 +8,12 @@
 //
 // Refresh: a bulb misses the odd command, and a light that then stops changing (Out, the end of a
 // fade, a blink) would stay wrong. So once a light's value has settled, it goes out again
-// refresh1Ms and then refresh2Ms after its last send. Refreshes only use air time nothing else
-// wants: they go out when no new value is waiting.
+// refresh1Ms and then refresh2Ms after its last send. Refreshes use the air time nothing else
+// wants: they go out when no new value is waiting. One exception: while other lights keep
+// changing (an effect, a chase) there is always a new value waiting, and a refresh would wait for
+// as long as the effect ran, so a bulb that missed its cue to black stayed lit. A refresh that is
+// kRefreshLateMs overdue takes one slot in kRefreshEvery, once every light now waiting has been
+// sent to since it came due. It never goes ahead of a value that hasn't had its turn.
 #pragma once
 
 #include <array>
@@ -107,7 +111,10 @@ class BrMeshDriver : public OutputDriver {
   };
 
   bool pickNext(uint32_t now, uint8_t &id);
-  void queueRefresh(uint32_t now);
+  static constexpr uint32_t kRefreshLateMs = 300;
+  static constexpr uint8_t kRefreshEvery = 4;
+  bool queueRefresh(uint32_t now, uint32_t lateMs, bool first);
+  uint8_t busySlots_ = 0;  // sends that weren't refreshes, since the last refresh or idle slot
   void settled(Slot &s, uint32_t now);
   uint8_t refreshCursor_ = 1;
   void startSend(uint8_t id, uint32_t now);

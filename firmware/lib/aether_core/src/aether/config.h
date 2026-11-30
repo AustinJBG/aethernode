@@ -101,6 +101,12 @@ struct NodeConfig {
   uint8_t sidusAppKey[16] = {0};
   uint32_t sidusIv = 0;
   uint16_t sidusAddr = 0x0001;
+  // Every address a node has sent from with these keys: this node's, the ones it has left, the
+  // other members' (theirs too while they're switched off). None is ever taken again: the lights
+  // remember how far each one counted (see sidusSeqSpent in sidus.h), and a node that started
+  // from 1 on a used address would be ignored. Shared across a cluster and kept in backups, in
+  // order. Settings read in only ever add to it.
+  std::vector<uint8_t> sidusUsed;
   // Cluster (see cluster.h): an empty name means this node isn't in one. The key (a secret)
   // seals the cluster link, the channel is the Wi-Fi channel the link runs on (every member's
   // Wi-Fi must use it), and the lowest priority leads.
@@ -130,7 +136,9 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
 // inputs, sources and clock (universe, start address, sACN/Art-Net/OSC, local priority, time zone).
 std::string sharedConfigJson(const NodeConfig &cfg);
 // Applies another member's sharedConfigJson. Any per-node field in it is ignored.
-bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err);
+// more: set when this node's sidusUsed holds addresses the sender's didn't (the lists are joined,
+// and this node should publish the result so every member has all of them).
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err, bool *more = nullptr);
 // The fields sharedConfigJson leaves out (null-terminated list)
 extern const char *const kPerNodeFields[];
 
@@ -159,6 +167,12 @@ uint8_t freeLightId(const NodeConfig &cfg);
 // Unicast address for the next Aputure light: above every light's elements, from 0x0100 up (the
 // addresses below are for the nodes themselves). 0 if the mesh is full.
 uint16_t nextSidusAddress(const NodeConfig &cfg);
+// An address for a node itself (1-255) that nothing has sent from: not this node's present one,
+// not in sidusUsed, not a light's, not one in `inUse` (the members heard now). 0 if none is left.
+uint16_t freshSidusAddr(const NodeConfig &cfg, const std::vector<uint16_t> &inUse);
+// Notes an address as sent from, never to be taken again. True if it wasn't there yet (0 and
+// anything over 255 are ignored).
+bool useSidusAddr(NodeConfig &cfg, uint16_t addr);
 // Adds a paired Aputure light with a free light ID at the next free DMX address. Returns its ID,
 // or 0 if there's no room.
 uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, const uint8_t devKey[16],

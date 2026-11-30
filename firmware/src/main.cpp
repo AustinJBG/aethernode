@@ -335,6 +335,10 @@ static void updateLed() {
 
 // ---- console extras (node-level commands the core console doesn't know) --------------------
 
+// Why this node has to move to another Sidus address at the next check (the cluster says ours is
+// another member's, or it was asked for on the console), or null
+static const char *g_sidusMoveWhy = nullptr;
+
 static bool nodeCommand(const std::string &line) {
   if (line == "net") return printNet(), true;
   if (line == "pairmode on") return setPairingMode(true), true;
@@ -350,6 +354,12 @@ static bool nodeCommand(const std::string &line) {
     g_playback.release();
     g_node.releaseParks();
     g_log.write("OK released to the network\n");
+    return true;
+  }
+  if (line == "aputure newaddr") {  // a test: do the Aputure lights follow this node to a new address?
+    if (!g_cfg.hasSidusKeys) return g_log.write("ERR no Aputure light has been paired\n"), true;
+    g_sidusMoveWhy = "asked for on the console";
+    g_log.write("OK moving within a second\n");
     return true;
   }
   if (line == "config") {
@@ -378,6 +388,28 @@ static bool nodeCommand(const std::string &line) {
 
 // ---- Aputure lights ----------------------------------------------------------------------------
 
+// Moves this node to a Sidus address nothing has sent from, where the sequence count starts again
+// (see sidus.h sidusSeqSpent and sidus_mesh::addressSpent). The old one is never taken again.
+static void takeFreshSidusAddr(const char *why) {
+  std::vector<uint16_t> inUse;
+  if (!g_cfg.clusterName.empty())
+    for (const cluster::Member &m : cluster_link::core().members()) inUse.push_back(m.sidusAddr);
+  const uint16_t a = freshSidusAddr(g_cfg, inUse);
+  static bool said = false;
+  if (!a) {
+    if (!said) g_log.printf("WARN no Sidus address is left for this node (%s): Aputure lights may ignore it\n", why);
+    said = true;
+    return;
+  }
+  g_log.printf("Aputure: this node now sends from Sidus address %u (was %u): %s\n", a, g_cfg.sidusAddr, why);
+  useSidusAddr(g_cfg, g_cfg.sidusAddr);
+  g_cfg.sidusAddr = a;
+  useSidusAddr(g_cfg, a);
+  sidus_mesh::startAddress(g_cfg, true);
+  configChanged();
+  g_store.saveNow(g_cfg);
+}
+
 // Starts pairing the next Aputure light; returns what's wrong, or "" once it's started
 static std::string startAputurePairing() {
   if (!freeLightId(g_cfg) || !nextFreeAddress(g_cfg)) return "no room for another light";
@@ -386,6 +418,7 @@ static std::string startAputurePairing() {
     esp_fill_random(g_cfg.sidusAppKey, 16);
     g_cfg.sidusIv = 0;
     g_cfg.hasSidusKeys = true;
+    sidus_mesh::startAddress(g_cfg, false);  // keys made here: this address and its count are this node's
     configChanged();
     g_store.saveNow(g_cfg);
   }
@@ -416,6 +449,7 @@ static bool importTestLight() {
     memcpy(g_cfg.sidusAppKey, ak, 16);
     g_cfg.sidusIv = 0;
     g_cfg.hasSidusKeys = true;
+    sidus_mesh::startAddress(g_cfg, false);  // this board's own, from its test build
   }
   bool added = false;
   if (!memcmp(g_cfg.sidusNetKey, nk, 16) && !memcmp(g_cfg.sidusAppKey, ak, 16)) {
@@ -597,10 +631,7 @@ void setup() {
     if (inputs) restartUdp();
   };
   ch.saveSettings = [] { g_store.markDirty(millis()); };
-  ch.sidusMoved = [] {
-    configChanged();
-    g_store.saveNow(g_cfg);
-  };
+  ch.sidusMoved = [] { g_sidusMoveWhy = "another member of the cluster uses the old one"; };
   ch.node = &g_node;
   ch.playback = &g_playback;
   ch.ip = [] {
@@ -804,6 +835,24 @@ void loop() {
   g_test.tick();
   if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
   aputurePaired();
+  // Another member has our Sidus address, it has used all its sequence numbers, or the keys and
+  // the address came from elsewhere: a fresh address. Not while a pairing or a battery read is
+  // using the old one, and in a cluster once the other members are known (so it isn't theirs).
+  static uint32_t lastAddrCheck = 0;
+  if (now - lastAddrCheck >= 1000) {
+    lastAddrCheck = now;
+    if (!sidus_mesh::busy() && strcmp(cluster_link::role(), "starting") != 0) {
+      const char *why = g_sidusMoveWhy;
+      g_sidusMoveWhy = nullptr;
+      if (!why && sidus_mesh::addressSpent())
+        why = sidusSeqSpent(sidus_mesh::sequence()) ? "the old one has used all its sequence numbers"
+                                                    : "these keys and that address came from another node or a backup";
+      if (why) takeFreshSidusAddr(why);
+      // The address this node sends from goes on the cluster's list of used ones (so no node takes
+      // it while this one is switched off). The cluster link sees the change and publishes it.
+      else if (g_cfg.hasSidusKeys && useSidusAddr(g_cfg, g_cfg.sidusAddr)) g_store.markDirty(now);
+    }
+  }
   batteryLoop(now);
   g_web.loop();
   ota_pull::loop(now);

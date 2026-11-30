@@ -61,23 +61,35 @@ void BrMeshDriver::settled(Slot &s, uint32_t now) {
   }
 }
 
-// Nothing new is waiting: queue the next light whose refresh is due (round-robin from a cursor)
-void BrMeshDriver::queueRefresh(uint32_t now) {
+// Queues the next light whose refresh has been due for `lateMs` (round-robin from a cursor), at
+// the back of the queue. first: at the front, and only a refresh that every light now waiting has
+// been sent to since it came due (they've had their turn; a value still waiting for its doesn't
+// get a refresh put ahead of it). False if there's none.
+bool BrMeshDriver::queueRefresh(uint32_t now, uint32_t lateMs, bool first) {
+  uint32_t waited = lateMs;  // the longest a waiting light has gone without a send
+  if (first)
+    for (uint8_t q : order_) {
+      const Slot *w = slots_.find(q);
+      if (!w || !w->everSent) return false;  // a light's first value
+      waited = std::max(waited, now - w->lastSendAtMs);
+    }
   for (int n = 0; n < 255; n++) {
     const uint8_t id = refreshCursor_;
     refreshCursor_ = refreshCursor_ == 255 ? 1 : refreshCursor_ + 1;
     Slot *sp = slots_.find(id);  // (a light never sent to has nothing to refresh)
     if (!sp) continue;
     Slot &s = *sp;
-    if (s.refreshStage && !s.pending && s.encoded && static_cast<int32_t>(now - s.refreshAtMs) >= 0) {
+    if (s.refreshStage && !s.pending && s.encoded && static_cast<int32_t>(now - s.refreshAtMs) >= static_cast<int32_t>(waited)) {
       s.pending = true;
       s.refreshing = true;
       s.sendsLeft = 1;
-      order_.push_back(id);
+      if (first) order_.push_front(id);
+      else order_.push_back(id);
       refreshes_++;
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 bool BrMeshDriver::pickNext(uint32_t now, uint8_t &id) {
@@ -95,6 +107,7 @@ bool BrMeshDriver::pickNext(uint32_t now, uint8_t &id) {
 
 void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   Slot &s = slots_[id];
+  const bool refresh = s.refreshing;
 
   if (!s.encoded) {
     uint8_t payload[fastcon::kPayloadSize];
@@ -121,6 +134,7 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   }
 
   sends_++;
+  if (!refresh && busySlots_ < 255) busySlots_++;
   if (!s.firstSendDone) {
     s.firstSendDone = true;
     valuesSent_++;
@@ -155,7 +169,14 @@ void BrMeshDriver::tick() {
   }
   if (state_ == State::Gap && now - stateStartMs_ >= tun_.gapMs) state_ = State::Idle;
   if (state_ != State::Idle || paused_) return;
-  if (order_.empty() && raw_.empty() && (tun_.refresh1Ms || tun_.refresh2Ms)) queueRefresh(now);
+  if (tun_.refresh1Ms || tun_.refresh2Ms) {
+    if (order_.empty() && raw_.empty()) {
+      busySlots_ = 0;
+      queueRefresh(now, 0, false);
+    } else if (busySlots_ >= kRefreshEvery - 1 && queueRefresh(now, kRefreshLateMs, true)) {
+      busySlots_ = 0;  // new values have had their slots: this one is a well overdue refresh's
+    }
+  }
   const bool rawFirst = !raw_.empty() && (rawTurn_ || order_.empty());
   if (rawFirst) {
     rawTurn_ = false;
@@ -196,6 +217,7 @@ void BrMeshDriver::startRaw(uint32_t now) {
   }
   raw_.pop_front();
   sends_++;
+  if (busySlots_ < 255) busySlots_++;
   state_ = State::Advertising;
   stateStartMs_ = now;
 }

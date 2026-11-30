@@ -190,7 +190,10 @@ doesn't say whether it's charging, only that it's on cable power.
 
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
-it runs the same lights.
+it runs the same lights. (An Aputure light ignores a sender whose message count goes backwards, so
+the spare gives itself a new sender address when it starts, and so does a node that joins a
+cluster. The cluster keeps a list of every address used, so none is used twice. You don't set
+anything; the address is on the status page, under `aputure`.)
 
 ## 4. Run a show from the node (no console)
 
@@ -507,4 +510,5 @@ own page, to end it sooner. The WT32-ETH01 has no status LED, so Locate does not
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
 secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
-`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear all).
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back`, `release` (Clear all) and
+`aputure newaddr` (moves the node to a new Aputure sender address, to test that the lights follow).

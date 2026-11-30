@@ -50,6 +50,14 @@ std::string output();
 
 // The Sidus keys are loaded, so the lights' messages can be built
 bool keysLoaded();
+// The node must stop sending from its present address: its sequence numbers have run out, or the
+// keys and address came from somewhere else (a backup onto a spare, a cluster it has just joined)
+// and how far the lights have counted that address is unknown. main.cpp moves it to a fresh one.
+bool addressSpent();
+// This board now sends with cfg's keys from cfg.sidusAddr. fromOne: an address nothing has sent
+// from, so the count starts again at 1; false: keys the node made itself, the count carries on.
+void startAddress(const NodeConfig &cfg, bool fromOne);
+uint32_t sequence();  // the next number, for the status page
 
 // Battery lights: asks one for its battery (a job: the radio is ours for up to about a second).
 // False if a job is already running.

@@ -259,11 +259,38 @@ void saveSeq(uint32_t upTo) {
   g_seqSaved = upTo;
 }
 
+// What this board's count belongs to: the keys and the address it has been sending from. When
+// either arrives from somewhere else (a backup restored onto a spare, a cluster's keys), the count
+// here says nothing about how far the lights have counted that address.
+uint32_t g_fp = 0;
+bool g_fpKnown = false;
+volatile bool g_spent = false;
+
+uint32_t fingerprint(const NodeConfig &cfg) {
+  if (!cfg.hasSidusKeys) return 0;
+  uint32_t h = 2166136261u;
+  for (uint8_t b : cfg.sidusNetKey) h = (h ^ b) * 16777619u;
+  h = (h ^ (cfg.sidusAddr & 0xFF)) * 16777619u;
+  h = (h ^ (cfg.sidusAddr >> 8)) * 16777619u;
+  return h | 1;
+}
+
+void saveFp(uint32_t fp) {
+  Preferences p;
+  if (p.begin("sidus", false)) {
+    p.putULong("fp", fp);
+    p.end();
+  }
+  g_fp = fp;
+  g_fpKnown = true;
+}
+
 void loadSeq() {
   Preferences p;
   uint32_t s = 0;
   if (p.begin("sidus", true)) {
     s = p.getULong("seq", 0);
+    if (p.isKey("fp")) g_fp = p.getULong("fp", 0), g_fpKnown = true;
     p.end();
   }
   g_net.seq = s ? s : 1;
@@ -285,8 +312,7 @@ uint32_t nextSeq() {
 // ---- radio -------------------------------------------------------------------------------------
 
 Advertiser *g_adv = nullptr;
-volatile bool g_wantAir = false;
-volatile bool g_haveAir = false;
+AirHandoff g_air;
 
 struct Rx {
   uint8_t type;
@@ -332,7 +358,7 @@ void noteService(const uint8_t addr[6], int8_t rssi, const uint8_t *sd, uint8_t 
 }
 
 void onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t len) {
-  if (!g_haveAir || !g_rx) return;
+  if (!g_air.granted() || !g_rx) return;
   g_reports = g_reports + 1;
   for (uint8_t i = 0; i + 1 < len;) {
     const uint8_t l = data[i];
@@ -352,10 +378,15 @@ void onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t l
   }
 }
 
+void giveAir();
+
 bool takeAir() {
-  g_wantAir = true;
-  for (int i = 0; i < 200 && !g_haveAir; i++) vTaskDelay(pdMS_TO_TICKS(10));
-  if (!g_haveAir) return false;
+  g_air.ask();
+  for (int i = 0; i < 200 && !g_air.granted(); i++) vTaskDelay(pdMS_TO_TICKS(10));
+  if (!g_air.granted()) {
+    g_air.done();  // gave up: the light drivers carry on (it used to stay asked for, and they never ran again)
+    return false;
+  }
   xQueueReset(g_rx);
   const uint8_t off[2] = {0, 0};
   const int s0 = hci::command(hci::kLeSetScanEnable, off, 2);
@@ -364,15 +395,18 @@ bool takeAir() {
   const uint8_t on[2] = {1, 0};
   const int s2 = hci::command(hci::kLeSetScanEnable, on, 2);
   if (s1 || s2) say("Scan commands: off %d, params %d, on %d\n", s0, s1, s2);
-  return s2 == 0;
+  if (s2 != 0) {
+    giveAir();  // the radio wouldn't listen: hand it back, don't keep it
+    return false;
+  }
+  return true;
 }
 
 void giveAir() {
   const uint8_t off[2] = {0, 0};
   hci::command(hci::kLeSetScanEnable, off, 2);
   g_adv->stop();
-  g_wantAir = false;  // first: the loop mustn't take the radio back for us in between
-  g_haveAir = false;
+  g_air.done();
 }
 
 void airSend(uint8_t adType, const uint8_t *d, size_t n, uint32_t ms = 70) {
@@ -1366,16 +1400,33 @@ void setKeys(const NodeConfig &cfg) {
   g_net.iv = cfg.sidusIv;
   g_ownAddr = cfg.sidusAddr;
   if (g_net.have) derive();
+  if (!g_adv) return;  // not started (what this board last sent with isn't read yet)
+  const uint32_t fp = fingerprint(cfg);
+  if (!g_fpKnown) saveFp(fp);  // a node from before 0.19.18: what it has been sending with is its own
+  else if (fp == g_fp) g_spent = false;
+  else if (!fp) saveFp(0), g_spent = false;  // the keys are gone
+  else g_spent = true;  // keys or an address from elsewhere: main.cpp takes a fresh address
 }
+
+bool addressSpent() { return g_net.have && (g_spent || sidusSeqSpent(g_net.seq)); }
+
+void startAddress(const NodeConfig &cfg, bool fromOne) {
+  if (fromOne) {
+    portENTER_CRITICAL(&g_seqMux);
+    g_net.seq = 1;
+    portEXIT_CRITICAL(&g_seqMux);
+  }
+  saveSeq(g_net.seq + kSeqBlock);
+  saveFp(fingerprint(cfg));
+  g_spent = false;
+}
+
+uint32_t sequence() { return g_net.seq; }
 
 SidusEncoder &encoder() { return g_encoder; }
 
 bool loop() {
-  if (g_wantAir && !g_haveAir) {
-    g_adv->stop();  // whatever the light drivers had on air
-    g_haveAir = true;
-  }
-  return !g_wantAir;
+  return g_air.loop([] { g_adv->stop(); });
 }
 
 static bool queueJob(const Job &j) { return g_jobs && xQueueSend(g_jobs, &j, 0) == pdTRUE; }

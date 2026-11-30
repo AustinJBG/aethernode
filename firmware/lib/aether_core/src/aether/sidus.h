@@ -196,6 +196,49 @@ class RoutingDriver : public OutputDriver {
   bool sidusTurn_ = false;
 };
 
+// The radio's hand-off between the light drivers (run by the main loop) and a Sidus job (pairing,
+// a battery read, a scan: run by its own task). The job asks and waits to be granted; the loop
+// grants on its next pass; the job says when it's done. A job that gave up waiting, or whose first
+// radio command failed, used to leave "wanted" set for good: the loop then never ran the light
+// drivers again and every light, bulbs included, stopped until the node restarted.
+class AirHandoff {
+ public:
+  // Job: ask for the radio. A grant left over from before doesn't count.
+  void ask() {
+    have_ = false;
+    want_ = true;
+  }
+  bool granted() const { return have_; }
+  bool wanted() const { return want_; }
+  // Job: finished with it, or gave up. The light drivers have the radio again.
+  void done() {
+    want_ = false;  // first: the loop mustn't grant it again in between
+    have_ = false;
+  }
+  // Loop, every pass: hands the radio over when it's asked for (stopLights() is called once, for
+  // whatever the light drivers had on air). True when the light drivers may send.
+  template <typename StopLights>
+  bool loop(StopLights stopLights) {
+    if (want_ && !have_) {
+      stopLights();
+      have_ = true;
+    } else if (!want_ && have_) {
+      have_ = false;
+    }
+    return !want_;
+  }
+
+ private:
+  volatile bool want_ = false, have_ = false;
+};
+
+// A Sidus (Bluetooth Mesh) message carries a 24-bit sequence number, and a light drops anything
+// from a sender whose number doesn't go up. After 16,777,216 messages from one address there are
+// none left (12.9 days of sending at 15 a second): the node then moves to an address it has never
+// sent from, where the count starts again. True when it's time to (a little before the last one).
+constexpr uint32_t kSidusSeqLimit = 0x1000000;
+inline bool sidusSeqSpent(uint32_t next) { return next >= kSidusSeqLimit - 256; }
+
 // "sidus scan [seconds]": how long to listen, in ms. 10 s with no number, otherwise 1-30 s: the
 // scan has the radio, so no light gets anything until it ends (an unbounded one stopped a node's
 // output for days).

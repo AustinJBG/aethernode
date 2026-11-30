@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "0.19.18",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A bulb that missed its cue no longer stays wrong while an effect runs",
+          "detail": "Each value is sent to a bulb again 120 ms and 1 second later, to catch the ones a bulb misses. Those repeats only went out when no light had anything new to send, so while an effect or a chase ran on any lights they never went out at all: a bulb that missed its cue to black stayed lit until the effect stopped. A repeat that is 300 ms overdue now takes one sending slot in four. It still never goes ahead of a light that is waiting for a new value for the first time since the repeat came due, so a cue to many lights is as fast as before."
+        },
+        {
+          "type": "fixed",
+          "title": "A failed Aputure pairing, battery read or scan no longer stops every light",
+          "detail": "Pairing an Aputure light, reading its battery and the scan command borrow the radio from the lights. If the node was too busy to hand it over within 2 seconds, or the radio refused to listen, the job gave up without handing it back: from then on nothing was sent to any light, bulbs included, until the node was restarted. The radio is now handed back every time."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure lights keep answering after 16.7 million messages",
+          "detail": "Each message to an Aputure light carries a count, and the light ignores a sender whose count doesn't go up. The count has room for 16,777,216 messages (about 13 days of a non-stop effect); after that it started again from the bottom and the lights ignored the node until they were paired again. A node that is nearly out now moves to a new sender address, where the count starts again, and never uses the old one again."
+        },
+        {
+          "type": "fixed",
+          "title": "A spare node restored from a backup can run the Aputure lights",
+          "detail": "A backup restored onto a spare node, or a node joining a cluster, got the Aputure keys along with a sender address that another node had already counted up on, and started its own count from 1: the lights ignored it, for hours or days if the first node had run a long time. A node that gets its keys or its address from a backup or from the cluster now takes a new sender address of its own. The cluster keeps a list of every sender address its nodes have used, so none is used twice, even one whose node is switched off. The address and the count are on the status page, and the console command aputure newaddr moves a node to a new one, to test that the lights follow."
+        }
+      ]
+    },
+    {
       "version": "0.19.17",
       "stage": "InDev",
       "date": "2026-11-30",

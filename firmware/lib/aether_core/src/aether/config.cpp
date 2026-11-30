@@ -152,6 +152,10 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["otaAutoCheck"] = c.otaAutoCheck;
   d["pairGroup"] = c.pairGroup;
   d["sidusAddr"] = c.sidusAddr;
+  if (!c.sidusUsed.empty()) {
+    JsonArray r = d["sidusUsed"].to<JsonArray>();
+    for (uint8_t a : c.sidusUsed) r.add(a);
+  }
   d["clusterName"] = c.clusterName;
   d["clusterChannel"] = c.clusterChannel;
   d["clusterPriority"] = c.clusterPriority;
@@ -314,6 +318,14 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;
   if (!readField<bool>(o, "otaAutoCheck", n.otaAutoCheck, err)) return false;
   if (!readUint(o, "sidusAddr", n.sidusAddr, 1, 0x00FF, err)) return false;
+  if (o["sidusUsed"].is<JsonArrayConst>()) {
+    // Added to what's here, never replaced: two members can each add one at the same moment,
+    // and the settings of whichever saved last mustn't bring the other's back into use
+    for (JsonVariantConst v : o["sidusUsed"].as<JsonArrayConst>()) {
+      if (!v.is<long>() || v.as<long>() < 1 || v.as<long>() > 255) return err = "sidusUsed: addresses 1-255", false;
+      useSidusAddr(n, static_cast<uint16_t>(v.as<long>()));
+    }
+  }
   if (!readField<const char *>(o, "clusterName", n.clusterName, err)) return false;
   if (!readUint(o, "clusterChannel", n.clusterChannel, 1, 13, err)) return false;
   if (!readUint(o, "clusterPriority", n.clusterPriority, 0, 255, err)) return false;
@@ -495,7 +507,7 @@ std::string sharedConfigJson(const NodeConfig &cfg) {
   return out;
 }
 
-bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err) {
+bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err, bool *more) {
   JsonDocument d;
   if (deserializeJson(d, json) != DeserializationError::Ok || !d.is<JsonObjectConst>()) {
     err = "not valid JSON";
@@ -520,6 +532,14 @@ bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string
   // The cluster's one login is taken as it is, "no password" included (applyConfigJson leaves a
   // secret alone when it's blank). A sender from before 0.19.15 doesn't send it: ours stays.
   if (d["adminPass"].is<const char *>()) n.adminPass = d["adminPass"].as<const char *>();
+  if (more) {
+    *more = false;
+    for (uint8_t a : n.sidusUsed) {
+      bool theirs = false;
+      for (JsonVariantConst v : d["sidusUsed"].as<JsonArrayConst>()) theirs = theirs || v.as<long>() == a;
+      if (!theirs) *more = true;
+    }
+  }
   cfg = n;
   return true;
 }
@@ -591,6 +611,26 @@ uint8_t freeLightId(const NodeConfig &cfg) {
     if (std::none_of(cfg.fixtures.begin(), cfg.fixtures.end(), [&](const FixtureConfig &f) { return f.lightId == id; }))
       return static_cast<uint8_t>(id);
   return 0;
+}
+
+uint16_t freshSidusAddr(const NodeConfig &cfg, const std::vector<uint16_t> &inUse) {
+  for (uint16_t a = 1; a <= 0xFF; a++) {
+    bool taken = a == cfg.sidusAddr;
+    for (uint8_t r : cfg.sidusUsed) taken = taken || r == a;
+    for (uint16_t u : inUse) taken = taken || u == a;
+    for (const FixtureConfig &f : cfg.fixtures) taken = taken || (f.aputure && f.meshAddr <= a && a < f.meshAddr + f.elements);
+    if (!taken) return a;
+  }
+  return 0;
+}
+
+bool useSidusAddr(NodeConfig &cfg, uint16_t addr) {
+  if (addr < 1 || addr > 255) return false;
+  auto it = cfg.sidusUsed.begin();
+  while (it != cfg.sidusUsed.end() && *it < addr) ++it;
+  if (it != cfg.sidusUsed.end() && *it == addr) return false;
+  cfg.sidusUsed.insert(it, static_cast<uint8_t>(addr));
+  return true;
 }
 
 uint16_t nextSidusAddress(const NodeConfig &cfg) {

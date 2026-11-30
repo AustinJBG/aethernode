@@ -784,6 +784,122 @@ static void test_fx_dmx_channel_and_config() {
   TEST_ASSERT_TRUE(c.fixtures[0].sidusRgb);
 }
 
+// ---- the radio hand-off, sequence numbers and addresses (0.19.18) -------------------------------
+
+// A job asks, the loop grants on its next pass, the job says when it's done
+static void test_air_handoff() {
+  AirHandoff a;
+  int stops = 0;
+  auto stop = [&] { stops++; };
+  TEST_ASSERT_TRUE(a.loop(stop));  // nobody wants it: the light drivers send
+  a.ask();
+  TEST_ASSERT_FALSE(a.granted());
+  TEST_ASSERT_FALSE(a.loop(stop));  // handed over: the light drivers hold off
+  TEST_ASSERT_TRUE(a.granted());
+  TEST_ASSERT_EQUAL(1, stops);
+  TEST_ASSERT_FALSE(a.loop(stop));
+  TEST_ASSERT_EQUAL(1, stops);  // (what was on air is stopped once)
+  a.done();
+  TEST_ASSERT_TRUE(a.loop(stop));
+  TEST_ASSERT_FALSE(a.granted());
+}
+
+// A job that gives up waiting (the loop was busy for 2 s), or whose radio command failed, hands
+// back. It used to leave the radio asked for: the light drivers never ran again until a restart.
+static void test_air_handoff_given_up() {
+  AirHandoff a;
+  int stops = 0;
+  auto stop = [&] { stops++; };
+  a.ask();
+  a.done();  // gave up before the loop came round
+  for (int i = 0; i < 5; i++) TEST_ASSERT_TRUE(a.loop(stop));
+  TEST_ASSERT_EQUAL(0, stops);
+  // granted, then the radio wouldn't listen: handed back, and the next job is granted afresh
+  a.ask();
+  TEST_ASSERT_FALSE(a.loop(stop));
+  a.done();
+  TEST_ASSERT_TRUE(a.loop(stop));
+  a.ask();
+  TEST_ASSERT_FALSE(a.granted());   // must be granted afresh
+  TEST_ASSERT_FALSE(a.loop(stop));  // and the lights' send is stopped again first
+  TEST_ASSERT_EQUAL(2, stops);
+  TEST_ASSERT_TRUE(a.granted());
+  a.done();
+  TEST_ASSERT_TRUE(a.loop(stop));
+}
+
+static void test_sequence_numbers_run_out() {
+  TEST_ASSERT_FALSE(sidusSeqSpent(1));
+  TEST_ASSERT_FALSE(sidusSeqSpent(0xC00000));
+  TEST_ASSERT_FALSE(sidusSeqSpent(kSidusSeqLimit - 257));
+  TEST_ASSERT_TRUE(sidusSeqSpent(kSidusSeqLimit - 256));  // a little before the last, so none is ever reused
+  TEST_ASSERT_TRUE(sidusSeqSpent(kSidusSeqLimit));
+  TEST_ASSERT_TRUE(sidusSeqSpent(0x2000000));
+}
+
+// A node moves to a fresh address when its numbers run out, or when its keys and address came
+// from a backup or a cluster (the lights remember how far that address counted). An address a
+// node has sent from is never taken again, by that node or another, whether or not its owner is
+// switched on.
+static void test_fresh_sidus_address() {
+  NodeConfig c;
+  c.sidusAddr = 1;
+  TEST_ASSERT_EQUAL(2, freshSidusAddr(c, {}));          // not its own
+  TEST_ASSERT_EQUAL(4, freshSidusAddr(c, {2, 3}));      // not another member's
+  useSidusAddr(c, 1);
+  c.sidusAddr = 2;
+  TEST_ASSERT_EQUAL(3, freshSidusAddr(c, {}));          // not the one it left
+  useSidusAddr(c, 2);
+  TEST_ASSERT_FALSE(useSidusAddr(c, 2));              // (once)
+  useSidusAddr(c, 0);
+  useSidusAddr(c, 300);
+  TEST_ASSERT_EQUAL(2, static_cast<int>(c.sidusUsed.size()));
+  c.sidusAddr = 3;
+  TEST_ASSERT_EQUAL(5, freshSidusAddr(c, {4}));
+  // the list travels with the settings (so a spare, and the cluster's other members, respect it)
+  NodeConfig back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c, true), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(2, static_cast<int>(back.sidusUsed.size()));
+  TEST_ASSERT_TRUE(sharedConfigJson(c).find("sidusUsed") != std::string::npos);
+  // and only grows: settings from a member that retired another one add to it
+  TEST_ASSERT_TRUE(applyConfigJson("{\"sidusUsed\":[7]}", back, err));
+  TEST_ASSERT_EQUAL(3, static_cast<int>(back.sidusUsed.size()));
+  TEST_ASSERT_TRUE(applyConfigJson("{\"sidusUsed\":[]}", back, err));
+  TEST_ASSERT_EQUAL(3, static_cast<int>(back.sidusUsed.size()));
+  back.sidusAddr = 3;
+  TEST_ASSERT_EQUAL(4, freshSidusAddr(back, {}));  // 1, 2 retired, 3 its own; 7 is skipped later
+  back.sidusAddr = 6;
+  TEST_ASSERT_EQUAL(8, freshSidusAddr(back, {3, 4, 5}));
+  // kept in order, whatever order they were added in (every member writes the same text)
+  NodeConfig o;
+  TEST_ASSERT_TRUE(useSidusAddr(o, 9));
+  TEST_ASSERT_TRUE(useSidusAddr(o, 3));
+  TEST_ASSERT_TRUE(useSidusAddr(o, 5));
+  TEST_ASSERT_EQUAL(3, o.sidusUsed[0]);
+  TEST_ASSERT_EQUAL(5, o.sidusUsed[1]);
+  TEST_ASSERT_EQUAL(9, o.sidusUsed[2]);
+  // A member that knows of addresses the sender doesn't keeps them and says so: it publishes the
+  // joined list. (Without that, a node that was off while another took its address... never told.)
+  bool more = false;
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(c), o, err, &more), err.c_str());
+  TEST_ASSERT_TRUE(more);  // c's list is 1, 2: ours had 3, 5, 9
+  TEST_ASSERT_EQUAL(5, static_cast<int>(o.sidusUsed.size()));
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(o), o, err, &more), err.c_str());
+  TEST_ASSERT_FALSE(more);
+  NodeConfig fresh;
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(o), fresh, err, &more), err.c_str());
+  TEST_ASSERT_FALSE(more);
+  TEST_ASSERT_EQUAL(5, static_cast<int>(fresh.sidusUsed.size()));
+  TEST_ASSERT_FALSE(applyConfigJson("{\"sidusUsed\":[0]}", back, err));
+  TEST_ASSERT_FALSE(applyConfigJson("{\"sidusUsed\":[256]}", back, err));
+  // none left
+  NodeConfig full;
+  full.sidusAddr = 255;
+  for (uint16_t a = 1; a <= 254; a++) useSidusAddr(full, a);
+  TEST_ASSERT_EQUAL(0, freshSidusAddr(full, {}));
+}
+
 // "sidus scan N" has the radio for N seconds and no light is sent to meanwhile: N is held to
 // 1-30 s (scan 2000000 used to stop a node's output for 23 days)
 static void test_scan_time_is_bounded() {
@@ -823,6 +939,10 @@ int main() {
   RUN_TEST(test_driver_copy_waits);
   RUN_TEST(test_battery);
   RUN_TEST(test_scan_time_is_bounded);
+  RUN_TEST(test_air_handoff);
+  RUN_TEST(test_air_handoff_given_up);
+  RUN_TEST(test_sequence_numbers_run_out);
+  RUN_TEST(test_fresh_sidus_address);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }

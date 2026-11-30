@@ -565,6 +565,9 @@ void buildStatus(JsonDocument &d) {
     ap["encodeFails"] = ss.encodeFails;
     ap["radioFails"] = ss.radioFails;
     ap["keys"] = sidus_mesh::keysLoaded();
+    ap["addr"] = c.sidusAddr;             // the address this node sends from
+    ap["seq"] = sidus_mesh::sequence();   // of 16,777,216 for that address; then it moves to a fresh one
+    ap["used"] = c.sidusUsed.size();      // addresses the cluster's nodes have sent from, of 255
     ap["radioError"] = Esp32Advertiser::lastError;
     if (!msg.empty()) ap["msg"] = msg;
   }

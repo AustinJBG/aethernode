@@ -455,6 +455,9 @@ void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   xQueueSend(g_rx, &f, 0);  // full: dropped, the senders repeat themselves
 }
 
+// What we hold has more in it than the version it came from (Sidus addresses only we knew were
+// used): it goes out as a new version, so every member has them
+bool g_more = false;
 bool g_rebuild = false;  // the text of what we hold has to be written out again (there was no memory to): no publishing
 
 // The shared settings and show as one text. "" if there wasn't the memory to write either out in
@@ -519,7 +522,9 @@ void applyReceived(const cluster::Version &v, std::string &blob) {
     g_core->dropBlob();  // ours is about to be replaced: its memory is needed for the new one
     NodeConfig next = *g_h.cfg;
     Show show;
-    ok = applySharedConfigJson(blob.substr(nl + 1, n), next, err);
+    bool more = false;
+    ok = applySharedConfigJson(blob.substr(nl + 1, n), next, err, &more);
+    if (ok && more) g_more = true;
     if (ok) ok = showFromJson(blob.data() + nl + 1 + n, blob.size() - nl - 1 - n, show, err);
     std::string().swap(blob);
     if (ok) {
@@ -554,18 +559,8 @@ void applyReceived(const cluster::Version &v, std::string &blob) {
 
 // Our Sidus address is another member's (it has the lower ID): take the lowest free one
 void moveSidusAddress() {
-  NodeConfig &c = *g_h.cfg;
-  for (uint16_t a = 1; a <= 0xFF; a++) {
-    bool used = false;
-    for (const cluster::Member &m : g_core->members()) used = used || m.sidusAddr == a;
-    for (const FixtureConfig &f : c.fixtures) used = used || (f.aputure && f.meshAddr <= a && a < f.meshAddr + f.elements);
-    if (used) continue;
-    g_h.log->printf("Cluster: Sidus address %u is another node's, this node now uses %u\n", c.sidusAddr, a);
-    c.sidusAddr = a;
-    reconfigure();
-    g_h.sidusMoved();
-    return;
-  }
+  // main.cpp picks it: an address nothing has sent from, and the count starts again there
+  if (g_h.sidusMoved) g_h.sidusMoved();
 }
 
 // ---- node health: what happened to each member, and why ---------------------------------------
@@ -874,7 +869,8 @@ void loop() {
       const std::string mine = buildBlob();
       if (!mine.empty()) {  // "": no memory to write it out in full just now
         const uint32_t h = cluster::hash(mine);
-        if (h != g_lastHash) {
+        if (h != g_lastHash || g_more) {
+          g_more = false;
           g_lastHash = h;
           g_core->localChange(mine);
           saveVersion();
