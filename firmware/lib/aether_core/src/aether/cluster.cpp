@@ -78,6 +78,8 @@ void Core::setActive(bool on) {
   rxVersion_ = Version();
   passesLeft_ = 0;
   lastHelloMs_ = 0;
+  leading_ = false;  // a node that has just joined listens for a leader first
+  activeSinceMs_ = clock_.millis();
 }
 
 void Core::setShared(const Version &v, const std::string &blob) {
@@ -168,9 +170,13 @@ bool Core::sendFrame(Type t, const uint8_t *body, size_t n) {
 // Hello: ID (6), priority, Sidus address (2), version (10), uptime (4), IPv4 (4), OSC port (2),
 // name length, name
 constexpr size_t kHelloHead = 30;
+// ... then (0.19.16) who leads, as the last 6 bytes: a mark, flags (bit 0: I lead), term (4).
+// Firmware before that ignores them: the mark can't be read as a count of battery lights.
+constexpr size_t kLeadBytes = 6;
+constexpr uint8_t kLeadMark = 0xE1;
 
 void Core::sendHello() {
-  uint8_t b[kHelloHead + 32 + kHealthBytes + 1 + 4 * kMaxBatteries];
+  uint8_t b[kHelloHead + 32 + kHealthBytes + 1 + 4 * kMaxBatteries + kLeadBytes];
   put48(b, self_.id);
   b[6] = self_.priority;
   put16(b + 7, self_.sidusAddr);
@@ -200,6 +206,12 @@ void Core::sendHello() {
       put16(b + n, l.minutes);
       n += 2;
     }
+  }
+  if (!legacy_) {
+    b[n++] = kLeadMark;
+    b[n++] = leading_ ? 1 : 0;
+    put32(b + n, term_);
+    n += 4;
   }
   sendFrame(Type::Hello, b, n);
 }
@@ -435,6 +447,17 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
         m->health.batteries.push_back(l);
       }
   }
+  {
+    // Who leads: the last 6 bytes, after the health and the battery lights
+    size_t at = kHelloHead + b[29];
+    if (n >= at + kHealthBytes) {
+      at += kHealthBytes;
+      if (n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at]) at += 1 + 4u * b[at];
+    }
+    m->ext = n == at + kLeadBytes && b[at] == kLeadMark;
+    m->lead = m->ext && (b[at + 1] & 1);
+    m->term = m->ext ? get32(b + at + 2) : 0;
+  }
   m->rssi = rssi;
   m->lastSeenMs = clock_.millis();
   // They have newer shared data: ask for it (unless it's already on its way)
@@ -509,6 +532,7 @@ void Core::tick() {
   members_.erase(std::remove_if(members_.begin(), members_.end(),
                                 [&](const Member &m) { return now - m.lastSeenMs > kMemberTimeoutMs; }),
                  members_.end());
+  elect(now);
   if (!lastHelloMs_ || now - lastHelloMs_ >= kHelloMs) {
     lastHelloMs_ = now ? now : 1;
     sendHello();
@@ -547,7 +571,24 @@ void Core::tick() {
   }
 }
 
-uint64_t Core::leader() const {
+namespace {
+// Of two nodes that both say they lead, a is the one to follow
+bool outranks(uint8_t pa, uint32_t ta, uint64_t ia, uint8_t pb, uint32_t tb, uint64_t ib) {
+  if (pa != pb) return pa < pb;
+  if (ta != tb) return ta > tb;
+  return ia < ib;
+}
+}  // namespace
+
+bool Core::anyLegacy() const {
+  if (legacy_) return true;
+  for (const Member &m : members_)
+    if (!m.ext) return true;
+  return false;
+}
+
+// The rule before 0.19.16: lowest priority, then up longest, then lowest ID
+uint64_t Core::legacyLeader() const {
   // Our own start is 0 on our clock
   const Member *best = nullptr;
   auto boot = [](const Member *m) { return m ? m->bootMs : 0u; };
@@ -563,6 +604,68 @@ uint64_t Core::leader() const {
   for (const Member &m : members_)
     if (better(&m, best)) best = &m;
   return id(best);
+}
+
+uint64_t Core::leader() const {
+  if (anyLegacy()) return legacyLeader();
+  // Whoever says it leads and nobody outranks
+  bool have = leading_;
+  uint8_t bp = self_.priority;
+  uint32_t bt = term_;
+  uint64_t bi = self_.id;
+  for (const Member &m : members_)
+    if (m.lead && (!have || outranks(m.priority, m.term, m.id, bp, bt, bi))) have = true, bp = m.priority, bt = m.term, bi = m.id;
+  if (have) return bi;
+  // Nobody yet (a cluster that has just started, or whose leader has just gone): who's first in line
+  for (const Member &m : members_)
+    if (m.priority < bp || (m.priority == bp && m.id < bi)) bp = m.priority, bi = m.id;
+  return bi;
+}
+
+bool Core::isLeader() const {
+  if (anyLegacy()) return legacyLeader() == self_.id;
+  return leading_ && leader() == self_.id;
+}
+
+// Takes or gives up the lead. Called every tick, before the Hello that says so.
+void Core::elect(uint32_t now) {
+  if (anyLegacy()) {
+    // The old rule decides, and we say what it says: when the last old node is updated, whoever
+    // led by it carries straight on
+    const bool lead = legacyLeader() == self_.id;
+    if (lead && !leading_) {
+      for (const Member &m : members_) term_ = std::max(term_, m.term);
+      term_++;
+    }
+    leading_ = lead;
+    return;
+  }
+  uint32_t top = term_;
+  const Member *c = nullptr;  // the member to follow, of those that say they lead
+  for (const Member &m : members_) {
+    top = std::max(top, m.term);
+    if (m.lead && (!c || outranks(m.priority, m.term, m.id, c->priority, c->term, c->id))) c = &m;
+  }
+  if (leading_) {
+    if (c && outranks(c->priority, c->term, c->id, self_.priority, term_, self_.id)) {
+      leading_ = false;  // two led (they couldn't hear each other for a while, say): this one follows
+      lastHelloMs_ = 0;
+    }
+    return;
+  }
+  bool take = false;
+  if (c) {
+    take = self_.priority < c->priority;  // the lowest priority number always leads
+  } else if (now - activeSinceMs_ >= claimAfterMs_) {
+    take = true;  // nobody leads: the first in line does
+    for (const Member &m : members_)
+      if (m.priority < self_.priority || (m.priority == self_.priority && m.id < self_.id)) take = false;
+  }
+  if (take) {
+    term_ = top + 1;
+    leading_ = true;
+    lastHelloMs_ = 0;  // say so now
+  }
 }
 
 bool Core::synced() const {

@@ -818,12 +818,33 @@ void loop() {
   adoptLoop(now);
   showLoop(now);
   if (!g_core->active()) return;
-  // With no Wi-Fi network joined (an Ethernet node with no access point), sit on the cluster's channel
+  // The cluster link runs on whatever channel the members' Wi-Fi is on.
+  static cluster::ChannelFinder finder;
   static uint32_t lastChan = 0;
+  const bool onWifi = WiFi.status() == WL_CONNECTED;
+  const bool apUp = (WiFi.getMode() & WIFI_MODE_AP) != 0;
+  const bool heard = !g_core->members().empty();
+  auto keepChannel = [&](uint8_t ch, const char *why) {
+    if (ch < 1 || ch > 13 || ch == g_h.cfg->clusterChannel) return;
+    g_h.log->printf("Cluster: channel %u now (was %u): %s\n", ch, g_h.cfg->clusterChannel, why);
+    g_h.cfg->clusterChannel = ch;
+    if (g_h.saveSettings) g_h.saveSettings();
+  };
+  // On Wi-Fi: the router decides, and the stored channel follows it (it used to stay what it was
+  // when the cluster was made, so a node with no Wi-Fi of its own sat on a channel nobody was on)
+  if (onWifi && now - lastChan >= 5000) keepChannel(wifiChannel(), "the Wi-Fi network is on it");
+  // No Wi-Fi network and no access point (a wired node): on the stored channel, and if nobody is
+  // heard there, look for them
+  if (finder.searching() && heard) {
+    keepChannel(finder.channel(), "the cluster was found on it");
+    addEvent(1, "This node found the cluster on Wi-Fi channel " + std::to_string(finder.channel()) + " and moved its link there");
+    finder.found();
+  }
+  if (const uint8_t go = finder.step(now, !onWifi && !apUp, heard, g_h.cfg->clusterChannel)) esp_wifi_set_channel(go, WIFI_SECOND_CHAN_NONE);
   if (now - lastChan >= 5000) {
     lastChan = now;
     if (WiFi.getMode() == WIFI_AP) WiFi.mode(WIFI_AP_STA);
-    if (WiFi.status() != WL_CONNECTED && !(WiFi.getMode() & WIFI_MODE_AP) && wifiChannel() != g_h.cfg->clusterChannel)
+    if (!onWifi && !apUp && !finder.searching() && wifiChannel() != g_h.cfg->clusterChannel)
       esp_wifi_set_channel(g_h.cfg->clusterChannel, WIFI_SECOND_CHAN_NONE);
   }
   cluster::Version v;

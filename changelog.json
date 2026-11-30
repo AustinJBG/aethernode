@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.16",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "The schedule runs at the same times whichever node leads",
+          "detail": "The time zone was each node's own setting, and the leader runs the schedule: with one node left on UTC, events ran hours out whenever that node led. The time zone is now the cluster's, set on one member and shared with the rest. After this update a cluster settles on one member's time zone, so check it on Setup > Network > Clock."
+        },
+        {
+          "type": "fixed",
+          "title": "One leader, and it stays the leader",
+          "detail": "Each node worked out the leader from when every node had started, as it estimated that from its own clock. Nodes switched on together drifted apart over days until two of them each led, running their own cues and schedule, and past 24.8 days of difference the comparison turned round. The leader now says that it leads and keeps the lead while it's running; another node takes over only when the leader is gone, or when its own priority number is lower. Two leaders that couldn't hear each other for a while settle on one when they can."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired member finds the cluster again when the Wi-Fi changes channel",
+          "detail": "The cluster link runs on the Wi-Fi's channel. The channel was fixed when the cluster was made, so when a router changed channel, a wired member stayed on the old one, heard nobody and led by itself. Members on the Wi-Fi now remember the channel they're on, and a wired member that hears nobody for 10 seconds listens on each channel in turn and moves its link to where the others are."
+        }
+      ]
+    },
+    {
       "version": "0.19.15",
       "stage": "InDev",
       "date": "2026-11-30",

@@ -109,6 +109,7 @@ static void join(Air &air, Node &n, const char *name, uint8_t priority) {
   n.radio.air = &air;
   air.nodes.push_back(&n);
   n.core.setSelf(n.id(), name, priority, static_cast<uint16_t>(n.mac[5]));
+  n.core.setClaimDelay(1200);  // (4 s on a node) one Hello's time to hear a leader, so the tests stay short
   n.core.setActive(true);
 }
 
@@ -336,7 +337,7 @@ static void test_shared_config() {
   TEST_ASSERT_TRUE(applySharedConfigJson("{\"name\":\"evil\",\"wifiPass\":\"x\",\"universe\":8,\"tz\":\"EST5\",\"sendMs\":80}", d, err));
   TEST_ASSERT_EQUAL_STRING("stage", d.name.c_str());
   TEST_ASSERT_EQUAL(1, d.universe);
-  TEST_ASSERT_EQUAL_STRING("UTC0", d.tz.c_str());
+  TEST_ASSERT_EQUAL_STRING("EST5", d.tz.c_str());  // the time zone is the cluster's (0.19.16): the leader runs the schedule
   TEST_ASSERT_EQUAL(80, d.sendMs);
   // the same settings give the same text (so the change check doesn't fire for nothing)
   TEST_ASSERT_EQUAL_STRING(sharedConfigJson(d).c_str(), sharedConfigJson(d).c_str());
@@ -370,21 +371,188 @@ static void test_shared_sidus_address_moves() {
 
 // The node up longest stays leader when one with the same priority and a lower ID joins
 // (a node that restarts doesn't take over again); a lower priority still wins
-static void test_leader_up_longest() {
+// The node that leads keeps the lead: one that joins later follows it, lower ID or not. A lower
+// priority number takes it over.
+static void test_leader_keeps_the_lead() {
   FakeClock clock;
-  clock.t = 60000;
-  LateClock late(clock, 50000);  // started 50 s after a
   Air air;
-  Node a(0x40, 7, clock), b(0x10, 7, late);
+  Node a(0x40, 7, clock), b(0x10, 7, clock);
   join(air, a, "booth", 100);
-  join(air, b, "stage", 100);
-  run(clock, air, 1500);
+  run(clock, air, 2000);
   TEST_ASSERT_TRUE(a.core.isLeader());
+  join(air, b, "stage", 100);  // the lower ID, and it would have led had they started together
+  run(clock, air, 5000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  TEST_ASSERT_FALSE(b.core.isLeader());
   TEST_ASSERT_TRUE(a.id() == b.core.leader());
   b.core.setSelf(b.id(), "stage", 50, 0x10);
   run(clock, air, 1500);
   TEST_ASSERT_TRUE(b.core.isLeader());
+  TEST_ASSERT_FALSE(a.core.isLeader());
   TEST_ASSERT_TRUE(b.id() == a.core.leader());
+}
+
+static int leaders(const Air &air) {
+  int n = 0;
+  for (Node *x : air.nodes) n += x->core.isLeader();
+  return n;
+}
+
+// Nodes switched on within seconds of each other. The old rule compared when each started, as
+// each node estimated it: around the 10 s margin two nodes each saw themselves as the elder and
+// both led, and the estimate moved with every Hello. Now there is one leader, and it doesn't change.
+static void test_one_leader_whatever_the_start_times() {
+  for (uint32_t late : {0u, 9000u, 9500u, 9999u, 10000u, 10001u, 10500u, 11000u}) {
+    FakeClock clock;
+    clock.t = 600000;
+    LateClock lc(clock, late);
+    Air air;
+    Node a(0x40, 7, clock), b(0x10, 7, lc);
+    join(air, a, "a", 100);
+    join(air, b, "b", 100);
+    run(clock, air, 3000);
+    TEST_ASSERT_EQUAL(1, leaders(air));
+    const uint64_t first = a.core.leader();
+    TEST_ASSERT_TRUE(first == b.core.leader());
+    for (int step = 0; step < 300; step++) {  // ten more minutes, checked every 2 s
+      run(clock, air, 2000);
+      TEST_ASSERT_EQUAL(1, leaders(air));
+      TEST_ASSERT_TRUE(first == a.core.leader());
+      TEST_ASSERT_TRUE(first == b.core.leader());
+    }
+  }
+}
+
+// Uptimes 30, 15 and 0 days apart: past 24.8 days the old comparison turned round and three
+// nodes could each name a different leader
+static void test_one_leader_at_long_uptimes() {
+  FakeClock clock;
+  clock.t = 2592000000u + 5000;  // 30 days up
+  LateClock mid(clock, 1296000000u), fresh(clock, 2592000000u);  // 15 days, and just started
+  Air air;
+  Node a(0x30, 7, clock), b(0x20, 7, mid), c(0x10, 7, fresh);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  run(clock, air, 3000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(a.core.leader() == b.core.leader());
+  TEST_ASSERT_TRUE(b.core.leader() == c.core.leader());
+  run(clock, air, 60000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+}
+
+// Two halves of a cluster that couldn't hear each other each have a leader. When they can again,
+// one follows the other and it stays that way.
+static void test_two_leaders_become_one() {
+  FakeClock clock;
+  Air left, right;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(left, a, "a", 100);
+  join(right, b, "b", 100);
+  for (uint32_t t = 0; t < 3000; t += 2) {
+    clock.t += 2;
+    a.core.tick();
+    b.core.tick();
+  }
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  TEST_ASSERT_TRUE(b.core.isLeader());
+  Air air;  // they hear each other again
+  a.radio.air = &air, b.radio.air = &air;
+  air.nodes = {&a, &b};
+  run(clock, air, 3000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(a.core.leader() == b.core.leader());
+  const uint64_t who = a.core.leader();
+  run(clock, air, 30000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(who == a.core.leader());
+}
+
+// A cluster updated a node at a time: while one member still runs firmware from before 0.19.16
+// everyone uses its rule, so they agree; when it's updated, whoever led carries on.
+static void test_old_and_new_firmware_agree_on_the_leader() {
+  FakeClock clock;
+  clock.t = 600000;
+  LateClock lateB(clock, 60000), lateC(clock, 120000);  // b started 1 min after a, c 2 min after
+  Air air;
+  Node a(0x30, 7, clock), b(0x20, 7, lateB), c(0x10, 7, lateC);
+  a.core.setLegacy(true);  // not updated yet
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  run(clock, air, 3000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(a.core.isLeader());  // up longest, by the old rule
+  TEST_ASSERT_TRUE(a.id() == b.core.leader());
+  TEST_ASSERT_TRUE(a.id() == c.core.leader());
+  a.core.setLegacy(false);  // a is updated in place (here without the restart)
+  run(clock, air, 5000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(a.core.isLeader());  // not c, though c has the lowest ID
+  TEST_ASSERT_TRUE(a.id() == c.core.leader());
+  // and the usual way: the old leader goes away to be updated, another member takes over, and
+  // keeps the lead when it comes back
+  air.nodes.erase(air.nodes.begin());
+  run(clock, air, 9000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  const uint64_t took = b.core.leader();
+  TEST_ASSERT_TRUE(took == c.core.leader());
+  a.core.setActive(false);
+  a.core.setActive(true);  // restarted
+  air.nodes.push_back(&a);
+  run(clock, air, 8000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(took == a.core.leader());
+  TEST_ASSERT_FALSE(a.core.isLeader());
+}
+
+// A wired node has no Wi-Fi of its own to follow: when the cluster's channel moves it goes looking
+static void test_channel_finder() {
+  ChannelFinder f;
+  uint32_t t = 1000;
+  // members heard, or on Wi-Fi, or its access point up: it stays where it is
+  for (int i = 0; i < 100; i++, t += 1000) TEST_ASSERT_EQUAL(0, f.step(t, true, true, 6));
+  for (int i = 0; i < 100; i++, t += 1000) TEST_ASSERT_EQUAL(0, f.step(t, false, false, 6));
+  TEST_ASSERT_FALSE(f.searching());
+  // nobody heard: nothing for 10 s, then one channel after another, each once, from the next one up
+  uint32_t quiet = t;
+  int hops = 0;
+  bool seen[14] = {false};
+  uint8_t last = 0;
+  for (; t < quiet + 10000 + 12 * ChannelFinder::kDwellMs + 500; t += 50) {
+    const uint8_t go = f.step(t, true, false, 6);
+    if (t - quiet < 10000) TEST_ASSERT_EQUAL(0, go);
+    if (go) {
+      TEST_ASSERT_TRUE(go >= 1 && go <= 13);
+      TEST_ASSERT_FALSE(seen[go]);
+      seen[go] = true;
+      if (!hops) TEST_ASSERT_EQUAL(7, go);
+      hops++, last = go;
+      TEST_ASSERT_TRUE(f.searching());
+      TEST_ASSERT_EQUAL(go, f.channel());
+    }
+  }
+  TEST_ASSERT_EQUAL(13, hops);
+  TEST_ASSERT_EQUAL(6, last);  // round to where it started
+  // a full round and nobody: home, and not again for a minute
+  uint8_t home = 0;
+  for (uint32_t end = t + 3000; t < end; t += 50)
+    if (const uint8_t go = f.step(t, true, false, 6)) home = go;
+  TEST_ASSERT_EQUAL(6, home);
+  TEST_ASSERT_FALSE(f.searching());
+  const uint32_t rest = t;
+  for (; t < rest + 55000; t += 500) TEST_ASSERT_EQUAL(0, f.step(t, true, false, 6));
+  // then it looks again, and this time a member answers on channel 11
+  uint8_t at = 0;
+  for (uint32_t end = t + 30000; t < end && at != 11; t += 50)
+    if (const uint8_t go = f.step(t, true, false, 6)) at = go;
+  TEST_ASSERT_EQUAL(11, at);
+  TEST_ASSERT_TRUE(f.searching());
+  TEST_ASSERT_EQUAL(11, f.channel());  // what the node stores as the cluster's channel
+  f.found();
+  TEST_ASSERT_EQUAL(0, f.step(t, true, true, 11));
+  TEST_ASSERT_FALSE(f.searching());
 }
 
 // Output and State reach the members (marked as the leader's); Input only reaches the leader
@@ -736,7 +904,12 @@ static void test_room_to_apply() {
 
 int main() {
   UNITY_BEGIN();
-  RUN_TEST(test_leader_up_longest);
+  RUN_TEST(test_leader_keeps_the_lead);
+  RUN_TEST(test_one_leader_whatever_the_start_times);
+  RUN_TEST(test_one_leader_at_long_uptimes);
+  RUN_TEST(test_two_leaders_become_one);
+  RUN_TEST(test_old_and_new_firmware_agree_on_the_leader);
+  RUN_TEST(test_channel_finder);
   RUN_TEST(test_show_frames);
   RUN_TEST(test_output_effects);
   RUN_TEST(test_control_once);

@@ -19,6 +19,8 @@ namespace aether {
 namespace cluster_link {
 
 struct Hooks {
+  // This node's own settings changed here (the cluster channel it found or followed): save them
+  std::function<void()> saveSettings;
   NodeConfig *cfg;
   Show *show;
   const Clock *clock;

@@ -467,10 +467,12 @@ const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass",
                                       // with none of its own could rewrite everyone's lights and show)
                                       "forceAp", "apFallbackS", "sidusAddr", "clusterName", "clusterKey",
                                       "clusterChannel", "clusterPriority", "clearAdminPass",
-                                      // inputs, sources and clock: a member's own, so a change
-                                      // can't cut another node off what it's listening to
+                                      // inputs and sources: a member's own, so a change can't cut
+                                      // another node off what it's listening to. (The time zone is
+                                      // the cluster's: the leader runs the schedule, and with a zone
+                                      // per node its times moved with whoever led.)
                                       "universe", "startAddress", "sacn", "artnet", "multicast", "osc",
-                                      "oscPort", "localPriority", "tz", "ntp", nullptr};
+                                      "oscPort", "localPriority", "ntp", nullptr};
 
 std::string sharedConfigJson(const NodeConfig &cfg) {
   const std::string all = configToJson(cfg, true);

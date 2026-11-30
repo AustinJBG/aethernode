@@ -239,7 +239,9 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
   its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
   access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
-  string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
+  string). In a cluster the time zone is the cluster's: set it on one member and every member has
+  it, so the schedule runs at the same times whichever node leads. The panel shows the node's time,
+  or that the clock isn't set yet. Events are saved
   with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
@@ -350,15 +352,20 @@ to its old network by itself.
 2. In its Nodes list, tap **Add to cluster** next to each other node. That node's own lights and
    show are replaced by the cluster's (it asks first, and for that node's admin password if it has
    one).
-3. The Cluster panel lists the members, the leader and whether they're all in step. The leader is
-   the node with the lowest priority number; with equal numbers, the one up longest (so a node that
-   restarts doesn't take over again), then the lowest ID. **Leave cluster** keeps the node's current
-   lights and show but stops sharing.
+3. The Cluster panel lists the members, the leader and whether they're all in step. The node
+   that leads keeps the lead for as long as it's running: one that joins or restarts follows it.
+   When the leader goes away, the member with the lowest priority number takes over (with equal
+   numbers, the lowest ID), about 6 seconds later. A member whose priority number is lower than
+   the leader's takes the lead from it. **Leave cluster** keeps the node's current lights and show
+   but stops sharing.
 
 The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
 cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
 (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
-cluster's channel.
+cluster's channel. If the network changes channel, the members on it move with it and remember the
+new one; a wired member, which has no Wi-Fi of its own to follow, notices that it hears nobody
+(after 10 seconds), listens on each channel in turn and moves its link to where the others are,
+within about half a minute.
 
 **With no router at all.** A cluster member that can't find its Wi-Fi network opens the cluster's
 own access point, **AetherNode <cluster name>**, on the cluster's channel, and every member opens

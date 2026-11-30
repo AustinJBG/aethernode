@@ -59,7 +59,54 @@ inline size_t roomFor(size_t freeHeap, size_t largestBlock) {
 constexpr uint32_t kHelloMs = 1000;
 constexpr uint32_t kMemberTimeoutMs = 6000;
 constexpr size_t kMaxMembers = 16;
-constexpr uint32_t kSameBootMs = 10000;  // started within this of each other: the ID decides
+constexpr uint32_t kSameBootMs = 10000;  // (the rule before 0.19.16) started within this of each other: the ID decides
+constexpr uint32_t kClaimMs = 4000;      // four Hellos: time to hear a leader before taking the lead
+
+// Finds the cluster again for a node with no Wi-Fi network of its own to follow (a wired one). The
+// cluster link runs on whatever channel the members' Wi-Fi is on, and a router that changes channel
+// takes them with it: a node left on the old one heard nobody and led by itself. When no member
+// has been heard for kLostMs it listens on each channel in turn, a Hello's length at a time; after
+// a full round with nobody heard it goes home and tries again a minute later. Pure C++.
+class ChannelFinder {
+ public:
+  static constexpr uint32_t kLostMs = 10000, kDwellMs = 1300, kRestMs = 60000;
+  // Call every pass. canMove: no Wi-Fi network joined and no access point up. heard: a member is
+  // alive. home: the channel the settings hold. Returns the channel to move to now, or 0.
+  uint8_t step(uint32_t nowMs, bool canMove, bool heard, uint8_t home) {
+    if (!canMove || heard) {
+      searching_ = false;
+      quietSince_ = 0;
+      return 0;
+    }
+    if (!quietSince_) quietSince_ = nowMs ? nowMs : 1;
+    if (!searching_) {
+      if (nowMs - quietSince_ < (rested_ ? kRestMs : kLostMs)) return 0;
+      searching_ = true;
+      hops_ = 0;
+      ch_ = home;
+      hopAt_ = nowMs - kDwellMs;
+    }
+    if (nowMs - hopAt_ < kDwellMs) return 0;
+    hopAt_ = nowMs;
+    if (++hops_ > 13) {  // a full round and nobody: home, and again later
+      searching_ = false;
+      rested_ = true;
+      quietSince_ = nowMs ? nowMs : 1;
+      return home;
+    }
+    ch_ = ch_ >= 13 ? 1 : static_cast<uint8_t>(ch_ + 1);
+    return ch_;
+  }
+  // Listening away from home: if a member is heard now, this channel is the cluster's
+  bool searching() const { return searching_; }
+  uint8_t channel() const { return ch_; }
+  void found() { searching_ = false, rested_ = false, quietSince_ = 0; }
+
+ private:
+  bool searching_ = false, rested_ = false;
+  uint32_t quietSince_ = 0, hopAt_ = 0;
+  uint8_t ch_ = 0, hops_ = 0;
+};
 
 enum class Type : uint8_t { Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8 };
 constexpr size_t kMaxLists = 8;
@@ -168,6 +215,11 @@ struct Member {
   uint32_t lastSeenMs = 0;
   uint32_t bootMs = 0;  // when it started, on our clock (from its uptime)
   Health health;
+  // Who leads (0.19.16): it says it leads, and since which term. ext: its Hello carries this
+  // (firmware before 0.19.16 doesn't).
+  bool ext = false;
+  bool lead = false;
+  uint32_t term = 0;
 };
 
 uint64_t macId(const uint8_t mac[6]);
@@ -248,9 +300,23 @@ class Core {
   void tick();
 
   const std::vector<Member> &members() const { return members_; }  // the others, alive
-  // Of the alive members and us: lowest priority, then up longest, then lowest ID
+  // Who leads. The leader is whoever says so in its Hello and nobody outranks: the lowest
+  // priority number, then the newest term, then the lowest ID. A node takes the lead (with a new
+  // term) when no one alive holds it and it is first by priority then ID, or when its priority
+  // number is below the leader's; otherwise the leader keeps it for as long as it's alive.
+  //
+  // It used to be worked out afresh by every node from when each one started: lowest priority,
+  // then up longest, then lowest ID. Start times are estimates from each node's own clock, so
+  // nodes switched on together drifted past the 10 s "same time" margin within days and two of
+  // them led at once; past 24.8 days of difference the comparison turned round. While any member
+  // still runs firmware from before 0.19.16 the old rule is used, so a cluster being updated a
+  // node at a time agrees throughout.
   uint64_t leader() const;
-  bool isLeader() const { return leader() == self_.id; }
+  bool isLeader() const;
+  // How long after starting (or joining) a node waits to hear a leader before taking the lead
+  void setClaimDelay(uint32_t ms) { claimAfterMs_ = ms; }
+  // Tests: behave as firmware from before 0.19.16 does (no lead or term in the Hello)
+  void setLegacy(bool on) { legacy_ = on; }
   // All alive members hold our version
   bool synced() const;
   // Another alive member uses our Sidus address and should keep it (it has the lower ID)
@@ -294,6 +360,14 @@ class Core {
   bool active_ = false;
   uint32_t counter_ = 1;
   std::vector<Member> members_;
+  bool leading_ = false;  // we say we lead
+  uint32_t term_ = 0;
+  uint32_t activeSinceMs_ = 0;
+  uint32_t claimAfterMs_ = kClaimMs;
+  bool legacy_ = false;
+  bool anyLegacy() const;
+  uint64_t legacyLeader() const;
+  void elect(uint32_t now);
   struct Seen {
     uint64_t id;
     uint32_t counter;

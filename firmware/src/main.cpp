@@ -596,6 +596,7 @@ void setup() {
     g_showStore.saveNow(g_show);
     if (inputs) restartUdp();
   };
+  ch.saveSettings = [] { g_store.markDirty(millis()); };
   ch.sidusMoved = [] {
     configChanged();
     g_store.saveNow(g_cfg);
