@@ -254,7 +254,8 @@ void SidusDriver::sleep(uint16_t id) {
 
 void SidusDriver::show(Light &l) {
   uint8_t p[sidus::kPayload];
-  if (!sidus::render(l.vals, l.cfg.kelvin, l.cfg.rgbOnly, p, l.cfg.rgb)) {  // dark, still on
+  // Dark at 0 (still on), and asleep (dark first, then powered down)
+  if (l.asleep || !sidus::render(l.vals, l.cfg.kelvin, l.cfg.rgbOnly, p, l.cfg.rgb)) {
     if (l.cfg.rgbOnly) sidus::hsi(p, 0, 0, 0);
     else sidus::cct(p, l.cfg.kelvin, 0);
   }

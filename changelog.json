@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.9",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Sleep goes dark before powering down",
+          "detail": "An Aputure light put to sleep straight from its driver (no speed set) was powered down at its level, so it could come back at that level. It now goes dark first, then powers down."
+        }
+      ]
+    },
+    {
       "version": "0.19.8",
       "stage": "InDev",
       "date": "2026-11-29",
