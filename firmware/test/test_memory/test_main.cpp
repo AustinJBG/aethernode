@@ -89,6 +89,16 @@ static void test_size_budgets() {
 // Pull updates: the check and the download both start a TLS session, which needs about 45 KB
 // free with one 17 KB piece. The live nodes had 38-43 KB, so an install could never start, and the
 // check was tried anyway.
+// The sanitizer build (native-asan) really is one. If its flags ever stopped reaching the
+// compiler, CI would stay green while checking nothing.
+static void test_sanitizer_build_is_sanitized() {
+#if defined(AETHER_SANITIZED) && !defined(__SANITIZE_ADDRESS__)
+  TEST_FAIL_MESSAGE("native-asan was built without AddressSanitizer");
+#else
+  TEST_ASSERT_TRUE(true);  // sanitized, or the plain build (nothing to check there)
+#endif
+}
+
 static void test_room_for_tls() {
   using ota_feed::roomForTls;
   TEST_ASSERT_FALSE(roomForTls(43452, 30708, 10240));  // the best of the three nodes on 0.19.11
@@ -108,5 +118,6 @@ int main() {
   RUN_TEST(test_every_light_id_and_the_copy);
   RUN_TEST(test_size_budgets);
   RUN_TEST(test_room_for_tls);
+  RUN_TEST(test_sanitizer_build_is_sanitized);
   return UNITY_END();
 }
