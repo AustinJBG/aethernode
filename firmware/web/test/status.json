@@ -1,0 +1,233 @@
+{
+ "name": "aethernode-0001",
+ "builtIn": "aethernode-0001",
+ "firmware": "0.19.19 InDev",
+ "mode": "wifi",
+ "ip": "192.0.2.1",
+ "ssid": "venue-wifi",
+ "rssi": -63,
+ "uptimeS": 1982,
+ "heap": 78196,
+ "heapMin": 50824,
+ "configVersion": 2,
+ "showVersion": 1267286849,
+ "resetReason": 3,
+ "heapBlock": 53236,
+ "restart": "power on",
+ "crashes": 0,
+ "meshKeySet": true,
+ "receiving": false,
+ "sacnPackets": 0,
+ "artnetPackets": 0,
+ "otherUniverse": 0,
+ "btSends": 3,
+ "btQueue": 0,
+ "sendMs": 50,
+ "localPriority": 50,
+ "master": 1,
+ "groupMasters": [],
+ "effects": [],
+ "blackout": false,
+ "blinkTest": false,
+ "sources": [],
+ "playback": {
+  "cue": 0,
+  "cues": 0,
+  "waiting": false,
+  "fading": false,
+  "lists": [
+   {
+    "id": 1,
+    "name": "Main",
+    "cue": 0,
+    "cues": 0,
+    "waiting": false
+   }
+  ]
+ },
+ "clock": {
+  "set": true,
+  "local": "2026-01-01 12:00:00",
+  "weekday": 1
+ },
+ "pairing": {
+  "on": false,
+  "secondsLeft": 0,
+  "bulbs": []
+ },
+ "cluster": {
+  "name": "main",
+  "channel": 1,
+  "wifiChannel": 1,
+  "priority": 100,
+  "up": true,
+  "self": "020000000001",
+  "leader": "020000000001",
+  "version": 57,
+  "synced": true,
+  "framesIn": 4919,
+  "framesOut": 6783,
+  "rejected": 0,
+  "role": "leader",
+  "controlsLost": 0,
+  "members": [
+   {
+    "id": "020000000002",
+    "name": "aethernode-0002",
+    "priority": 100,
+    "version": 57,
+    "uptimeS": 1787,
+    "ageS": 0,
+    "ip": "192.0.2.2",
+    "link": "wifi",
+    "rssi": -57,
+    "heapKB": 77,
+    "restart": "power on",
+    "crashes": 0
+   },
+   {
+    "id": "020000000003",
+    "name": "aethernode-0003",
+    "priority": 100,
+    "version": 57,
+    "uptimeS": 1593,
+    "ageS": 0,
+    "ip": "192.0.2.3",
+    "link": "wifi",
+    "rssi": -59,
+    "heapKB": 80,
+    "restart": "power on",
+    "crashes": 0
+   }
+  ]
+ },
+ "events": [
+  {
+   "agoS": 60,
+   "at": 0,
+   "level": 0,
+   "text": "This node joined the Wi-Fi"
+  }
+ ],
+ "aputure": {
+  "state": "idle",
+  "sends": 5,
+  "encodeFails": 0,
+  "radioFails": 0,
+  "keys": true,
+  "addr": 3,
+  "seq": 6905,
+  "used": 3,
+  "radioError": 0
+ },
+ "lights": [
+  {
+   "id": 1,
+   "name": "Light 1",
+   "speed": 255,
+   "white": "auto",
+   "rgbWhite": [
+    255,
+    255,
+    255
+   ],
+   "address": 1,
+   "last": 5,
+   "personality": "5ch",
+   "parked": false,
+   "control": "local",
+   "out": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    0,
+    0,
+    0,
+    0
+   ],
+   "sentBy": "020000000001",
+   "look": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    0,
+    0,
+    0,
+    0
+   ],
+   "local": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "id": 2,
+   "name": "Light 2",
+   "type": "aputure",
+   "meshAddr": 2,
+   "kelvin": 5600,
+   "colour": "hsi",
+   "speed": 15,
+   "white": "auto",
+   "rgbWhite": [
+    255,
+    255,
+    255
+   ],
+   "address": 6,
+   "last": 10,
+   "personality": "5ch",
+   "parked": false,
+   "control": "local",
+   "out": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    61,
+    128,
+    0,
+    0
+   ],
+   "sentBy": "020000000003",
+   "look": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    61,
+    128,
+    0,
+    0
+   ],
+   "local": [
+    0,
+    0,
+    0,
+    0,
+    153,
+    61,
+    128,
+    0,
+    0
+   ]
+  }
+ ],
+ "programmer": {
+  "count": 0,
+  "editing": 0
+ }
+}

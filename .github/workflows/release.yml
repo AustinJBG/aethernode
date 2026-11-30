@@ -54,6 +54,17 @@ jobs:
         working-directory: firmware
         run: pio test -e native
 
+      - name: Native tests, checked for memory errors
+        working-directory: firmware
+        run: pio test -e native-asan
+
+      # A page whose script doesn't parse would leave every updated node with no control UI
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Control page checks
+        run: node firmware/web/test/page-test.mjs
+
       # Builds both boards, then makes the merged full images (offsets from the build), Wi-Fi
       # update files and ESP Web Tools manifests. On a tag it first checks the tag is v<version.h>.
       # CI has no config/lights.local.json, so the images carry no mesh key and no lights (as

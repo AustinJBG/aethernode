@@ -931,6 +931,45 @@ static void test_room_to_apply() {
 
 // More than one frame holds: what's sent says it was cut short, every effect still has its id (so
 // its Stop works), and what arrives is whole. Damaged bytes give none of it.
+// The fullest Hello there is: the longest name, every battery light, and the leader's claim. With
+// the sanitizer build (native-asan) a byte written past the frame stops the run here.
+static void test_fullest_hello_fits_its_frame() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  const std::string longName = "a-node-name-that-is-longer-than-thirty-two-characters";
+  join(air, a, longName.c_str(), 10);
+  join(air, b, "member", 100);
+  Health h;
+  h.link = Link::Wifi;
+  h.wifiRssi = -90;
+  h.heapKB = 65535;
+  h.resetReason = 255;
+  h.crashes = 65535;
+  h.updating = true;
+  for (int i = 0; i < 12; i++) {
+    LightBattery l;
+    l.light = static_cast<uint8_t>(240 + i), l.pct = 100, l.cable = true, l.minutes = 65535;
+    h.batteries.push_back(l);
+  }
+  a.core.setHealth(h);
+  a.core.setNet(0xFFFFFFFFu, 65535);
+  run(clock, air, 3000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  const Member *m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_NOT_NULL(m);
+  TEST_ASSERT_EQUAL(32, static_cast<int>(m->name.size()));
+  TEST_ASSERT_EQUAL_STRING(longName.substr(0, 32).c_str(), m->name.c_str());
+  TEST_ASSERT_EQUAL(kMaxBatteries, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(247, m->health.batteries[7].light);
+  TEST_ASSERT_EQUAL(65535, m->health.batteries[7].minutes);
+  TEST_ASSERT_EQUAL(65535, m->health.crashes);
+  TEST_ASSERT_TRUE(m->health.updating);
+  TEST_ASSERT_TRUE(m->ext);   // the leader's claim came after all of it
+  TEST_ASSERT_TRUE(m->lead);
+  TEST_ASSERT_TRUE(a.id() == b.core.leader());
+}
+
 static void test_show_state_more_than_fits() {
   ShowState s;
   for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
@@ -1010,5 +1049,6 @@ int main() {
   RUN_TEST(test_version_too_big_for_memory_is_refused);
   RUN_TEST(test_room_to_apply);
   RUN_TEST(test_show_state_more_than_fits);
+  RUN_TEST(test_fullest_hello_fits_its_frame);
   return UNITY_END();
 }

@@ -64,7 +64,10 @@ your own host (https with a publicly trusted certificate). Nothing on a node nee
    That file is git-ignored; the build turns it into a git-ignored header.
 3. From `firmware/`: `pio run -e esp32dev -t upload`, then `pio device monitor`. Type `help`.
 
-Tests without hardware: `pio test -e native` (runs in CI).
+Tests without hardware, all run in CI: `pio test -e native` (the logic), `pio test -e native-asan`
+(the same tests with AddressSanitizer and UBSan, which stop at a memory error the plain run
+misses), and `node firmware/web/test/page-test.mjs` (the control page: its scripts parse, and run
+against a stand-in node).
 
 Layout: `firmware/lib/aether_core` is the hardware-free logic (FastCon encoder, BR Mesh driver and
 scheduler, channel map, console, throughput tests); `firmware/src` is the ESP32 glue.

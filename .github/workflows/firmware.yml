@@ -48,6 +48,10 @@ jobs:
       - name: Native tests
         run: pio test -e native
 
+      # Again with AddressSanitizer and UBSan: memory errors the plain run doesn't notice
+      - name: Native tests, checked for memory errors
+        run: pio test -e native-asan
+
       # CI has no config/lights.local.json, so this builds with no mesh key (as intended).
       # scripts/release_images.py builds both boards (pio run) and makes the same images the
       # Release workflow publishes, so a change that breaks them shows here first (output thrown
@@ -70,6 +74,18 @@ jobs:
           node-version: 24
       # changelog.json matches version.h, and CHANGELOG.md was regenerated
       - run: node scripts/changelog-md.mjs --check
+
+  # The control page is gzipped into the firmware as it is: check its scripts parse, and run them
+  # against a stand-in node (saving, recording, the cluster chips, losing the node)
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node firmware/web/test/page-test.mjs
 
   secrets:
     runs-on: ubuntu-latest

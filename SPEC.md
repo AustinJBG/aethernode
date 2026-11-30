@@ -350,7 +350,8 @@ The core logic is tested on the PC with no hardware, every commit is built autom
 
 **CI (GitHub Actions, on every push and pull request)**
 
-- Build the firmware for both boards (`esp32dev` and WT32-ETH01) and run the native tests.
+- Build the firmware for both boards (`esp32dev` and WT32-ETH01) and run the native tests, plain and with AddressSanitizer and UBSan (`native-asan`).
+- Check the control page before it goes into the firmware: every script parses, and the page runs against a stand-in node (`firmware/web/test/page-test.mjs`).
 - Lint, type-check and test the controller app; build the node web app and fail if the bundle goes over its size budget.
 - Scan for committed secrets (mesh key, passwords, tokens).
 

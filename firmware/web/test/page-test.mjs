@@ -1,0 +1,256 @@
+// Checks the control page before it is gzipped into the firmware (CI runs this on every push):
+//
+//   1. Every script on the page, web/ota.js and the installer page parse. One apostrophe inside a
+//      JS string has broken the page before: every node then serves a page whose script never
+//      runs, and there is no control UI until a fixed build is uploaded.
+//   2. The page's script runs against a stand-in for the browser and for the node, through the
+//      paths that have gone wrong: saving the show from an out-of-date page, recording from a
+//      member's page, the member's view of the leader's effects, the cluster chips, and losing
+//      the node.
+//
+// It starts nothing and contacts nothing: fetch is a stub. Run it with: node firmware/web/test/page-test.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const web = path.join(here, '..');
+const repo = path.join(web, '..', '..');
+let failed = false;
+const check = (name, ok, extra) => {
+  console.log((ok ? 'ok    ' : 'FAIL  ') + name + (extra ? '  [' + extra + ']' : ''));
+  if (!ok) failed = true;
+};
+
+// ---- 1. everything parses -----------------------------------------------------------------------
+const blocks = file => [...fs.readFileSync(file, 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const parses = (name, code) => {
+  try {
+    new vm.Script(code, { filename: name });
+    return true;
+  } catch (e) {
+    console.log(String(e.stack).split('\n').slice(0, 6).join('\n'));
+    return false;
+  }
+};
+const pageBlocks = blocks(path.join(web, 'index.html'));
+const ota = fs.readFileSync(path.join(web, 'ota.js'), 'utf8');
+check('web/index.html has its scripts', pageBlocks.length >= 2, pageBlocks.length + ' blocks');
+pageBlocks.forEach((b, i) => check('web/index.html script ' + (i + 1) + ' parses', parses('index.html#' + (i + 1), b)));
+check('web/ota.js parses', parses('ota.js', ota));
+blocks(path.join(repo, 'installer', 'index.html')).forEach((b, i) => check('installer/index.html script ' + (i + 1) + ' parses', parses('installer#' + (i + 1), b)));
+if (failed) process.exit(1);
+
+// ---- 2. the page runs ---------------------------------------------------------------------------
+// The page as scripts/web_page.py builds it: its own scripts, then ota.js
+const js = pageBlocks.join('\n;\n') + '\n;\n' + ota;
+const real = { setTimeout };
+
+// A stand-in for any element: remembers what is set on it, and gives another stand-in for
+// anything else asked of it
+function stub() {
+  const data = { style: {}, dataset: {}, value: '', innerHTML: '', textContent: '', hidden: true, files: [], options: [], checked: false,
+    href: 'x%235b8cff', offsetWidth: 0, offsetParent: null, disabled: false, tagName: 'DIV', isConnected: true,
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    querySelectorAll: () => [], contains: () => false, getBoundingClientRect: () => ({ bottom: 0, left: 0 }) };
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k === Symbol.toPrimitive) return () => '';
+      if (k === 'then') return undefined;
+      if (!(k in data)) data[k] = stub();
+      return data[k];
+    },
+    set(t, k, v) { data[k] = v; return true; },
+    apply: () => stub(),
+  });
+}
+const els = {};
+const g = globalThis;
+g.window = g;
+g.document = { getElementById: id => els[id] || (els[id] = stub()), querySelectorAll: () => [], querySelector: () => stub(),
+  addEventListener() {}, createElement: () => stub(), body: stub(), documentElement: stub(),
+  activeElement: { closest: () => null, tagName: 'BODY' }, title: '' };
+g.localStorage = {};
+g.location = { hostname: 'node.test', reload() {} };
+g.addEventListener = () => {};
+g.getComputedStyle = () => ({ getPropertyValue: () => '#123456' });
+g.innerWidth = 1200;
+g.setInterval = () => 0;                                        // the page's timers are driven by hand below
+g.setTimeout = (f, ms) => real.setTimeout(f, Math.min(ms || 0, 5));  // and its waits are short
+g.WebSocket = class { close() {} };
+g.XMLHttpRequest = class {};
+
+// ---- the stand-in node
+const leader = JSON.parse(fs.readFileSync(path.join(here, 'status.json'), 'utf8'));
+const member = JSON.parse(JSON.stringify(leader));
+{
+  const c = member.cluster, lead = c.members[0];
+  c.role = 'member';
+  c.leader = lead.id;
+  c.leaderName = lead.name;
+  c.leaderIp = lead.ip;
+  member.leaderExtras = false;  // a leader from before 0.19.19: it doesn't send its effects, submasters and parks
+}
+const node = {
+  rev: 5,
+  show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
+  cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
+  status: leader, down: false, viaLeader: false, taken: null,
+  nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
+    nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
+};
+const res = (status, body, headers = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body, headers: { get: k => headers[k] ?? null } });
+g.fetch = async (u, o = {}) => {
+  if (node.down) throw new Error('down');
+  const post = o.method === 'POST', b = o.body ? JSON.parse(o.body) : null;
+  if (u.startsWith('/api/show')) {
+    if (!post) return res(200, JSON.parse(JSON.stringify(node.show)), { 'X-Show-Version': String(node.rev) });
+    const m = /base=(\d+)/.exec(u);
+    if (m && +m[1] !== node.rev) return res(409, { error: 'the show was changed somewhere else since this page loaded it' });
+    node.show = b;
+    node.rev++;
+    return res(200, { ok: true, showVersion: node.rev });
+  }
+  if (u === '/api/scene/record') {
+    if (node.viaLeader) {
+      // The leader records it and can't answer; the new show reaches this node a moment later.
+      // `taken`: another page's look got that number first, so the leader recorded nothing.
+      real.setTimeout(() => {
+        if (node.taken || !node.show.scenes.some(x => x.id == b.id)) node.show.scenes.push({ id: b.id, name: node.taken || b.name, fade: b.fade, lights: [] });
+        node.taken = null;
+        node.rev++;
+      }, 8);
+      return res(200, { ok: true, via: 'leader' });
+    }
+    if (b.new && node.show.scenes.some(x => x.id == b.id)) return res(409, { error: 'look ' + b.id + ' already exists' });
+    let id = 1;
+    while (node.show.scenes.some(x => x.id == id)) id++;
+    node.show.scenes.push({ id, name: b.name || 'Scene ' + id, fade: b.fade, lights: [] });
+    node.rev++;
+    return res(200, { ok: true, id });
+  }
+  if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
+  if (u === '/api/status') return res(200, node.status);
+  if (u === '/api/nodes') return res(200, node.nodes);
+  if (u.endsWith('/api/ota')) return res(200, { state: 'up-to-date', current: '0.0.2', board: 'esp32dev', newer: false, latest: null });
+  return res(200, { ok: true });
+};
+
+const wait = ms => new Promise(r => real.setTimeout(r, ms));
+process.on('unhandledRejection', e => {
+  console.log('FAIL  an error nothing caught:', (e && e.stack) || e);
+  process.exit(1);
+});
+const run = code => vm.runInThisContext(code);
+const flags = () => String(els.flags.innerHTML);
+
+vm.runInThisContext(js, { filename: 'page.js' });
+// what the page tells the operator, and its yes/no dialogs answered from a list
+run('var __notes=[],__ask=[];note=t=>{__notes.push(t)};askBox=async(t,x,o)=>{if(o.input)return "Cue";const a=__ask.shift();__notes.push("ASK "+t+" -> "+a);return a};');
+const notes = () => run('__notes.join(" | ")');
+const clearNotes = () => run('__notes.length=0');
+const paint = s => run('paint(' + JSON.stringify(s) + ')');
+const clone = o => JSON.parse(JSON.stringify(o));
+
+await wait(60);
+check('loads the show and its revision', run('show.scenes.length==1&&showRev==5'));
+check('paints the first status', run('st&&st.name') === leader.name);
+
+// -- the leader's page: the network panel and the cluster chips
+run('netOpen=true;checkFw()');
+await wait(20);
+await paint(leader);
+check('a member on other firmware is flagged', flags().includes('Firmware differs'));
+const v = leader.cluster.version;
+run('lastPost=Date.now()');  // this page has just saved something
+const moved = clone(leader);
+moved.cluster.version = v + 1;
+await paint(moved);
+check('says the change is on its way', flags().includes('Sending to the other nodes'));
+moved.cluster.members.forEach(m => (m.version = v + 1));
+await paint(moved);
+check('says when every member has it', flags().includes('Saved on all 3 nodes'));
+moved.cluster.members[0].version = v;
+run('stepBad=Date.now()-7000');
+await paint(moved);
+check('names a member that stays behind', flags().includes(moved.cluster.members[0].name + ' out of step'));
+
+// -- the show changes somewhere else
+node.show.scenes.push({ id: 2, name: 'B', fade: 1, lights: [] });
+node.rev = 6;
+const newer = clone(leader);
+newer.showVersion = 6;
+await paint(newer);
+await wait(20);
+check('loads the show again when its revision changes', run('show.scenes.length==2&&showRev==6'));
+
+node.show.scenes.push({ id: 3, name: 'C', fade: 1, lights: [] });
+node.rev = 7;  // changed again, and this page hasn't heard yet
+clearNotes();
+run('sceneFade(1,9)');
+await wait(40);
+check('a save from an out-of-date copy changes nothing', node.show.scenes[0].fade == 2 && node.show.scenes.length == 3, notes());
+check('and the page loads the newest and says so', run('show.scenes.length==3&&showRev==7') && notes().includes('Not saved'));
+clearNotes();
+run('sceneFade(1,9)');
+await wait(40);
+check('the same change on the newest show is saved', node.show.scenes[0].fade == 9 && run('showRev') == node.rev, notes());
+
+run('CL().cues.push({scene:1,name:"mine",fade:-1,delay:0,follow:false,followWait:0});dirty(true)');
+node.show.lists[0].name = 'Theirs';
+node.show.scenes.push({ id: 4, name: 'D', fade: 1, lights: [] });
+node.rev++;
+run('loadShow()');
+await wait(30);
+check('unsaved cue edits survive a reload, and the clash is flagged', run('showClash===true&&show.scenes.length==4&&CL().cues.length==1'));
+clearNotes();
+run('__ask.push(false,true);saveShow()');  // "load the newest?" no; "save mine over it?" yes
+await wait(60);
+check('Save asks, and Save mine keeps my cues and their looks', node.show.lists[0].cues.length == 1 && node.show.scenes.length == 4 && run('cuesDirty===false'), notes());
+
+clearNotes();
+run('record()');
+await wait(40);
+check('records a look on the leader', notes().includes('Recorded look 5'), notes());
+
+// -- a member's page
+node.status = member;
+node.viaLeader = true;
+member.showVersion = node.rev;
+await paint(member);
+check('a member knows control goes to the leader', run('viaLeader()') === true);
+check('Stop all is offered when the leader does not say what runs', String(els.fxStopAll.style.display) === '');
+const withFx = clone(member);
+withFx.leaderExtras = true;
+withFx.effects = [{ id: 3, type: 'chase', lights: [], lightsCut: true, period: 2, size: 255, spread: 255 }];
+withFx.groupMasters = [{ id: 1, level: 77 }];
+await paint(withFx);
+check("the leader's effect is listed with its Stop", String(els.fxList.innerHTML).includes('fxStop(3)') && String(els.fxList.innerHTML).includes('its lights'));
+clearNotes();
+run('record()');
+await wait(900);
+check('records a look from a member', notes().includes('Recorded look 6') && node.show.scenes.some(x => x.id == 6), notes());
+node.taken = 'Somebody else';
+clearNotes();
+run('record()');
+await wait(1800);
+check('a number another page took is not reported as recorded',
+  notes().includes('Recorded look 8') && node.show.scenes.find(x => x.id == 7).name == 'Somebody else', notes());
+clearNotes();
+run('recordCue()');
+await wait(900);
+check('records a cue from a member', notes().includes('Recorded cue'), notes());
+
+// -- the node goes away
+node.down = true;
+run('lastFrame=Date.now()-8000;wsOk=true;ws={close(){}};wsDrop();tick()');
+await wait(30);
+check('says so when the node has gone', run('lost') === true && els.lostBar.hidden === false, String(els.lostBar.textContent));
+node.down = false;
+run('tick()');
+await wait(30);
+check('and clears when it answers again', run('lost') === false && els.lostBar.hidden === true);
+
+console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');
+process.exit(failed ? 1 : 0);
