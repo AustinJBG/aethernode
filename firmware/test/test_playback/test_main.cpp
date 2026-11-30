@@ -2,7 +2,9 @@
 // sits under the network in the merge.
 #include <unity.h>
 
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -558,20 +560,33 @@ static void test_show_with_long_names_loads_shortened() {
   TEST_ASSERT_EQUAL(32, static_cast<int>(s.schedule[0].name.size()));
 }
 
-// Memory that runs out after `left` bytes
+// A heap with `left` bytes in it. As on a real one, freeing gives memory back and making a block
+// smaller never fails (ArduinoJson relies on that when it trims a document).
 struct CappedAllocator : ArduinoJson::Allocator {
   size_t left;
+  std::map<void *, size_t> sizes;
   explicit CappedAllocator(size_t n) : left(n) {}
   void *allocate(size_t n) override {
     if (n > left) return nullptr;
-    left -= n;
-    return malloc(n);
+    void *p = malloc(n);
+    if (p) left -= n, sizes[p] = n;
+    return p;
   }
-  void deallocate(void *p) override { free(p); }
+  void deallocate(void *p) override {
+    if (!p) return;
+    left += sizes[p];
+    sizes.erase(p);
+    free(p);
+  }
   void *reallocate(void *p, size_t n) override {
-    if (n > left) return nullptr;
-    left -= n;
-    return realloc(p, n);
+    const size_t old = p ? sizes[p] : 0;
+    if (n > old && n - old > left) return nullptr;
+    void *q = realloc(p, n ? n : 1);  // (realloc to 0 would free it)
+    if (!q) return nullptr;
+    left = left + old - n;
+    if (p) sizes.erase(p);
+    sizes[q] = n;
+    return q;
   }
 };
 
