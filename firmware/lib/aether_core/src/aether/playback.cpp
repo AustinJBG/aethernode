@@ -615,9 +615,12 @@ void Playback::tick() {
     return true;
   };
   for (int id = 1; id < 256; id++) {
+    {
+      const LightState *sp = st_.find(id), *pp = prog_.find(id);
+      if (!(sp && sp->active) && !(pp && pp->active)) continue;
+    }
     LightState &s = st_[id];
     LightState &p = prog_[id];
-    if (!s.active && !p.active) continue;
     if (s.active) step(s, s.to);
     const int i = patch_.indexOfLight(static_cast<uint8_t>(id));
     if (p.active) {

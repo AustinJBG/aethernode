@@ -1,5 +1,7 @@
 #include "cluster_link.h"
 
+#include "aether/by_light.h"
+
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -166,12 +168,12 @@ uint32_t g_activeSince = 0, g_firstHeardMs = 0;
 bool g_settled = false, g_wasActive = false, g_wasLeader = false;
 uint8_t g_settleChannel = 0;
 // From the leader: each light's look (before the masters, for whoever leads next) and output
-FixtureValues g_snap[256], g_live[256];
+ByLight<FixtureValues> g_snap, g_live;  // by light ID, for the lights heard about (256 entries each before)
 bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
 uint32_t g_snapAt = 0, g_leaderOutAt = 0, g_stateAt = 0;
 cluster::ShowState g_state;
 // Leader: what went to the members last
-FixtureValues g_sent[256];
+ByLight<FixtureValues> g_sent;
 bool g_sentValid[256] = {false};
 uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
 uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses

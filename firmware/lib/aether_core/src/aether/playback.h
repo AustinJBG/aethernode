@@ -19,6 +19,7 @@
 #include <functional>
 #include <vector>
 
+#include "by_light.h"
 #include "hal.h"
 #include "merge.h"
 #include "output_driver.h"
@@ -177,7 +178,7 @@ class Playback {
   bool deleteScene(uint16_t id);
 
  private:
-  struct LightState {  // 512 of these: 32 bytes, the fade's length and the flags share a word
+  struct LightState {  // two per light in use: 32 bytes, the fade's length and the flags share a word
     uint32_t start = 0;
     uint32_t dur : 24;       // the fade, ms (up to 4.6 h; fades stop at 600 s)
     uint32_t active : 1;
@@ -187,7 +188,7 @@ class Playback {
     LightState() : dur(0), active(0), releasing(0), scurve(0) {}
     void setDur(uint32_t ms) { dur = ms > 0xFFFFFF ? 0xFFFFFF : ms; }
   };
-  static_assert(sizeof(LightState) <= 32, "LightState: 512 of these");
+  static_assert(sizeof(LightState) <= 32, "LightState: two per light");
   struct ListState {
     int cue = -1;
     int pending = -1;          // cue waiting for its delay
@@ -208,8 +209,9 @@ class Playback {
   Merger &merger_;
   const Patch &patch_;
   Show &show_;
-  LightState st_[256];    // looks and cues
-  LightState prog_[256];  // the programmer, over them
+  // By light ID, for the lights that have been given a value (these were 256 entries each: 16 KB)
+  ByLight<LightState> st_;    // looks and cues
+  ByLight<LightState> prog_;  // the programmer, over them
   uint16_t editing_ = 0;
 
   ListState lists_[kMaxLists];  // by list id - 1

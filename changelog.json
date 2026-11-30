@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.14",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "About 40 KB more free memory",
+          "detail": "The node kept room for 256 lights in several tables whatever the rig, about 40 KB on a chip that had under 40 KB free. It now keeps that only for the lights in use, which roughly doubles the free memory on a node with a few lights. Short memory is what restarted nodes after a Wi-Fi drop and made saves and cluster updates fail."
+        },
+        {
+          "type": "changed",
+          "title": "Reading the inputs no longer churns memory",
+          "detail": "Each time the node looked for an sACN, Art-Net, OSC or node-list packet it took and gave back a 1.5 KB block of memory, packet or not, thousands of times a second. That is what split the free memory into pieces too small to use. Packets are now read straight into fixed buffers."
+        },
+        {
+          "type": "fixed",
+          "title": "Install from the update feed can run",
+          "detail": "Install needed more free memory than any node had, so it always ended with 'not enough free memory to download', and Check for updates was tried however little was free. With the memory above there is now room. Both check first and say how much is free, and in how large a piece, if there isn't."
+        }
+      ]
+    },
+    {
       "version": "0.19.13",
       "stage": "InDev",
       "date": "2026-11-30",

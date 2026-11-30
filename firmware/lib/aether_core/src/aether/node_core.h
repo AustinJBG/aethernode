@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "artnet.h"
+#include "by_light.h"
 #include "config.h"
 #include "hal.h"
 #include "merge.h"
@@ -162,7 +163,7 @@ class NodeCore {
   uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
 
   bool remote_ = false;
-  FixtureValues remoteV_[256];
+  ByLight<FixtureValues> remoteV_;  // by light ID, for the lights a leader has sent values for
   bool hasRemote_[256] = {false};
   bool noSend_[256] = {false};
   uint8_t fireCount_[256] = {0};  // this node's (leader or alone)

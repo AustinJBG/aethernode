@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <deque>
 
+#include "by_light.h"
 #include "channel_map.h"
 #include "fastcon_codec.h"
 #include "hal.h"
@@ -116,14 +117,10 @@ class BrMeshDriver : public OutputDriver {
   fastcon::Encoder encoder_;
   BrMeshTunables tun_;
 
-  std::array<Slot, 256> slots_{};
-  std::array<WhiteSource, 256> white_ = makeWhite();
-  std::array<RgbWhite, 256> tint_{};
-  static std::array<WhiteSource, 256> makeWhite() {
-    std::array<WhiteSource, 256> a;
-    a.fill(WhiteSource::Auto);
-    return a;
-  }
+  // By light ID, for the lights in use only (these were 256 entries each: 18 KB)
+  ByLight<Slot> slots_;
+  ByLight<WhiteSource> white_{WhiteSource::Auto};
+  ByLight<RgbWhite> tint_;
   std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
 
   struct RawPacket {

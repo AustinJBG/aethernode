@@ -4,7 +4,6 @@
 // stays available for testing. Logic lives in lib/aether_core; this file wires up the hardware.
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WiFiUdp.h>
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
 #include <time.h>
@@ -30,6 +29,7 @@
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
 #include "sidus_mesh.h"
+#include "udp_in.h"
 #include "net.h"
 #include "ota_guard.h"
 #include "ota_pull.h"
@@ -70,7 +70,7 @@ static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
 static Web g_web;
 static ButtonGesture g_button;
-static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
+static UdpIn g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
 static bool g_peerOpen = false;  // heartbeats from the other nodes
 static peers::Table g_peers;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
@@ -281,25 +281,16 @@ static void printNet() {
   g_log.printf(" universe=%u lights=%u\n", g_cfg.universe, (unsigned)g_cfg.fixtures.size());
 }
 
-static void pollUdp(WiFiUDP &u, uint16_t port) {
+static void pollUdp(UdpIn &u, uint16_t port) {
   static uint8_t buf[700];
   static uint8_t reply[artnet::kPollReplySize];
   for (int i = 0; i < 16; i++) {
-    const int n = u.parsePacket();
-    if (n <= 0) return;
-    const int len = u.read(buf, sizeof(buf));
-    // Drops what didn't fit. WiFiUDP hands out no new packet while any of the last one is unread,
-    // so one datagram bigger than the buffer used to stop that input until the network restarted.
-    u.flush();
-    if (len <= 0) continue;
-    const IPAddress from = u.remoteIP();
+    IPAddress from;
+    const int len = u.read(buf, sizeof(buf), from);  // one bigger than the buffer is cut to fit
+    if (len <= 0) return;
     const uint8_t src[4] = {from[0], from[1], from[2], from[3]};
     const size_t r = g_node.onUdp(port, buf, static_cast<size_t>(len), src, reply, sizeof(reply));
-    if (r) {
-      u.beginPacket(from, artnet::kPort);
-      u.write(reply, r);
-      u.endPacket();
-    }
+    if (r) u.send(from, artnet::kPort, reply, r);
   }
 }
 
@@ -480,10 +471,7 @@ static void peersLoop(uint32_t now) {
     // kNetStuckS while it's on the Wi-Fi, it can't recover by itself (see diag::netStuck)
     static uint32_t lastSent = 0;
     bool sent = false;
-    if (g_peerUdp.beginPacket(IPAddress(255, 255, 255, 255), peers::kPort)) {
-      g_peerUdp.write(reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
-      sent = g_peerUdp.endPacket() == 1;
-    }
+    sent = g_peerUdp.send(IPAddress(255, 255, 255, 255), peers::kPort, reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
     if (now - prevBeat > 3 * peers::kIntervalMs) lastSent = 0;  // the loop was paused (an update): start over
     const bool onWifi = g_net.mode() == Net::Mode::Wifi && WiFi.status() == WL_CONNECTED;
     if (sent || !onWifi || !lastSent) lastSent = now ? now : 1;
@@ -492,11 +480,10 @@ static void peersLoop(uint32_t now) {
   }
   static char buf[513];
   for (int k = 0; k < 4; k++) {
-    const int n = g_peerUdp.parsePacket();
-    if (n <= 0) break;
-    const int len = g_peerUdp.read(buf, sizeof(buf) - 1);
-    g_peerUdp.flush();  // the rest of an oversize one (see pollUdp)
-    if (len > 0) g_peers.onPacket(buf, static_cast<size_t>(len), g_peerUdp.remoteIP().toString().c_str(), now, selfId);
+    IPAddress from;
+    const int len = g_peerUdp.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf) - 1, from);
+    if (len <= 0) break;
+    g_peers.onPacket(buf, static_cast<size_t>(len), from.toString().c_str(), now, selfId);
   }
 }
 
@@ -796,11 +783,10 @@ void loop() {
   if (g_oscOpen) {
     static uint8_t obuf[512];
     for (int i = 0; i < 8; i++) {
-      const int n = g_oscUdp.parsePacket();
-      if (n <= 0) break;
-      const int len = g_oscUdp.read(obuf, sizeof(obuf));
-      g_oscUdp.flush();  // the rest of an oversize one (see pollUdp)
-      if (len > 0) g_web.onOsc(obuf, static_cast<size_t>(len));
+      IPAddress from;
+      const int len = g_oscUdp.read(obuf, sizeof(obuf), from);
+      if (len <= 0) break;
+      g_web.onOsc(obuf, static_cast<size_t>(len));
     }
   }
 

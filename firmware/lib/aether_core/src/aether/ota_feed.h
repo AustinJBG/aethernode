@@ -66,5 +66,15 @@ std::string resolveUrl(const std::string &feedUrl, const std::string &ref);
 std::string toHex(const uint8_t *b, size_t n);
 bool parseHex(const std::string &s, uint8_t *out, size_t n);
 
+// Whether there's the memory to talk to the feed over TLS: the handshake takes about 40 KB in all
+// and needs one 16 KB piece for its receive buffer. `taskStack` is the stack of the task that will
+// do it, if that hasn't been taken from the heap yet. Asked before the check and again before the
+// download, so a node short of memory says so instead of failing halfway or running the loop dry.
+constexpr size_t kTlsHeap = 45 * 1024;
+constexpr size_t kTlsBlock = 17 * 1024;
+inline bool roomForTls(size_t freeHeap, size_t largestBlock, size_t taskStack) {
+  return freeHeap >= kTlsHeap + taskStack && largestBlock >= kTlsBlock;
+}
+
 }  // namespace ota_feed
 }  // namespace aether

@@ -37,7 +37,7 @@ const char *const kBoard = "esp32dev";
 constexpr uint32_t kFirstAutoCheckMs = 3 * 60 * 1000;  // after boot, once the network has settled
 constexpr uint32_t kAutoEveryMs = 24 * 3600 * 1000;
 constexpr uint32_t kAutoRetryMs = 3600 * 1000;           // the last daily check failed
-constexpr uint32_t kMinHeap = 45 * 1024;                 // TLS needs about 40 KB
+constexpr uint32_t kTaskStack = 10240;
 constexpr uint32_t kTimeoutMs = 20000;
 
 enum class Phase { Idle, Checking, UpToDate, Available, Downloading, Restarting, Failed };
@@ -261,8 +261,9 @@ void run(Job *job) {
   }
   const std::string url = ota_feed::resolveUrl(job->feedUrl, img->url);
   if (url.empty()) return setPhase(Phase::Failed, "the feed's firmware address isn't https: " + img->url);
-  if (ESP.getFreeHeap() < kMinHeap)
-    return setPhase(Phase::Failed, "not enough free memory to download (" + std::to_string(ESP.getFreeHeap() / 1024) + " KB)");
+  if (!ota_feed::roomForTls(ESP.getFreeHeap(), ESP.getMaxAllocHeap(), 0))
+    return setPhase(Phase::Failed, "not enough free memory to download (" + std::to_string(ESP.getFreeHeap() / 1024) + " KB free, " +
+                                       std::to_string(ESP.getMaxAllocHeap() / 1024) + " KB in one piece). Restart the node and try again.");
   {
     std::lock_guard<std::mutex> l(g_mu);
     g_st.phase = Phase::Downloading;
@@ -298,10 +299,20 @@ std::string start(bool install, bool byAuto, const std::string &wantVersion) {
   if (Update.isRunning()) return "an upload is installing";
   bool expected = false;
   if (!g_busy.compare_exchange_strong(expected, true)) return "";  // already at it: watch its progress
+  // The memory is checked before anything is started: a TLS handshake that runs short takes the
+  // rest of the node's memory with it for seconds (it used to be tried whatever was free)
+  if (!ota_feed::roomForTls(ESP.getFreeHeap(), ESP.getMaxAllocHeap(), kTaskStack)) {
+    const std::string why = "not enough free memory to reach the update feed (" + std::to_string(ESP.getFreeHeap() / 1024) + " KB free, " +
+                            std::to_string(ESP.getMaxAllocHeap() / 1024) + " KB in one piece). Restart the node and try again.";
+    g_busy = false;
+    if (byAuto) g_autoFailed = true;
+    setPhase(Phase::Failed, why);
+    return why;
+  }
   setPhase(Phase::Checking);
   Job *job = new Job{install, byAuto, g_h.cfg->otaFeed, wantVersion};
   // Core 0 with the Wi-Fi stack, so the main loop (lights, page) keeps its core
-  if (xTaskCreatePinnedToCore(task, "ota_pull", 10240, job, 1, nullptr, 0) != pdPASS) {
+  if (xTaskCreatePinnedToCore(task, "ota_pull", kTaskStack, job, 1, nullptr, 0) != pdPASS) {
     delete job;
     g_busy = false;
     setPhase(Phase::Failed, "couldn't start (out of memory)");

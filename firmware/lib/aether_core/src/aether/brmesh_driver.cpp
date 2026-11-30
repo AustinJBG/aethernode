@@ -66,7 +66,9 @@ void BrMeshDriver::queueRefresh(uint32_t now) {
   for (int n = 0; n < 255; n++) {
     const uint8_t id = refreshCursor_;
     refreshCursor_ = refreshCursor_ == 255 ? 1 : refreshCursor_ + 1;
-    Slot &s = slots_[id];
+    Slot *sp = slots_.find(id);  // (a light never sent to has nothing to refresh)
+    if (!sp) continue;
+    Slot &s = *sp;
     if (s.refreshStage && !s.pending && s.encoded && static_cast<int32_t>(now - s.refreshAtMs) >= 0) {
       s.pending = true;
       s.refreshing = true;
