@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <string>
 
+#include "aether/sidus.h"
+
 namespace aether {
 
 class Advertiser;
@@ -48,6 +50,13 @@ std::string output();
 
 // The Sidus keys are loaded, so the lights' messages can be built
 bool keysLoaded();
+
+// Battery lights: asks one for its battery (a job: the radio is ours for up to about a second).
+// False if a job is already running.
+bool askBattery(uint16_t addr);
+// Its last reading and how old it is; false if none yet
+bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs);
+bool busy();  // a job is running or waiting
 
 }  // namespace sidus_mesh
 }  // namespace aether

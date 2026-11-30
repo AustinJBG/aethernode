@@ -645,6 +645,16 @@ void setup() {
     h.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
     h.resetReason = static_cast<uint8_t>(diag::resetCode());
     h.crashes = static_cast<uint16_t>(diag::crashCount());
+    // The battery lights this node reads, while their reading is fresh
+    for (const FixtureConfig &f : g_cfg.fixtures) {
+      sidus::Battery b;
+      uint32_t age = 0;
+      if (!f.aputure || !sidus_mesh::battery(f.meshAddr, b, age) || age > 5 * 60000u) continue;
+      if (h.batteries.size() >= cluster::kMaxBatteries) break;
+      cluster::LightBattery l;
+      l.light = f.lightId, l.pct = b.pct, l.cable = b.cable(), l.minutes = b.minutes;
+      h.batteries.push_back(l);
+    }
     return h;
   };
   ch.wifiAgeS = [](const std::string &name) {
@@ -660,6 +670,28 @@ void setup() {
   g_log.write("BOOT button: press = pairing mode, hold 3 s = access point, hold 10 s = reset network settings\n");
   g_console.printStatus();
   g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off', 'go <scene>', 'cue go/back', 'release' too).\n> ");
+}
+
+// Battery lights (Aputure): each one this node sends to is asked for its battery about once a
+// minute. Asking takes the radio for up to about a second, so it waits for a quiet moment (nothing
+// being sent for 2 s), and goes anyway after 5 minutes without one.
+static void batteryLoop(uint32_t now) {
+  static uint32_t lastAsk = 0, busySince = 0, quietSince = 0;
+  static size_t next = 0;
+  const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir();
+  if (!quiet) quietSince = now;
+  if (now - lastAsk < 60000u || !sidus_mesh::keysLoaded() || sidus_mesh::busy()) return;
+  if (now - quietSince < 2000u && now - lastAsk < 5 * 60000u) return;
+  (void)busySince;
+  const size_t n = g_cfg.fixtures.size();
+  for (size_t k = 0; k < n; k++) {
+    const FixtureConfig &f = g_cfg.fixtures[(next + k) % n];
+    if (!f.aputure || !g_node.sends(f.lightId)) continue;
+    next = (next + k + 1) % n;
+    if (sidus_mesh::askBattery(f.meshAddr)) lastAsk = now ? now : 1;
+    return;
+  }
+  lastAsk = now ? now : 1;  // none of ours: look again in a minute
 }
 
 void loop() {
@@ -764,6 +796,7 @@ void loop() {
   g_test.tick();
   if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
   aputurePaired();
+  batteryLoop(now);
   g_web.loop();
   ota_pull::loop(now);
   g_store.loop(g_cfg, now);

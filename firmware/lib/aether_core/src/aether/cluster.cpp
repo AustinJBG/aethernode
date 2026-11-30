@@ -145,7 +145,19 @@ void Core::sendHello() {
   put16(h + 2, s.heapKB);
   h[4] = s.resetReason;
   put16(h + 5, s.crashes);
-  sendFrame(Type::Hello, b, kHelloHead + nl + (s.known ? kHealthBytes : 0));
+  size_t n = kHelloHead + nl + (s.known ? kHealthBytes : 0);
+  if (s.known && !s.batteries.empty()) {  // then the battery lights: count, then 4 bytes each
+    const size_t c = std::min(s.batteries.size(), kMaxBatteries);
+    b[n++] = static_cast<uint8_t>(c);
+    for (size_t i = 0; i < c; i++) {
+      const LightBattery &l = s.batteries[i];
+      b[n++] = l.light;
+      b[n++] = static_cast<uint8_t>((l.pct > 100 ? 100 : l.pct) | (l.cable ? 0x80 : 0));
+      put16(b + n, l.minutes);
+      n += 2;
+    }
+  }
+  sendFrame(Type::Hello, b, n);
 }
 
 Member *Core::member(uint64_t id) {
@@ -369,6 +381,15 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
     m->health.heapKB = get16(h + 2);
     m->health.resetReason = h[4];
     m->health.crashes = get16(h + 5);
+    m->health.batteries.clear();
+    const size_t at = kHelloHead + b[29] + kHealthBytes;
+    if (n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at])
+      for (size_t i = 0; i < b[at]; i++) {
+        const uint8_t *e = b + at + 1 + 4 * i;
+        LightBattery l;
+        l.light = e[0], l.pct = e[1] & 0x7F, l.cable = (e[1] & 0x80) != 0, l.minutes = get16(e + 2);
+        m->health.batteries.push_back(l);
+      }
   }
   m->rssi = rssi;
   m->lastSeenMs = clock_.millis();

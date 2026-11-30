@@ -58,6 +58,22 @@ void hsi(uint8_t o[kPayload], uint16_t hue, uint8_t sat, uint16_t v) {
   finish(o, 0x81);
 }
 
+void batteryAsk(uint8_t o[kPayload]) {
+  memset(o, 0, kPayload);
+  finish(o, 0x0A);
+}
+
+bool parseBattery(const uint8_t p[kPayload], Battery &out) {
+  uint8_t s = 0;
+  for (size_t i = 1; i < kPayload; i++) s = static_cast<uint8_t>(s + p[i]);
+  if (s != p[0] || (p[9] & 0x7F) != 0x0A) return false;
+  out.minutes = static_cast<uint16_t>(p[3] | (p[4] & 1) << 8);
+  out.pct = static_cast<uint8_t>(p[4] >> 1);
+  out.mv = static_cast<uint16_t>(p[5] | p[6] << 8);
+  out.extMv = static_cast<uint16_t>(p[7] | p[8] << 8);
+  return out.pct <= 100;
+}
+
 void power(uint8_t o[kPayload], bool on) {
   memset(o, 0, kPayload);
   o[8] = on ? 1 : 0;

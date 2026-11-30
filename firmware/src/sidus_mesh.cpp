@@ -554,7 +554,8 @@ void sendSegAck(uint16_t dst, uint16_t seqZero, uint32_t block) {
 
 void onNetwork(const uint8_t *p, size_t n) {
   NetRx r;
-  if (!netDecode(p, n, r) || r.src == kOwnAddr || r.dst != kOwnAddr || r.tpLen < 1) return;
+  // To us, or to 0x0001: the lights answer the provisioner's address there, whoever asked
+  if (!netDecode(p, n, r) || r.src == kOwnAddr || (r.dst != kOwnAddr && r.dst != 0x0001) || r.tpLen < 1) return;
   if (r.ctl) {
     if ((r.tp[0] & 0x7F) == 0x00 && r.tpLen >= 7) {  // Segment Acknowledgment
       g_ackSeqZero = static_cast<uint16_t>(((r.tp[1] & 0x7F) << 6) | (r.tp[2] >> 2));
@@ -602,7 +603,7 @@ void onNetwork(const uint8_t *p, size_t n) {
   uint8_t out[384];
   size_t outLen = 0;
   const size_t total = segN * 12 + s.lastLen;
-  if (upperDecrypt(s.hdr, s.szmic, s.seqAuth, r.src, kOwnAddr, s.d, total, out, outLen)) deliver(r.src, out, outLen);
+  if (upperDecrypt(s.hdr, s.szmic, s.seqAuth, r.src, r.dst, s.d, total, out, outLen)) deliver(r.src, out, outLen);
   else say("RX segmented from %04x: couldn't decrypt\n", r.src);
 }
 
@@ -1183,7 +1184,49 @@ void scanBeacons(uint32_t ms, bool stopOnFirst = false) {
   }
 }
 
-enum class JobKind : uint8_t { Line, Pair, Reset };
+enum class JobKind : uint8_t { Line, Pair, Reset, Battery };
+
+// Battery readings, by light address
+struct BatterySeen {
+  uint16_t addr = 0;
+  sidus::Battery b;
+  uint32_t atMs = 0;
+};
+BatterySeen g_batteries[8];
+portMUX_TYPE g_battMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Asks a light for its battery and waits for its answer (to us or to 0x0001)
+void readBattery(uint16_t addr) {
+  uint8_t acc[1 + sidus::kPayload];
+  acc[0] = sidus::kOpcode;
+  sidus::batteryAsk(acc + 1);
+  const uint8_t op[1] = {sidus::kOpcode};
+  for (int tries = 0; tries < 2; tries++) {
+    sendAccess(addr, nullptr, acc, sizeof(acc));
+    const uint32_t until = millis() + 600;
+    while (static_cast<int32_t>(until - millis()) > 0) {
+      Access a;
+      if (!await(op, 1, a, static_cast<uint32_t>(until - millis()))) break;
+      sidus::Battery b;
+      if (a.src != addr || a.len != 1 + sidus::kPayload || !sidus::parseBattery(a.d + 1, b)) continue;
+      portENTER_CRITICAL(&g_battMux);
+      // Its own slot, else a free one, else the oldest
+      int slot = -1;
+      for (int i = 0; i < 8; i++)
+        if (g_batteries[i].addr == addr) slot = i;
+      for (int i = 0; i < 8 && slot < 0; i++)
+        if (!g_batteries[i].addr) slot = i;
+      if (slot < 0) {
+        slot = 0;
+        for (int i = 1; i < 8; i++)
+          if (millis() - g_batteries[i].atMs > millis() - g_batteries[slot].atMs) slot = i;
+      }
+      g_batteries[slot].addr = addr, g_batteries[slot].b = b, g_batteries[slot].atMs = millis();
+      portEXIT_CRITICAL(&g_battMux);
+      return;
+    }
+  }
+}
 struct Job {
   JobKind kind;
   uint16_t addr;
@@ -1274,6 +1317,7 @@ void task(void *) {
       if (j.kind == JobKind::Pair) setPair("failed", "the radio was busy");
     } else {
       if (j.kind == JobKind::Pair) pair(j.addr);
+      else if (j.kind == JobKind::Battery) readBattery(j.addr);
       else say("Reset light %04x: %s\n", j.addr, resetNode(j.addr, j.devKey) ? "done" : "no answer");
       giveAir();
     }
@@ -1407,6 +1451,25 @@ bool command(const std::string &line) {
 }
 
 bool keysLoaded() { return g_net.have; }
+
+bool busy() { return g_busy || (g_jobs && uxQueueMessagesWaiting(g_jobs)); }
+
+bool askBattery(uint16_t addr) {
+  if (!g_net.have || busy()) return false;
+  Job j{};
+  j.kind = JobKind::Battery;
+  j.addr = addr;
+  return queueJob(j);
+}
+
+bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs) {
+  bool ok = false;
+  portENTER_CRITICAL(&g_battMux);
+  for (const BatterySeen &s : g_batteries)
+    if (s.addr == addr && s.atMs) out = s.b, ageMs = millis() - s.atMs, ok = true;
+  portEXIT_CRITICAL(&g_battMux);
+  return ok;
+}
 
 std::string output() {
   std::string s;

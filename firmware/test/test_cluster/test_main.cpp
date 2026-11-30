@@ -586,6 +586,25 @@ static void test_health_in_hello() {
   m = std::as_const(b.core).member(a.id());
   TEST_ASSERT_TRUE(m->health.updating);
   TEST_ASSERT_TRUE(m->health.link == Link::Wifi);
+  TEST_ASSERT_EQUAL(0, m->health.batteries.size());
+  // Its battery lights' readings come after the health
+  LightBattery l1, l2;
+  l1.light = 2, l1.pct = 77, l1.cable = false, l1.minutes = 300;
+  l2.light = 9, l2.pct = 100, l2.cable = true, l2.minutes = 0;
+  h.batteries = {l1, l2};
+  a.core.setHealth(h);
+  a.core.helloNow();
+  run(clock, air, 50);
+  m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_EQUAL(2, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(2, m->health.batteries[0].light);
+  TEST_ASSERT_EQUAL(77, m->health.batteries[0].pct);
+  TEST_ASSERT_FALSE(m->health.batteries[0].cable);
+  TEST_ASSERT_EQUAL(300, m->health.batteries[0].minutes);
+  TEST_ASSERT_EQUAL(9, m->health.batteries[1].light);
+  TEST_ASSERT_TRUE(m->health.batteries[1].cable);
+  TEST_ASSERT_EQUAL(100, m->health.batteries[1].pct);
+  TEST_ASSERT_EQUAL(52, m->health.heapKB);  // and the rest as it was
   // b sends none (like an older node): still a member, health unknown
   const Member *mb = std::as_const(a.core).member(b.id());
   TEST_ASSERT_NOT_NULL(mb);

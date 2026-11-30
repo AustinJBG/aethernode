@@ -28,6 +28,18 @@ void intensity(uint8_t out[kPayload], uint16_t v);
 void cct(uint8_t out[kPayload], uint16_t kelvin, uint16_t v, int gm = 0);  // gm -10..10
 void hsi(uint8_t out[kPayload], uint16_t hue, uint8_t sat, uint16_t v);   // hue 0-360, sat 0-100
 void power(uint8_t out[kPayload], bool on);
+
+// Battery: a getter the light answers with its charge, the minutes it has left, its battery's
+// voltage and the cable's (0 = on battery). It doesn't say whether it's charging.
+struct Battery {
+  uint8_t pct = 0;
+  uint16_t minutes = 0;  // its own estimate
+  uint16_t mv = 0;       // battery, mV
+  uint16_t extMv = 0;    // cable power, mV (0 = none)
+  bool cable() const { return extMv > 0; }
+};
+void batteryAsk(uint8_t out[kPayload]);
+bool parseBattery(const uint8_t p[kPayload], Battery &out);  // false if it isn't one
 // Native RGB: each channel 0-1000, intensity v
 void rgb(uint8_t out[kPayload], uint16_t r, uint16_t g, uint16_t b, uint16_t v);
 

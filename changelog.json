@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.19.11",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Battery for Aputure lights",
+          "detail": "A battery Aputure light (the MC Pro) shows its charge on its Live card and in the Lights table: a plug when it is on cable power, or the battery and the time it says it has left. The node that sends to it asks about once a minute at a quiet moment, and the rest of a cluster hears it from that node. The light says whether it is on cable power, not whether it is charging."
+        }
+      ]
+    },
+    {
       "version": "0.19.10",
       "stage": "InDev",
       "date": "2026-11-29",

@@ -120,6 +120,13 @@ class Radio {
 
 // How a node is doing, in its Hello (after the name: older nodes ignore it)
 enum class Link : uint8_t { None = 0, Wifi = 1, Ethernet = 2, AccessPoint = 3 };
+// A battery light's last reading, by the node that reads it (after the health, 0.19.11)
+struct LightBattery {
+  uint8_t light = 0, pct = 0;
+  bool cable = false;
+  uint16_t minutes = 0;
+};
+constexpr size_t kMaxBatteries = 8;
 struct Health {
   bool known = false;  // the node sent one (0.18 and later)
   Link link = Link::None;
@@ -128,6 +135,7 @@ struct Health {
   uint8_t resetReason = 0;  // why it last started (esp_reset_reason)
   uint16_t crashes = 0;
   bool updating = false;  // receiving new firmware: it goes quiet, then restarts
+  std::vector<LightBattery> batteries;  // its battery lights' readings (at most kMaxBatteries)
 };
 constexpr size_t kHealthBytes = 7;
 

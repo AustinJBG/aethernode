@@ -155,6 +155,12 @@ speed. It limits cue fades too: a fade quicker than the speed takes as long as t
 From dark only the intensity comes up, in the new colour; to dark only it goes down. Effects and
 Identify's flash aren't slowed.
 
+**Battery.** A battery Aputure light (the MC Pro) shows its charge on its Live card and in the
+Lights table: the plug when it's on cable power, the battery and the time it says it has left when
+it isn't. The node that sends to the light asks it about once a minute, at a quiet moment (asking
+takes the radio for up to a second), and the others in a cluster get it from that node. The light
+doesn't say whether it's charging, only that it's on cable power.
+
 **Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
 Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
 it runs the same lights.

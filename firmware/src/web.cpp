@@ -490,6 +490,23 @@ void buildStatus(JsonDocument &d) {
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
       o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+      // Its battery: read here, or by the cluster node that sends to it
+      sidus::Battery b;
+      uint32_t age = 0;
+      bool have = sidus_mesh::battery(f.meshAddr, b, age) && age <= 5 * 60000u;
+      cluster::LightBattery lb;
+      if (have) lb.pct = b.pct, lb.cable = b.cable(), lb.minutes = b.minutes;
+      else if (!c.clusterName.empty())
+        for (const cluster::Member &mem : cluster_link::core().members())
+          for (const cluster::LightBattery &x : mem.health.batteries)
+            if (x.light == f.lightId) lb = x, have = true;
+      if (have) {
+        JsonObject bo = o["battery"].to<JsonObject>();
+        bo["pct"] = lb.pct;
+        bo["cable"] = lb.cable;
+        bo["minutes"] = lb.minutes;
+        if (age && age <= 5 * 60000u) bo["mv"] = b.mv;
+      }
     }
     o["speed"] = f.speed;  // 255 = its type's default
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";

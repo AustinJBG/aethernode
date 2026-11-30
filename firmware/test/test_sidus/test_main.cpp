@@ -702,6 +702,32 @@ static void test_driver_fire() {
   TEST_ASSERT_FALSE(fxOneShot(5));
 }
 
+// Battery: the getter, and the light's answer (from the Sidus app's own layout)
+static void test_battery() {
+  uint8_t p[10];
+  sidus::batteryAsk(p);
+  const uint8_t ask[10] = {0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0x0a};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(ask, p, 10);
+  const uint8_t onBattery[10] = {0xd5, 0x00, 0x00, 0x2c, 0x9b, 0xe8, 0x1c, 0x00, 0x00, 0x0a};
+  sidus::Battery b;
+  TEST_ASSERT_TRUE(sidus::parseBattery(onBattery, b));
+  TEST_ASSERT_EQUAL(77, b.pct);
+  TEST_ASSERT_EQUAL(300, b.minutes);
+  TEST_ASSERT_EQUAL(7400, b.mv);
+  TEST_ASSERT_EQUAL(0, b.extMv);
+  TEST_ASSERT_FALSE(b.cable());
+  const uint8_t onCable[10] = {0xa7, 0x00, 0x00, 0x2c, 0x9b, 0xe8, 0x1c, 0x98, 0x3a, 0x0a};
+  TEST_ASSERT_TRUE(sidus::parseBattery(onCable, b));
+  TEST_ASSERT_EQUAL(15000, b.extMv);
+  TEST_ASSERT_TRUE(b.cable());
+  uint8_t bad[10];
+  memcpy(bad, onBattery, 10);
+  bad[0] ^= 1;  // checksum
+  TEST_ASSERT_FALSE(sidus::parseBattery(bad, b));
+  sidus::intensity(bad, 100);  // another message
+  TEST_ASSERT_FALSE(sidus::parseBattery(bad, b));
+}
+
 // A state's copy waits a moment, so in a fade each step goes once and only the last twice
 static void test_driver_copy_waits() {
   Rig r;
@@ -783,6 +809,7 @@ int main() {
   RUN_TEST(test_fx_dmx_channel_and_config);
   RUN_TEST(test_driver_sleep);
   RUN_TEST(test_driver_copy_waits);
+  RUN_TEST(test_battery);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }
