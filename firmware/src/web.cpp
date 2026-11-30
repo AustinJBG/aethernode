@@ -325,6 +325,19 @@ void buildStatus(JsonDocument &d) {
   d["resetReason"] = diag::resetCode();  // 6/7 = watchdog, 32 = network stuck
   d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
   if (diag::memoryLow()) d["memoryLow"] = true;
+  {
+    // Anything wrong with what's stored, in words for the Setup page
+    std::string s;
+    if (g_ctx.store->unreadable())
+      s = "The stored settings can't be read by this firmware. They are kept; the node is running on defaults. Install the firmware that wrote them, restore a backup, or save new settings to replace them.";
+    else if (g_ctx.store->saveFailures())
+      s = "Settings are not being saved (tried " + std::to_string(g_ctx.store->saveFailures()) + " times). A restart would lose the latest changes.";
+    if (g_ctx.showStore->unreadable())
+      s += std::string(s.empty() ? "" : " ") + "The stored show couldn't be read (" + g_ctx.showStore->loadError() + "): it is kept as /show.bad and the node started with an empty show.";
+    else if (g_ctx.showStore->saveFailures())
+      s += std::string(s.empty() ? "" : " ") + "The show is not being saved (tried " + std::to_string(g_ctx.showStore->saveFailures()) + " times). A restart would lose the latest changes.";
+    if (!s.empty()) d["storage"] = s;
+  }
   if (diag::allocFails()) d["allocFails"] = diag::allocFails();
   d["restart"] = diag::restart();
   {
@@ -612,8 +625,10 @@ void handleStatus() {
 }
 
 void handleGetConfig() {
+  const std::string json = configToJson(*g_ctx.cfg, false);
+  if (json.empty()) return sendError(503, "not enough free memory just now: try again");
   g_server.sendHeader("Cache-Control", "no-store");
-  g_server.send(200, "application/json", configToJson(*g_ctx.cfg, false).c_str());
+  g_server.send(200, "application/json", json.c_str());
 }
 
 void handlePostConfig() {
@@ -623,6 +638,7 @@ void handlePostConfig() {
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
   const bool restart = networkChanged(*g_ctx.cfg, next);
   *g_ctx.cfg = next;
+  g_ctx.store->acceptLoss();  // settings saved from the page replace stored ones that couldn't be read
   g_ctx.configChanged();
   if (restart) {
     g_ctx.store->saveNow(next);  // before the restart, not batched
@@ -1442,8 +1458,11 @@ void handleRestore() {
   if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;
-  g_ctx.store->saveNow(cfg);
-  g_ctx.showStore->saveNow(show);
+  g_ctx.store->acceptLoss();
+  const bool savedCfg = g_ctx.store->saveNow(cfg), savedShow = g_ctx.showStore->saveNow(show);
+  if (!savedCfg || !savedShow)
+    return sendError(507, std::string("restored, but the ") + (savedCfg ? "show" : "settings") +
+                              " couldn't be saved to the node's storage: it would be gone after a restart. Try again.");
   g_restartAt = millis() + 1000;
   sendOk(true);
 }
@@ -1462,8 +1481,10 @@ void handleFactoryReset() {
 // ---- show editing ----------------------------------------------------------------------------
 
 void handleGetShow() {
+  const std::string json = showToJson(*g_ctx.show);
+  if (json.empty()) return sendError(503, "not enough free memory just now: try again");
   g_server.sendHeader("Cache-Control", "no-store");
-  g_server.send(200, "application/json", showToJson(*g_ctx.show).c_str());
+  g_server.send(200, "application/json", json.c_str());
 }
 
 void handlePostShow() {
@@ -1480,8 +1501,10 @@ void handleRecord() {
   if (!authorised()) return;
   Params p;
   const int32_t fade = fadeArgMs(p);
+  const double want = p.num("id", 0);
+  if (!(want >= 0 && want <= 999)) return sendError(400, "look id must be 1-999");
   const uint16_t id = g_ctx.playback->record(p.str("name"), fade < 0 ? 2000 : static_cast<uint32_t>(fade),
-                                             static_cast<uint16_t>(p.num("id", 0)));
+                                             static_cast<uint16_t>(want));
   if (!id) return sendError(409, "the show is full");
   showChanged();
   JsonDocument d;

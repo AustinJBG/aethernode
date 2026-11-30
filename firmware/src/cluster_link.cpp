@@ -453,9 +453,18 @@ void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   xQueueSend(g_rx, &f, 0);  // full: dropped, the senders repeat themselves
 }
 
+bool g_rebuild = false;  // the text of what we hold has to be written out again (there was no memory to): no publishing
+
+// The shared settings and show as one text. "" if there wasn't the memory to write either out in
+// full: nothing short is ever published.
 std::string buildBlob() {
   const std::string c = sharedConfigJson(*g_h.cfg);
-  return std::to_string(c.size()) + "\n" + c + showToJson(*g_h.show);
+  if (c.empty()) return "";
+  std::string out = std::to_string(c.size()) + "\n" + c;
+  const std::string s = showToJson(*g_h.show);
+  if (s.empty()) return "";
+  out += s;
+  return out;
 }
 
 void saveVersion() {
@@ -489,32 +498,56 @@ bool startRadio() {
   return true;
 }
 
-// Applies a version another member sent
-void applyReceived(const cluster::Version &v, const std::string &blob) {
+void addEvent(uint8_t level, const std::string &text);
+
+// Applies a version another member sent (and takes the text: it's freed as soon as it's read).
+// A version this node can't use is refused: it keeps its own settings, show AND version, so every
+// page shows it out of step. (It used to take the version number anyway, so the cluster looked
+// in step while this node ran something else, and could hand its own data out under that number.)
+void applyReceived(const cluster::Version &v, std::string &blob) {
   const size_t nl = blob.find('\n');
   const size_t n = nl == std::string::npos ? 0 : strtoul(blob.c_str(), nullptr, 10);
   bool ok = nl != std::string::npos && nl + 1 + n <= blob.size();
   std::string err = ok ? "" : "damaged";
-  NodeConfig next = *g_h.cfg;
-  Show show;
-  if (ok) ok = applySharedConfigJson(blob.substr(nl + 1, n), next, err);
-  if (ok) ok = showFromJson(blob.substr(nl + 1 + n), show, err);
-  if (ok) {
-    const bool inputs = networkChanged(*g_h.cfg, next);
-    *g_h.cfg = next;
-    *g_h.show = show;
-    g_h.log->printf("Cluster: took settings and show version %lu from %012llx\n", (unsigned long)v.counter,
-                    (unsigned long long)v.origin);
-    g_h.applied(inputs);
-  } else {
-    // Keep ours, but take the version so we don't ask again and again
-    g_h.log->printf("WARN cluster: couldn't apply version %lu (%s); keeping this node's settings\n",
-                    (unsigned long)v.counter, err.c_str());
+  if (ok && !cluster::roomToApply(blob.size(), ESP.getFreeHeap(), ESP.getMaxAllocHeap())) {
+    ok = false;
+    err = "not enough free memory for its " + std::to_string(blob.size() / 1024 + 1) + " KB";
   }
-  const std::string ours = buildBlob();
-  g_lastHash = cluster::hash(ours);
-  g_core->setShared(v, ours);
-  saveVersion();
+  if (ok) {
+    g_core->dropBlob();  // ours is about to be replaced: its memory is needed for the new one
+    NodeConfig next = *g_h.cfg;
+    Show show;
+    ok = applySharedConfigJson(blob.substr(nl + 1, n), next, err);
+    if (ok) ok = showFromJson(blob.data() + nl + 1 + n, blob.size() - nl - 1 - n, show, err);
+    std::string().swap(blob);
+    if (ok) {
+      const bool inputs = networkChanged(*g_h.cfg, next);
+      *g_h.cfg = std::move(next);
+      *g_h.show = std::move(show);
+      g_h.log->printf("Cluster: took settings and show version %lu from %012llx\n", (unsigned long)v.counter,
+                      (unsigned long long)v.origin);
+      g_h.applied(inputs);
+      std::string ours = buildBlob();
+      if (ours.empty()) {
+        g_core->setVersion(v);
+        g_rebuild = true;  // no memory to write it back out just now: the next check does
+      } else {
+        g_lastHash = cluster::hash(ours);
+        g_core->setShared(v, std::move(ours));
+      }
+      saveVersion();
+      return;
+    }
+    std::string().swap(blob);
+    std::string ours = buildBlob();  // ours again
+    if (ours.empty()) g_rebuild = true;
+    else g_core->setShared(g_core->version(), std::move(ours));
+  }
+  std::string().swap(blob);
+  g_core->refuse(v);
+  g_h.log->printf("WARN cluster: couldn't take version %lu (%s); keeping this node's settings and show\n",
+                  (unsigned long)v.counter, err.c_str());
+  addEvent(2, "This node couldn't take the cluster's newest settings and show (" + err + "). It keeps its own and is out of step with the others.");
 }
 
 // Our Sidus address is another member's (it has the lower ID): take the lowest free one
@@ -795,12 +828,33 @@ void loop() {
     applyReceived(v, blob);
   } else if (now - g_lastCheckMs >= kCheckMs) {
     g_lastCheckMs = now;
-    const std::string mine = buildBlob();
-    const uint32_t h = cluster::hash(mine);
-    if (h != g_lastHash) {
-      g_lastHash = h;
-      g_core->localChange(mine);
-      saveVersion();
+    g_core->setRoom(cluster::roomFor(ESP.getFreeHeap(), ESP.getMaxAllocHeap()));
+    size_t big = 0;
+    if (g_core->takeTooBig(v, big)) {
+      g_h.log->printf("WARN cluster: version %lu (%u KB) is too big for this node's free memory\n", (unsigned long)v.counter, (unsigned)(big / 1024 + 1));
+      addEvent(2, "The cluster's newest settings and show (" + std::to_string(big / 1024 + 1) + " KB) are too big for this node's free memory. It keeps its own and is out of step with the others.");
+    }
+    // While a newer version is held by a member or on its way, nothing of ours is published: it
+    // would go out above the newer one and replace it everywhere (a spare node switched on with an
+    // old show did that). What differs here is replaced when the newer version arrives.
+    if (g_rebuild) {
+      std::string mine = buildBlob();
+      if (!mine.empty()) {
+        g_rebuild = false;
+        g_lastHash = cluster::hash(mine);
+        g_core->setShared(g_core->version(), std::move(mine));
+        saveVersion();
+      }
+    } else if (!g_core->behind()) {
+      const std::string mine = buildBlob();
+      if (!mine.empty()) {  // "": no memory to write it out in full just now
+        const uint32_t h = cluster::hash(mine);
+        if (h != g_lastHash) {
+          g_lastHash = h;
+          g_core->localChange(mine);
+          saveVersion();
+        }
+      }
     }
   }
   if (g_core->sidusClash()) moveSidusAddress();

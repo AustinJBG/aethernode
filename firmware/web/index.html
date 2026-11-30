@@ -864,6 +864,7 @@ function renderSetup(){renderCluster();$('clWifiBtn').style.display=st.cluster?'
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span'+(st.memoryLow?' class="bad"':'')+'>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB · biggest block '+Math.round((st.heapBlock||0)/1024)+' KB'+(st.memoryLow?' · low':'')+'</span>'+
   '<b>Last restart</b><span'+(st.crashed?' class="bad"':'')+'>'+esc(st.restart||'')+(st.crashes?' · '+st.crashes+' crash'+(st.crashes==1?'':'es')+' so far':'')+'</span>'+
   (st.adopt?'<b>Adopting</b><span>New node, waiting. Open any node on your network: Setup, New nodes nearby, Adopt. Check code <b class="num">'+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</b>. '+(st.adopt.heard?'Heard '+esc(st.adopt.heard)+' on channel '+st.adopt.channel+'.':'Looking for a node (channel '+st.adopt.channel+')...')+'</span>':'')+
+  (st.storage?'<b>Storage</b><span class="bad">'+esc(st.storage)+'</span>':'')+
   (st.apSsid?'<b>Access point</b><span>'+esc(st.apSsid)+' · '+st.apClients+' connected</span>':'')+
   (st.lastCrash?'<b>Last crash</b><span class="small" style="word-break:break-all">'+esc(st.lastCrash)+'</span>':'');
  const K={sacn:'sACN',artnet:'Art-Net',local:'Local (Live, looks, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';

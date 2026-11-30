@@ -40,6 +40,22 @@ constexpr size_t kMaxBody = kMaxFrame - kHeader - kTag;
 constexpr size_t kChunkHead = 20;
 constexpr size_t kChunkData = kMaxBody - kChunkHead;
 constexpr size_t kMaxBlob = 64 * 1024;
+constexpr uint32_t kRefuseMs = 30000;  // how long a version the app couldn't use is left alone
+
+// Whether there's memory to apply a received version of `blobBytes`: the text is parsed into a
+// document and the settings and show are built from that while the text is still held, about four
+// times its size at the peak. Without the check a version too big for a node made it restart, ask
+// for the version again and restart again.
+inline bool roomToApply(size_t blobBytes, size_t freeHeap, size_t largestBlock) {
+  return largestBlock >= blobBytes + 1024 && freeHeap >= blobBytes * 4 + 6144;
+}
+// The biggest version that passes roomToApply with this much memory
+inline size_t roomFor(size_t freeHeap, size_t largestBlock) {
+  const size_t a = largestBlock > 1024 ? largestBlock - 1024 : 0;
+  const size_t b = freeHeap > 6144 ? (freeHeap - 6144) / 4 : 0;
+  const size_t r = a < b ? a : b;
+  return r < kMaxBlob ? r : kMaxBlob;
+}
 constexpr uint32_t kHelloMs = 1000;
 constexpr uint32_t kMemberTimeoutMs = 6000;
 constexpr size_t kMaxMembers = 16;
@@ -182,6 +198,26 @@ class Core {
 
   // The shared data we hold and its version (at boot, from storage)
   void setShared(const Version &v, const std::string &blob);
+  void setShared(const Version &v, std::string &&blob);
+  // Frees our copy of the shared data while a newer one is being applied (setShared follows)
+  void dropBlob() {
+    std::string().swap(blob_);
+    blobDropped_ = true;  // nothing is served or sent until setShared gives it one again
+  }
+  // The version alone, when its text couldn't be written back out yet (setShared follows)
+  void setVersion(const Version &v) { version_ = v; }
+  // A member holds a newer version than ours, or one is arriving or waiting to be applied.
+  // Nothing of ours is published meanwhile: it would go out above the newer one and replace it.
+  bool behind() const;
+  // The app couldn't use version `v` (no memory for it, or it can't read it): it isn't asked for
+  // or collected again for kRefuseMs, and our own version stays what it was, so the others see
+  // this node is out of step.
+  void refuse(const Version &v);
+  bool refused(const Version &v) const;
+  // The biggest version this node has the memory to take (bytes). A bigger one is refused.
+  void setRoom(size_t bytes) { room_ = bytes; }
+  // A version was refused for its size since the last call
+  bool takeTooBig(Version &v, size_t &bytes);
   const Version &version() const { return version_; }
   // We changed the shared data here: give it a new version and send it to the others
   void localChange(const std::string &blob);
@@ -266,6 +302,14 @@ class Core {
 
   Version version_;
   std::string blob_;
+  bool blobDropped_ = false;
+  Version refused_;
+  uint32_t refusedAtMs_ = 0;
+  bool hasRefused_ = false;
+  size_t room_ = kMaxBlob;
+  Version tooBig_;
+  size_t tooBigBytes_ = 0;
+  bool hasTooBig_ = false;
   // sending the blob: next chunk, and how many full passes are left
   size_t sendIndex_ = 0;
   uint8_t passesLeft_ = 0;

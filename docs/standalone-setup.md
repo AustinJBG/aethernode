@@ -291,6 +291,16 @@ Looks and cues are stored on the board and survive a restart.
 - **Factory reset** erases everything, mesh key included, after you type RESET. Bulbs paired to
   that key would need resetting and pairing again, so download a backup first.
 - A **watchdog** restarts the node by itself if it ever freezes for 10 seconds.
+- **If the node can't read what it stored.** The status on the Setup tab shows a red **Storage** line. Settings
+  that this firmware can't read (after going back to older firmware, say) are kept, not replaced:
+  the node runs on defaults with its own access point until you install the firmware that wrote
+  them, restore a backup, or save new settings (the unreadable ones are then kept aside). A show
+  that can't be read is kept on the node as `/show.bad` and the node starts with an empty show; in
+  a cluster it takes the cluster's show back instead of sending its empty one out. The same line
+  says so if settings or the show can't be saved (storage full or failing): the node tries again
+  after 30 seconds, then every 5 minutes.
+- **Names** of looks, cues, cue lists and schedule events hold up to 32 bytes: a longer one is cut
+  short (accented letters and symbols take 2 to 4 bytes each).
 
 Updates, backups, restores and factory reset need the admin password once one is set (the API
 token isn't enough).

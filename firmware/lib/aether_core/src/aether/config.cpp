@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "json_alloc.h"
+
 #include "ota_feed.h"
 
 #include <ArduinoJson.h>
@@ -122,7 +124,7 @@ const char *personalityName(Personality p) {
 }
 
 std::string configToJson(const NodeConfig &c, bool includeSecrets) {
-  JsonDocument d;
+  JsonDocument d(jsonAllocator());
   d["schemaVersion"] = 1;
   d["name"] = c.name;
   d["wifiSsid"] = c.wifiSsid;
@@ -200,6 +202,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     JsonArray l = o["lights"].to<JsonArray>();
     for (uint8_t id : g.lights) l.add(id);
   }
+  if (d.overflowed()) return "";  // out of memory: part of the settings is missing from it
   std::string out;
   serializeJson(d, out);
   return out;
@@ -468,9 +471,12 @@ const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass", 
                                       "oscPort", "localPriority", "tz", "ntp", nullptr};
 
 std::string sharedConfigJson(const NodeConfig &cfg) {
-  JsonDocument d;
-  deserializeJson(d, configToJson(cfg, true));
+  const std::string all = configToJson(cfg, true);
+  if (all.empty()) return "";
+  JsonDocument d(jsonAllocator());
+  if (deserializeJson(d, all) != DeserializationError::Ok) return "";
   for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
+  if (d.overflowed()) return "";
   std::string out;
   serializeJson(d, out);
   return out;

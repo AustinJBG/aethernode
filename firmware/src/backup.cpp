@@ -53,8 +53,11 @@ bool deriveKey(const std::string &password, const uint8_t salt[16], uint8_t key[
 }  // namespace
 
 std::string makeBackup(const NodeConfig &cfg, const Show &show, const std::string &password) {
+  // "" from either: no memory to write it out in full. No backup is better than one with parts missing.
+  const std::string cfgJson = configToJson(cfg, true), showJson = showToJson(show);
+  if (cfgJson.empty() || showJson.empty()) return "";
   JsonDocument all;
-  deserializeJson(all, configToJson(cfg, true));
+  if (deserializeJson(all, cfgJson) != DeserializationError::Ok) return "";
   JsonDocument secrets;
   for (const char *k : kSecretKeys)
     if (!all[k].isNull()) {
@@ -85,7 +88,7 @@ std::string makeBackup(const NodeConfig &cfg, const Show &show, const std::strin
   d["name"] = cfg.name;
   d["config"] = all;
   JsonDocument sh;
-  deserializeJson(sh, showToJson(show));
+  if (deserializeJson(sh, showJson) != DeserializationError::Ok) return "";
   d["show"] = sh;
   JsonObject s = d["secrets"].to<JsonObject>();
   s["salt"] = toHex(salt, sizeof(salt));

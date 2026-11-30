@@ -9,6 +9,7 @@
 #include "../fakes.h"
 #include "aether/config.h"
 #include "aether/node_core.h"
+#include "aether/json_alloc.h"
 #include "aether/playback.h"
 
 using namespace aether;
@@ -506,6 +507,121 @@ static void test_go_fires_one_shot_effects() {
   TEST_ASSERT_EQUAL(3, fired.size());
 }
 
+// ---- what used to lose a saved show (0.19.13) -----------------------------------------------------
+
+static void test_clip_utf8() {
+  std::string a = "short";
+  clipUtf8(a);
+  TEST_ASSERT_EQUAL_STRING("short", a.c_str());
+  std::string b(40, 'x');
+  clipUtf8(b);
+  TEST_ASSERT_EQUAL(32, static_cast<int>(b.size()));
+  // 31 letters and a curly apostrophe (3 bytes): cut before the apostrophe, not through it
+  std::string c = std::string(31, 'a') + "\xE2\x80\x99" + "s";
+  clipUtf8(c);
+  TEST_ASSERT_EQUAL(31, static_cast<int>(c.size()));
+  // a two-byte character that ends exactly at the limit stays whole
+  std::string d = std::string(30, 'a') + "\xC3\xA9" + "zz";
+  clipUtf8(d);
+  TEST_ASSERT_EQUAL(32, static_cast<int>(d.size()));
+  TEST_ASSERT_EQUAL_HEX8(0xA9, static_cast<uint8_t>(d[31]));
+}
+
+// A look name of 32 characters with one curly apostrophe is 34 bytes. It was recorded as it came,
+// saved, and then the whole show was refused at the next restart.
+static void test_recorded_long_name_still_loads() {
+  Rig r;
+  const std::string longName = std::string(31, 'n') + "\xE2\x80\x99";
+  const uint16_t id = r.pb.record(longName, 1000);
+  TEST_ASSERT_TRUE(id != 0);
+  TEST_ASSERT_TRUE(findScene(r.show, id)->name.size() <= 32);
+  TEST_ASSERT_EQUAL(0, r.pb.record("x", 1000, 1000));  // ids stop at 999
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(showToJson(r.show), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(static_cast<int>(r.show.scenes.size()), static_cast<int>(back.scenes.size()));
+}
+
+// A file saved before this fix can hold names over 32 bytes: they're shortened, not a reason to
+// refuse the show
+static void test_show_with_long_names_loads_shortened() {
+  const std::string json = "{\"scenes\":[{\"id\":1,\"name\":\"" + std::string(40, 'x') +
+                           "\",\"lights\":[]}],\"lists\":[{\"id\":1,\"name\":\"" + std::string(50, 'y') +
+                           "\",\"cues\":[{\"scene\":1,\"name\":\"" + std::string(33, 'z') + "\"}]}]," +
+                           "\"schedule\":[{\"name\":\"" + std::string(60, 'w') + "\",\"time\":\"18:30\",\"do\":\"release\"}]}";
+  Show s;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(json, s, err), err.c_str());
+  TEST_ASSERT_EQUAL(32, static_cast<int>(s.scenes[0].name.size()));
+  TEST_ASSERT_EQUAL(32, static_cast<int>(s.lists[0].name.size()));
+  TEST_ASSERT_EQUAL(32, static_cast<int>(s.lists[0].cues[0].name.size()));
+  TEST_ASSERT_EQUAL(32, static_cast<int>(s.schedule[0].name.size()));
+}
+
+// Memory that runs out after `left` bytes
+struct CappedAllocator : ArduinoJson::Allocator {
+  size_t left;
+  explicit CappedAllocator(size_t n) : left(n) {}
+  void *allocate(size_t n) override {
+    if (n > left) return nullptr;
+    left -= n;
+    return malloc(n);
+  }
+  void deallocate(void *p) override { free(p); }
+  void *reallocate(void *p, size_t n) override {
+    if (n > left) return nullptr;
+    left -= n;
+    return realloc(p, n);
+  }
+};
+
+// With no memory ArduinoJson leaves out what doesn't fit, and what comes out is valid JSON with
+// looks or lights missing. That was saved over the show and sent to the cluster. Now the answer is
+// the whole text or "", never part of it.
+static void test_no_memory_never_gives_part_of_a_show_or_settings() {
+  Show s;
+  for (int i = 1; i <= 60; i++) {
+    Scene sc;
+    sc.id = static_cast<uint16_t>(i);
+    sc.name = "Look " + std::to_string(i);
+    SceneLight a, b;
+    a.lightId = 1, a.v.dim = 200, b.lightId = 2, b.v.dim = 100;
+    sc.lights = {a, b};
+    s.scenes.push_back(sc);
+  }
+  NodeConfig cfg;
+  for (uint8_t id = 1; id <= 20; id++) addLight(cfg, id);
+  const std::string fullShow = showToJson(s), fullCfg = configToJson(cfg, true), fullShared = sharedConfigJson(cfg);
+  TEST_ASSERT_TRUE(fullShow.size() > 2000);
+  TEST_ASSERT_TRUE(fullCfg.size() > 800);
+  TEST_ASSERT_FALSE(fullShared.empty());
+  bool sawFailure = false;
+  for (size_t cap : {size_t(64), size_t(300), size_t(1000), size_t(2500), size_t(6000), size_t(15000)}) {
+    CappedAllocator a1(cap), a2(cap), a3(cap);
+    setJsonAllocator(&a1);
+    const std::string gotShow = showToJson(s);
+    setJsonAllocator(&a2);
+    const std::string gotCfg = configToJson(cfg, true);
+    setJsonAllocator(&a3);
+    const std::string gotShared = sharedConfigJson(cfg);
+    setJsonAllocator(nullptr);
+    TEST_ASSERT_TRUE(gotShow.empty() || gotShow == fullShow);
+    TEST_ASSERT_TRUE(gotCfg.empty() || gotCfg == fullCfg);
+    TEST_ASSERT_TRUE(gotShared.empty() || gotShared == fullShared);
+    sawFailure = sawFailure || gotShow.empty() || gotCfg.empty();
+  }
+  TEST_ASSERT_TRUE(sawFailure);
+  // Reading says so too, and leaves the show it was given alone
+  CappedAllocator tiny(64);
+  setJsonAllocator(&tiny);
+  Show keep = s;
+  std::string err;
+  const bool ok = showFromJson(fullShow, keep, err);
+  setJsonAllocator(nullptr);
+  TEST_ASSERT_FALSE(ok);
+  TEST_ASSERT_EQUAL(60, static_cast<int>(keep.scenes.size()));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_show_json_ct_gm);
@@ -522,5 +638,9 @@ int main(int, char **) {
   RUN_TEST(test_master_and_park);
   RUN_TEST(test_programmer_over_looks_clear_edit_update);
   RUN_TEST(test_go_fires_one_shot_effects);
+  RUN_TEST(test_clip_utf8);
+  RUN_TEST(test_recorded_long_name_still_loads);
+  RUN_TEST(test_show_with_long_names_loads_shortened);
+  RUN_TEST(test_no_memory_never_gives_part_of_a_show_or_settings);
   return UNITY_END();
 }

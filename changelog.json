@@ -1,6 +1,58 @@
 {
   "releases": [
     {
+      "version": "0.19.13",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Settings the node can't read are kept, not replaced with defaults",
+          "detail": "If a node couldn't read its stored settings at start-up (after going back to older firmware, for example), it started on defaults and saved them over the stored ones on that same boot: the Wi-Fi, the keys and every light were gone for good. It now leaves them alone and runs on defaults with its access point until you install the firmware that wrote them, restore a backup or save new settings. The status on the Setup tab shows a Storage line while that's the case."
+        },
+        {
+          "type": "fixed",
+          "title": "A show the node can't read no longer empties the whole cluster",
+          "detail": "A node that couldn't read its show file started with an empty show, said nothing, and sent the empty show to the cluster as the newest version, so every node dropped its looks and cues. The unreadable file is now kept on the node, the Storage line says so, and in a cluster the node takes the cluster's show back."
+        },
+        {
+          "type": "fixed",
+          "title": "Long look names can't make the show unreadable",
+          "detail": "A look name over 32 bytes, such as 32 characters with a curly apostrophe or an accented letter, was accepted when recorded and then made the whole saved show unreadable at the next restart. Names are now cut to 32 bytes when recorded and when loaded, so shows already saved with a long name load again. Look ids outside 1 to 999 are refused."
+        },
+        {
+          "type": "fixed",
+          "title": "Low memory can't save or share part of a show",
+          "detail": "When the node ran short of memory while writing out the settings or the show, what came out was missing looks, cues or lights, and that was saved and sent to the cluster as the newest version. It now writes out all of it or nothing: the stored copy stays as it was and the save is tried again."
+        },
+        {
+          "type": "fixed",
+          "title": "A node that can't take the cluster's newest version says so",
+          "detail": "A member that couldn't apply a new version of the settings and show (too big for its free memory, or unreadable to it) took the version number anyway, so every page showed the cluster in step while that node ran something else. It now keeps its own version, shows as out of step, with the reason under Lately in the node list, and asks again after 30 seconds. A version too big for a node's memory is refused before it is collected, where it used to restart the node over and over."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with older data can't publish it over a newer version",
+          "detail": "A node that had just come back, a spare with an old show for example, could send its own copy out as the newest version before it had received the cluster's, and every node replaced its show with the old one. A node now publishes nothing while a member holds a newer version or one is on its way."
+        },
+        {
+          "type": "fixed",
+          "title": "Saving the show can't leave the node with no show",
+          "detail": "The old show file was deleted just before the new one was put in its place, so a power cut at that moment left none. The new file now replaces the old one in one step, and a save that was interrupted is finished at the next start."
+        },
+        {
+          "type": "fixed",
+          "title": "A save that fails is tried again later and reported",
+          "detail": "When settings or the show couldn't be written to the node's storage, the write was tried again thousands of times a second with nothing to say it was failing. It's now tried again after 30 seconds and then every 5 minutes, the Storage line on the Setup tab says changes aren't being saved, and a restore tells you if it couldn't be stored."
+        },
+        {
+          "type": "changed",
+          "title": "Taking a new cluster version uses less memory",
+          "detail": "A member held up to five copies of the settings and show while it applied a new version, and kept a spare copy afterwards for good. It now lets go of each copy as soon as it has been read and keeps none spare, so larger shows fit."
+        }
+      ]
+    },
+    {
       "version": "0.19.12",
       "stage": "InDev",
       "date": "2026-11-30",

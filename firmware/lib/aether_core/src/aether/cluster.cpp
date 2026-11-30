@@ -83,6 +83,49 @@ void Core::setActive(bool on) {
 void Core::setShared(const Version &v, const std::string &blob) {
   version_ = v;
   blob_ = blob;
+  blobDropped_ = false;
+}
+
+void Core::setShared(const Version &v, std::string &&blob) {
+  version_ = v;
+  blob_ = std::move(blob);
+  blobDropped_ = false;
+}
+
+bool Core::behind() const {
+  if (received_ || (rxCount_ && rxHave_ < rxCount_ && version_ < rxVersion_)) return true;
+  for (const Member &m : members_)
+    if (version_ < m.version) return true;
+  return false;
+}
+
+void Core::refuse(const Version &v) {
+  refused_ = v;
+  refusedAtMs_ = clock_.millis();
+  hasRefused_ = true;
+  // What was collected of it goes too
+  if (rxVersion_ == v) {
+    std::string().swap(rx_);
+    std::vector<bool>().swap(rxGot_);
+    rxCount_ = rxHave_ = 0;
+    rxVersion_ = Version();
+  }
+  if (received_ && receivedVersion_ == v) {
+    received_ = false;
+    std::string().swap(receivedBlob_);
+  }
+}
+
+bool Core::refused(const Version &v) const {
+  return hasRefused_ && refused_ == v && clock_.millis() - refusedAtMs_ < kRefuseMs;
+}
+
+bool Core::takeTooBig(Version &v, size_t &bytes) {
+  if (!hasTooBig_) return false;
+  hasTooBig_ = false;
+  v = tooBig_;
+  bytes = tooBigBytes_;
+  return true;
 }
 
 void Core::localChange(const std::string &blob) {
@@ -91,6 +134,7 @@ void Core::localChange(const std::string &blob) {
   version_.counter = top + 1;
   version_.origin = self_.id;
   blob_ = blob;
+  blobDropped_ = false;
   sendIndex_ = 0;
   passesLeft_ = 2;  // twice: broadcasts aren't acknowledged
   lastHelloMs_ = 0;  // tell everyone now
@@ -396,7 +440,7 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
   // They have newer shared data: ask for it (unless it's already on its way)
   const uint32_t now = clock_.millis();
   const bool coming = rxVersion_ == m->version && rxCount_ && rxHave_ < rxCount_ && now - lastRequestMs_ < 3000;
-  if (version_ < m->version && !coming && !(received_ && receivedVersion_ == m->version) &&
+  if (version_ < m->version && !coming && !(received_ && receivedVersion_ == m->version) && !refused(m->version) &&
       (now - lastRequestMs_ >= 2000 || !lastRequestMs_)) {
     lastRequestMs_ = now ? now : 1;
     uint8_t r[10];
@@ -407,7 +451,7 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
 
 void Core::handleRequest(uint64_t from, const uint8_t *b, size_t n) {
   (void)from;
-  if (n < 10 || (blob_.empty() && version_.counter == 0)) return;
+  if (n < 10 || blobDropped_ || (blob_.empty() && version_.counter == 0)) return;
   const Version want = getVersion(b);
   if (want != version_) return;
   // The node that made it answers; if it's gone, the leader does
@@ -428,6 +472,12 @@ void Core::handleChunk(const uint8_t *b, size_t n) {
   const uint16_t index = get16(b + 14), count = get16(b + 16);
   if (!(version_ < v) || total > kMaxBlob || count != chunkCount(total) || index >= count) return;
   if (received_ && receivedVersion_ == v) return;
+  if (refused(v)) return;
+  if (total > room_) {  // no memory to hold it, let alone apply it: left alone for a while
+    refuse(v);
+    tooBig_ = v, tooBigBytes_ = total, hasTooBig_ = true;
+    return;
+  }
   if (rxVersion_ != v || rxCount_ != count) {
     if (rxVersion_ != v && rxCount_ && v < rxVersion_) return;  // an older one than we're collecting
     rxVersion_ = v;
@@ -444,7 +494,13 @@ void Core::handleChunk(const uint8_t *b, size_t n) {
   if (++rxHave_ < rxCount_) return;
   received_ = true;
   receivedVersion_ = v;
-  receivedBlob_ = rx_;
+  // Handed over, not copied, and the collecting state let go (it used to keep a second copy of
+  // every version for good)
+  receivedBlob_.swap(rx_);
+  std::string().swap(rx_);
+  std::vector<bool>().swap(rxGot_);
+  rxCount_ = rxHave_ = 0;
+  rxVersion_ = Version();
 }
 
 void Core::tick() {
@@ -471,7 +527,7 @@ void Core::tick() {
     }
   }
   // The shared data goes out a chunk at a time, paced so the link stays light
-  if (passesLeft_ && now - lastChunkMs_ >= 8) {
+  if (passesLeft_ && !blobDropped_ && now - lastChunkMs_ >= 8) {
     lastChunkMs_ = now;
     const size_t count = chunkCount(blob_.size());
     const size_t off = sendIndex_ * kChunkData;

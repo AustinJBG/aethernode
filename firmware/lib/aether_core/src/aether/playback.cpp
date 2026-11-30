@@ -1,5 +1,7 @@
 #include "playback.h"
 
+#include "json_alloc.h"
+
 #include <ArduinoJson.h>
 
 #include <algorithm>
@@ -36,8 +38,15 @@ uint8_t lerp8(uint8_t a, uint8_t b, float t) {
 
 }  // namespace
 
+void clipUtf8(std::string &s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return;
+  size_t n = maxBytes;
+  while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) n--;  // not inside a character
+  s.resize(n);
+}
+
 std::string showToJson(const Show &show) {
-  JsonDocument d;
+  JsonDocument d(jsonAllocator());
   d["powerUpScene"] = show.powerUpScene;
   JsonArray sc = d["scenes"].to<JsonArray>();
   for (const Scene &s : show.scenes) {
@@ -88,14 +97,19 @@ std::string showToJson(const Show &show) {
       o["followWait"] = msToSec(c.followMs);
     }
   }
+  if (d.overflowed()) return "";  // out of memory: part of the show is missing from it
   std::string out;
   serializeJson(d, out);
   return out;
 }
 
-bool showFromJson(const std::string &json, Show &show, std::string &err) {
-  JsonDocument d;
-  if (deserializeJson(d, json) != DeserializationError::Ok || !d.is<JsonObjectConst>()) return err = "not valid JSON", false;
+bool showFromJson(const std::string &json, Show &show, std::string &err) { return showFromJson(json.data(), json.size(), show, err); }
+
+bool showFromJson(const char *json, size_t len, Show &show, std::string &err) {
+  JsonDocument d(jsonAllocator());
+  const DeserializationError de = deserializeJson(d, json, len);
+  if (de == DeserializationError::NoMemory) return err = "not enough memory to read it", false;
+  if (de != DeserializationError::Ok || !d.is<JsonObjectConst>()) return err = "not valid JSON", false;
   JsonObjectConst o = d.as<JsonObjectConst>();
   Show n;
 
@@ -111,7 +125,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
       s.id = static_cast<uint16_t>(so["id"].as<long>());
       if (findScene(n, s.id)) return err = "scene " + std::to_string(s.id) + " is listed twice", false;
       s.name = so["name"] | "";
-      if (s.name.size() > 32) return err = "scene name is longer than 32 characters", false;
+      clipUtf8(s.name);
       double fade;
       if (!readSeconds(so["fade"], 0, 600, 2, fade)) return err = "scene fade must be 0-600 s", false;
       s.fadeMs = secToMs(fade);
@@ -161,7 +175,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
         return err = "each cue needs a scene that exists", false;
       c.sceneId = static_cast<uint16_t>(co["scene"].as<long>());
       c.name = co["name"] | "";
-      if (c.name.size() > 32) return err = "cue name is longer than 32 characters", false;
+      clipUtf8(c.name);
       double fade, delay, wait;
       if (!readSeconds(co["fade"], -1, 600, -1, fade) || (fade < 0 && fade != -1))
         return err = "cue fade must be 0-600 s (or -1 for the scene's)", false;
@@ -190,7 +204,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
       l.id = static_cast<uint8_t>(lo["id"].as<long>());
       if (findList(n, l.id)) return err = "cue list " + std::to_string(l.id) + " is listed twice", false;
       l.name = lo["name"] | "";
-      if (l.name.size() > 32) return err = "cue list name is longer than 32 characters", false;
+      clipUtf8(l.name);
       if (l.name.empty()) l.name = l.id == 1 ? "Main" : "List " + std::to_string(l.id);
       if (!readCues(lo["cues"], l.cues)) return false;
       n.lists.push_back(l);
@@ -208,7 +222,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
       ScheduleEvent e;
       e.on = eo["on"] | true;
       e.name = eo["name"] | "";
-      if (e.name.size() > 32) return err = "schedule name is longer than 32 characters", false;
+      clipUtf8(e.name);
       const std::string t = eo["time"] | "";
       unsigned hh = 0, mm = 0;
       char extra = 0;
@@ -250,7 +264,7 @@ bool showFromJson(const std::string &json, Show &show, std::string &err) {
   const long pu = o["powerUpScene"] | 0L;
   if (pu != 0 && !findScene(n, static_cast<uint16_t>(pu))) return err = "power-up scene doesn't exist", false;
   n.powerUpScene = static_cast<uint16_t>(pu);
-  show = n;
+  show = std::move(n);
   return true;
 }
 
@@ -400,7 +414,10 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   return true;
 }
 
-uint16_t Playback::record(const std::string &name, uint32_t fadeMs, uint16_t id) {
+uint16_t Playback::record(const std::string &nameIn, uint32_t fadeMs, uint16_t id) {
+  if (id > 999) return 0;  // ids are 1-999: a show holding another couldn't be loaded again
+  std::string name = nameIn;
+  clipUtf8(name);
   Scene s;
   for (size_t i = 0; i < patch_.size() && i < merger_.fixtureCount(); i++) {
     SceneLight l;

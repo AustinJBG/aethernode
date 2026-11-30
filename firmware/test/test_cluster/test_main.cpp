@@ -626,6 +626,101 @@ static void test_health_in_hello() {
   TEST_ASSERT_FALSE(mb->health.known);
 }
 
+// ---- versions a node must not publish, or cannot take (0.19.13) -----------------------------------
+
+// A node that knows of a newer version than its own is "behind" until it has applied it. The app
+// publishes nothing meanwhile: a spare node switched on with an old show used to send that out
+// above the cluster's newer one, and every node replaced its show with it.
+static void test_behind_until_the_newer_version_is_applied() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1200);
+  TEST_ASSERT_FALSE(a.core.behind());
+  TEST_ASSERT_FALSE(b.core.behind());
+  a.core.localChange(bigBlob(3000, 1));
+  run(clock, air, 40);  // b has heard of it, and has little or none of it
+  TEST_ASSERT_TRUE(b.core.behind());
+  run(clock, air, 800);
+  TEST_ASSERT_TRUE(b.core.behind());  // all here, not applied yet
+  TEST_ASSERT_TRUE(applyIfReceived(b));
+  TEST_ASSERT_FALSE(b.core.behind());
+  TEST_ASSERT_FALSE(a.core.behind());
+}
+
+// The app can't use a version (no memory, or it can't read it): the node keeps its own version
+// number, so everyone sees it's out of step, and leaves that version alone for kRefuseMs before
+// asking again. It used to take the number anyway, and without that asked again every 2 s for ever.
+static void test_refused_version_is_not_claimed_and_is_asked_for_again_later() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1200);
+  a.core.localChange(bigBlob(1000, 3));
+  run(clock, air, 600);
+  Version v;
+  std::string blob;
+  TEST_ASSERT_TRUE(b.core.takeReceived(v, blob));
+  b.core.refuse(v);
+  TEST_ASSERT_EQUAL(0, b.core.version().counter);
+  run(clock, air, 1500);
+  TEST_ASSERT_FALSE(a.core.synced());
+  TEST_ASSERT_TRUE(b.core.refused(v));
+  TEST_ASSERT_TRUE(b.core.behind());
+  size_t requests = 0;
+  const size_t sentBefore = b.sent.size();
+  run(clock, air, 10000);
+  for (size_t i = sentBefore; i < b.sent.size(); i++) requests += b.sent[i][3] == static_cast<uint8_t>(Type::Request);
+  TEST_ASSERT_EQUAL(0, static_cast<int>(requests));
+  TEST_ASSERT_FALSE(b.core.takeReceived(v, blob));
+  run(clock, air, kRefuseMs);  // the wait is over: asked for, sent and taken
+  TEST_ASSERT_TRUE(applyIfReceived(b));
+  TEST_ASSERT_TRUE(b.core.version() == a.core.version());
+  run(clock, air, 1500);
+  TEST_ASSERT_TRUE(a.core.synced());
+}
+
+// A version bigger than the node has memory for is never collected (the buffer for it is what
+// crashed members), and the app is told once
+static void test_version_too_big_for_memory_is_refused() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1200);
+  b.core.setRoom(500);
+  a.core.localChange(bigBlob(3000, 6));
+  run(clock, air, 800);
+  Version v;
+  std::string blob;
+  size_t bytes = 0;
+  TEST_ASSERT_FALSE(b.core.takeReceived(v, blob));
+  TEST_ASSERT_TRUE(b.core.takeTooBig(v, bytes));
+  TEST_ASSERT_TRUE(bytes == 3000);
+  TEST_ASSERT_FALSE(b.core.takeTooBig(v, bytes));
+  TEST_ASSERT_EQUAL(0, b.core.version().counter);
+  b.core.setRoom(kMaxBlob);  // memory freed: after the wait it's taken
+  run(clock, air, kRefuseMs + 3000);
+  TEST_ASSERT_TRUE(applyIfReceived(b));
+  TEST_ASSERT_TRUE(b.core.version() == a.core.version());
+}
+
+static void test_room_to_apply() {
+  TEST_ASSERT_TRUE(roomToApply(2000, 38000, 17000));
+  TEST_ASSERT_FALSE(roomToApply(9000, 38000, 17000));  // four times its size and 6 KB doesn't fit
+  TEST_ASSERT_FALSE(roomToApply(5000, 38000, 5500));   // enough free, in pieces too small
+  TEST_ASSERT_TRUE(roomFor(38000, 17000) == 7964);
+  TEST_ASSERT_TRUE(roomToApply(roomFor(38000, 17000), 38000, 17000));
+  TEST_ASSERT_FALSE(roomToApply(roomFor(38000, 17000) + 1, 38000, 17000));
+  TEST_ASSERT_TRUE(roomFor(4000, 800) == 0);
+  TEST_ASSERT_TRUE(roomFor(1000000, 1000000) == kMaxBlob);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_leader_up_longest);
@@ -642,5 +737,9 @@ int main() {
   RUN_TEST(test_health_in_hello);
   RUN_TEST(test_shared_config);
   RUN_TEST(test_shared_sidus_address_moves);
+  RUN_TEST(test_behind_until_the_newer_version_is_applied);
+  RUN_TEST(test_refused_version_is_not_claimed_and_is_asked_for_again_later);
+  RUN_TEST(test_version_too_big_for_memory_is_refused);
+  RUN_TEST(test_room_to_apply);
   return UNITY_END();
 }

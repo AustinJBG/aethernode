@@ -83,6 +83,12 @@ struct Show {
 std::string showToJson(const Show &show);
 // Replaces `show` with the JSON's contents; on error `show` is unchanged.
 bool showFromJson(const std::string &json, Show &show, std::string &err);
+// The same from text that isn't a string of its own (part of a bigger one): no copy is made
+bool showFromJson(const char *json, size_t n, Show &show, std::string &err);
+// Cuts `s` to at most `maxBytes` bytes without splitting a UTF-8 character. Names are held to 32
+// bytes: a longer one is shortened when it's recorded or loaded (it used to be accepted when
+// recorded and then make the whole saved show unreadable).
+void clipUtf8(std::string &s, size_t maxBytes = 32);
 const Scene *findScene(const Show &show, uint16_t id);
 uint16_t nextSceneId(const Show &show);
 const CueList *findList(const Show &show, uint8_t id);

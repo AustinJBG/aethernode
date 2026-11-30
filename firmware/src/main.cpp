@@ -154,8 +154,10 @@ static void loadSettings() {
     g_cfg = NodeConfig();
     g_cfg.name = name;
     if (corrupt) {
+      // Defaults for this run only. The stored settings stay as they are until someone chooses
+      // new ones (SettingsStore::acceptLoss): another firmware version may well read them.
       g_cfg.forceAp = true;
-      g_log.write("WARN stored settings are unreadable: starting with defaults and the access point\n");
+      g_log.write("WARN stored settings are unreadable: running on defaults with the access point, and keeping them\n");
     } else {
       save = true;
       static const uint8_t ids[] = AETHER_LIGHT_IDS;
@@ -179,7 +181,7 @@ static void loadSettings() {
     g_cfg.apiToken = t;
     save = true;
   }
-  if (save) g_store.saveNow(g_cfg);
+  if (save && !corrupt) g_store.saveNow(g_cfg);
 }
 
 // The console's 'key' and 'newkey' set the driver's key: keep the stored settings in step
@@ -370,6 +372,7 @@ static bool nodeCommand(const std::string &line) {
     std::string err;
     if (!validateConfig(next, err)) return g_log.printf("ERR %s\n", err.c_str()), true;
     g_cfg = next;
+    g_store.acceptLoss();
     g_store.saveNow(g_cfg);
     g_log.write("OK Wi-Fi saved, restarting\n");
     delay(300);
@@ -528,6 +531,9 @@ void setup() {
   if (!g_showStore.begin()) g_log.write("WARN show storage didn't mount: scenes won't be saved\n");
   if (g_showStore.load(g_show))
     g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)cueCount(g_show));
+  else if (g_showStore.unreadable())
+    g_log.printf("WARN the stored show is unreadable (%s): it's kept as /show.bad and this node starts with an empty one\n",
+                 g_showStore.loadError().c_str());
   if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
     g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
 
@@ -667,6 +673,10 @@ void setup() {
     return -1;
   };
   cluster_link::begin(ch);
+  // An empty show that only exists because ours couldn't be read must not be published as the
+  // newest version (every member would take it): this node holds "the oldest there is" instead,
+  // so the cluster's show comes back to it.
+  if (g_showStore.unreadable() && !g_cfg.clusterName.empty()) cluster_link::joined();
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
@@ -731,6 +741,7 @@ void loop() {
       case ButtonGesture::Event::HoldReset:
         g_log.write("BUTTON network settings and passwords reset (lights and mesh key kept). Restarting.\n");
         resetNetwork(g_cfg);
+        g_store.acceptLoss();
         g_store.saveNow(g_cfg);
         delay(500);
         ESP.restart();
@@ -774,6 +785,7 @@ void loop() {
       g_cfg = g_adoptedCfg;
       configChanged();
       if (g_adoptedJoin) cluster_link::joined();  // the cluster's settings and show replace ours
+      g_store.acceptLoss();
       g_store.saveNow(g_cfg);
       g_log.write("Adopted: restarting onto the network\n");
     }
