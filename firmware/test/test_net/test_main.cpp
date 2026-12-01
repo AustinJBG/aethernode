@@ -280,8 +280,42 @@ static void test_fixed_address_in_the_settings() {
   TEST_ASSERT_TRUE(c.staticIp.empty() && c.staticMask.empty() && c.staticGateway.empty() && c.staticDns.empty());
 }
 
+// Joining a Wi-Fi from the access point: saved once joined, the access point closed a few seconds
+// later (not at once: the page needs to learn the address), and a network not joined in time given
+// up with nothing saved
+static void test_joining_from_the_access_point() {
+  using J = WifiJoin;
+  J j;
+  TEST_ASSERT_TRUE(j.start(1000));
+  TEST_ASSERT_FALSE(j.start(1100));  // one at a time
+  TEST_ASSERT_TRUE(j.step(5000, false) == J::Do::None);
+  TEST_ASSERT_TRUE(j.step(9000, true) == J::Do::Save);
+  TEST_ASSERT_TRUE(j.state() == J::State::Joined);
+  TEST_ASSERT_TRUE(j.busy());
+  TEST_ASSERT_EQUAL_UINT32(J::kCloseMs, j.closeInMs(9000));
+  TEST_ASSERT_TRUE(j.step(9000 + J::kCloseMs - 1, true) == J::Do::None);
+  TEST_ASSERT_TRUE(j.step(9000 + J::kCloseMs, true) == J::Do::CloseAp);
+  TEST_ASSERT_FALSE(j.busy());
+  TEST_ASSERT_EQUAL_UINT32(0, j.closeInMs(9000 + J::kCloseMs));
+  TEST_ASSERT_TRUE(j.step(9000 + J::kCloseMs + 1, true) == J::Do::None);  // once
+  TEST_ASSERT_TRUE(j.state() == J::State::Joined);                        // still shown
+  j.step(9000 + J::kShowMs, true);
+  TEST_ASSERT_TRUE(j.state() == J::State::None);  // then no more
+
+  J k;
+  k.start(0);
+  TEST_ASSERT_TRUE(k.step(J::kJoinMs - 1, false) == J::Do::None);
+  TEST_ASSERT_TRUE(k.step(J::kJoinMs, false) == J::Do::GiveUp);
+  TEST_ASSERT_TRUE(k.state() == J::State::Failed);
+  TEST_ASSERT_FALSE(k.busy());
+  TEST_ASSERT_TRUE(k.step(J::kJoinMs + 1, true) == J::Do::None);  // nothing saved after giving up
+  TEST_ASSERT_TRUE(k.start(J::kJoinMs + 5000));                    // and it can be tried again
+  TEST_ASSERT_TRUE(k.step(J::kJoinMs + 6000, true) == J::Do::Save);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_joining_from_the_access_point);
   RUN_TEST(test_never_joined_opens_the_access_point_after_the_setting);
   RUN_TEST(test_a_drop_is_waited_out_with_quick_tries);
   RUN_TEST(test_back_on_the_wifi_during_the_wait);

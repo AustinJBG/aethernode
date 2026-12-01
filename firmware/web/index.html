@@ -152,7 +152,7 @@ tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inse
 .prog{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 .accs{display:flex;gap:8px;flex-wrap:wrap}.accs button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line2);cursor:pointer;padding:0;background:var(--c)}.accs button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
 /* ---- toast and dialogs ---- */
-#lostBar{position:sticky;top:0;z-index:60;background:var(--bad);color:#fff;padding:9px 16px;text-align:center;font-weight:600}
+#lostBar{position:sticky;top:0;z-index:60;background:var(--bad);color:#fff;padding:9px 16px;text-align:center;font-weight:600}#lostBar.good{background:var(--ok)}
 body.lost main{opacity:.4;filter:grayscale(.6);pointer-events:none}
 #msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9;cursor:pointer}
 #msg.bad{border-color:var(--bad);color:var(--bad)}
@@ -304,7 +304,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f" style="margin-top:16px" for="stIp">Fixed address <span class="faint">(leave all four blank to get one from the network)</span></label>
 <div class="row"><input type="text" id="stIp" class="grow" placeholder="Address, e.g. 10.0.20.50" aria-label="Fixed address" maxlength="15" inputmode="decimal"><input type="text" id="stMask" class="grow" placeholder="Subnet mask, e.g. 255.255.255.0" aria-label="Subnet mask" maxlength="15" inputmode="decimal"></div>
 <div class="row"><input type="text" id="stGw" class="grow" placeholder="Gateway, e.g. 10.0.20.1" aria-label="Gateway" maxlength="15" inputmode="decimal"><input type="text" id="stDns" class="grow" placeholder="DNS server (optional)" aria-label="DNS server" maxlength="15" inputmode="decimal"></div>
-<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><p class="tips">Saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself. A fixed address is for a network with no DHCP: it applies to the cable on a wired node and to the Wi-Fi otherwise. If the node can't be reached on it afterwards, hold BOOT for 10 s to clear the network settings, or on a wired node switch it off and on: its own access point then stays up for 3 minutes.</p></div>
+<div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><div class="box" id="wifiJoin" role="status" style="display:none"></div><p class="tips">On the node's own access point, choosing a Wi-Fi network joins it without a restart: once joined, the access point closes, your phone goes back to its own Wi-Fi and this page opens the node there (at its name.local, or its address where that doesn't work). Otherwise saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself. A fixed address is for a network with no DHCP: it applies to the cable on a wired node and to the Wi-Fi otherwise. If the node can't be reached on it afterwards, hold BOOT for 10 s to clear the network settings, or on a wired node switch it off and on: its own access point then stays up for 3 minutes.</p></div>
 <div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" minlength="8" placeholder="leave blank to keep (8 characters or more)">
 <div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
@@ -879,6 +879,8 @@ async function saveNet(){if(cfg&&cfg.wifiSsid&&!$('ssid').value&&!await ask('Rem
  const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked,
   staticIp:$('stIp').value.trim(),staticMask:$('stMask').value.trim(),staticGateway:$('stGw').value.trim(),staticDns:$('stDns').value.trim()};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
+ // On its own access point, only the Wi-Fi changed: joined with the access point still up, no restart, and this page follows the node to it
+ if(joinable(b))return api('/api/wifi/join',{ssid:b.wifiSsid,pass:$('wifiPass').value}).then(()=>{jn={ssid:b.wifiSsid};renderSetup()}).catch(()=>{});
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
 function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');if($('adminPass').value.length<8)return note('The admin password needs at least 8 characters');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
 async function clearAdmin(){if(!await ask('Remove the admin password?','Anyone who can reach this node on the network can then control it without logging in. In a cluster the password is removed from every node.',{ok:'Remove password',danger:true}))return;
@@ -1018,7 +1020,7 @@ async function factoryReset(){const n=await askText('Factory reset','',{text:'Er
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set: the schedule waits for it'}
 async function setClock(){try{await api('/api/time',{t:Math.floor(Date.now()/1000)});note('Clock set from this device')}catch(e){}}
-function renderSetup(){renderCluster();$('clWifiBtn').style.display=st.cluster?'':'none';{const w=st.wifiTrial,b=$('wifiTrial');b.style.display=w&&w.state!='joined'?'block':'none';if(w)b.textContent=w.state=='trying'?'Trying '+w.ssid+'...':w.state=='reverted'?"Couldn't join "+w.ssid+': back on the previous network.':''}$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();{const u=!(st.clock&&st.clock.set);$('schNow').classList.toggle('warn',u);$('setClockBtn').style.display=$('schSetClock').style.display=u?'':'none'}const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
+function renderSetup(){renderCluster();{const j=st.wifiJoin,b=$('wifiJoin');b.style.display=j?'block':'none';if(j)b.textContent=j.state=='joining'?'Joining '+j.ssid+'...':j.state=='failed'?"Couldn't join "+j.ssid+': '+(j.why||'')+'. The node is still on its own access point: check the network and password and try again.':'Joined '+j.ssid+': the node is at '+j.host+' ('+j.ip+').'}$('clWifiBtn').style.display=st.cluster?'':'none';{const w=st.wifiTrial,b=$('wifiTrial');b.style.display=w&&w.state!='joined'?'block':'none';if(w)b.textContent=w.state=='trying'?'Trying '+w.ssid+'...':w.state=='reverted'?"Couldn't join "+w.ssid+': back on the previous network.':''}$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();{const u=!(st.clock&&st.clock.set);$('schNow').classList.toggle('warn',u);$('setClockBtn').style.display=$('schSetClock').style.display=u?'':'none'}const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
  $('fwNow').textContent='v'+st.firmware;
  $('status').innerHTML='<b>Network</b><span>'+net+'</span><b>Address</b><span>'+st.ip+'</span><b>Input</b><span>'+(st.receiving?'<span class="ok">receiving</span>':'<span class="faint">no data</span>')+' · '+st.sacnPackets+' sACN · '+st.artnetPackets+' Art-Net</span>'+
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span'+(st.memoryLow?' class="bad"':'')+'>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB · biggest block '+Math.round((st.heapBlock||0)/1024)+' KB'+(st.memoryLow?' · low':'')+'</span>'+
@@ -1078,6 +1080,28 @@ let restartText='';
 function setLost(on,text){if(!on&&restartText)return;if(on&&Date.now()<lostHold)return;const b=$('lostBar');if(on)b.textContent=restartText||text||'Connection to the node lost. What is shown here may be out of date. Retrying...';
  if(lost==on)return;lost=on;b.hidden=!on;document.body.classList.toggle('lost',on)}
 async function tick(){if(ticking)return;ticking=true;try{const r=await fetchT('/api/status',4000);await paint(await r.json())}catch(e){if(Date.now()-lastFrame>7000)setLost(true)}finally{ticking=false}}
+// Joining a Wi-Fi from the node's own access point (POST /api/wifi/join): no restart. Once joined
+// the node closes its access point a few seconds later, the phone goes back to its own Wi-Fi, and
+// the page opens the node there: at its name.local, or at its address if .local doesn't answer
+// (some Android phones can't look .local names up). Probing starts only after the access point has
+// closed: before, name.local would be answered with the access point's own address.
+let jn=null;
+function joinable(b){return !!(st&&st.mode=='access-point'&&!st.cluster&&cfg&&b.wifiSsid&&!b.forceAp&&!b.staticIp&&!cfg.staticIp&&b.name==cfg.name&&!b.apPass)}
+function joinSeen(w){if(w.state=='failed'&&jn&&!jn.ip){jn=null;note("Couldn't join "+w.ssid+': '+(w.why||''),true);return}
+ if(w.state=='joined'&&w.closeInS>0&&!(jn&&jn.ip)){jn={ssid:w.ssid,ip:w.ip,host:w.host,closeAt:Date.now()+w.closeInS*1000};followJoin(jn)}}
+// Answers at all: no-cors, so any reply counts (the page needs no CORS from the other address)
+function reach(h){const c=new AbortController(),t=setTimeout(()=>c.abort(),3000);return fetch('http://'+h+'/api/status',{mode:'no-cors',cache:'no-store',signal:c.signal}).then(()=>true,()=>false).finally(()=>clearTimeout(t))}
+async function followJoin(j){const say=t=>{restartText=t;lostHold=0;$('lostBar').classList.add('good');setLost(true,t)},at='the node is at '+j.host+' ('+j.ip+')';
+ say('Joined '+j.ssid+': '+at+'. Its access point closes in a few seconds; your phone goes back to its own Wi-Fi and this page then opens the node there.');
+ await sleep(Math.max(0,j.closeAt-Date.now())+3000);
+ say('Waiting for your phone to be back on '+j.ssid+': '+at+'...');
+ const t0=Date.now();let ipAt=0,told=false;
+ for(;;){const [a,b]=await Promise.all([reach(j.host),reach(j.ip)]);
+  if(a){location.href='http://'+j.host+'/';return}
+  if(b){if(!ipAt)ipAt=Date.now();else if(Date.now()-ipAt>=6000){location.href='http://'+j.ip+'/';return}}  // (.local given a few tries first)
+  if(!told&&Date.now()-t0>45000){told=true;say('Not found yet. Once your phone is on '+j.ssid+', open '+j.host+' (or '+j.ip+'): this page keeps looking meanwhile.')}
+  await sleep(2000)}}
+window.joinable=joinable;window.reach=reach;  // (for the page checks)
 // After something that restarts the node: say so, and reload when it answers again
 async function reloadWhenBack(text){lostHold=0;restartText=text;setLost(true,text);await sleep(6000);for(;;){setLost(true,text);try{const r=await fetchT('/api/status',3000);if(r.ok){location.reload();return}}catch(e){}await sleep(2000)}}
 // Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
@@ -1093,7 +1117,7 @@ let painting=false,fw0=null;
 // moves, not carried in every status (A-41)
 let evts=[],evtAt=0,evtSeen=null,crashText='';
 async function loadEvents(){try{const j=await (await fetch('/api/events',{cache:'no-store'})).json();evts=j.events||[];crashText=j.lastCrash||'';evtAt=Date.now();if(netOpen)renderNet()}catch(e){evtSeen=null}}
-async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);
+async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);if(st.wifiJoin)joinSeen(st.wifiJoin);
  // the node runs other firmware than the one this page came from: the page is reloaded (its script is the old one)
  if(fw0==null)fw0=st.firmware;else if(st.firmware!=fw0&&!restartText){location.reload();return}
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;

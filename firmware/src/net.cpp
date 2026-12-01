@@ -129,6 +129,34 @@ void Net::settingsChanged() {
   WiFi.softAP(apSsid_.c_str(), apPassNow_.c_str(), live_->clusterChannel);
 }
 
+std::string Net::join(const std::string &ssid, const std::string &pass) {
+  if (!apOn_ || mode_ != Mode::AccessPoint) return "the node is already on a network: save the settings instead";
+  if (join_.busy()) return "already joining a network";
+  if (cfg_.forceAp) return "Always start the access point is on: save the settings instead";
+  if (!cfg_.staticIp.empty()) return "a fixed address is set: save the settings instead";
+  if (live_ && !live_->clusterName.empty()) return "in a cluster: use Use on every member";
+  if (manualAp_) return "the access point was opened with the button: save the settings instead";
+  WiFi.scanDelete();
+  probing_ = false;
+  WiFi.mode(WIFI_AP_STA);       // (the access point stays up)
+  WiFi.setAutoReconnect(false);  // a wrong password is given up after a while, not tried for ever
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  joinSsid_ = ssid;
+  joinPass_ = pass;
+  joinWhy_ = "";
+  join_.start(millis());
+  return "";
+}
+
+bool Net::takeJoined(std::string &ssid, std::string &pass) {
+  if (!joinedPending_) return false;
+  joinedPending_ = false;
+  ssid = joinSsid_;
+  pass = joinPass_;
+  joinPass_.clear();
+  return true;
+}
+
 void Net::stopAp() {
   dns_.stop();
   WiFi.softAPdisconnect(true);
@@ -158,6 +186,28 @@ void Net::loop() {
   }
   staWasUp_ = staUp;
 
+  // Joining a Wi-Fi from the access point (net_policy::WifiJoin)
+  switch (join_.step(now, staUp)) {
+    case net_policy::WifiJoin::Do::Save:
+      cfg_.wifiSsid = joinSsid_;  // (for the fallback's tries from here on)
+      cfg_.wifiPass = joinPass_;
+      wifiTried_ = true;
+      joinedPending_ = true;  // the caller saves it (takeJoined)
+      WiFi.setAutoReconnect(true);
+      break;
+    case net_policy::WifiJoin::Do::GiveUp:
+      joinWhy_ = WiFi.status() == WL_NO_SSID_AVAIL ? "the network wasn't found" : "it didn't let the node in (check the password)";
+      joinPass_.clear();
+      WiFi.disconnect();
+      WiFi.mode(wifiTried_ ? WIFI_AP_STA : WIFI_AP);  // as before the join
+      break;
+    case net_policy::WifiJoin::Do::CloseAp:
+      if (staUp && !manualAp_) stopAp();  // the phone goes back to its own Wi-Fi
+      break;
+    default:
+      break;
+  }
+
 #ifdef AETHER_ETH
   // On the wire: the access point isn't needed. (It stayed up for ever beside the cable.) It comes
   // back if the cable goes; the Wi-Fi radio stays on for the cluster link.
@@ -165,7 +215,8 @@ void Net::loop() {
 #endif
 
   // The Wi-Fi came back, or went away (net_policy.h)
-  if (wifiTried_ && !cfg_.forceAp) {  // (also beside an access point started by hand: that one just isn't closed)
+  // (not while joining from the access point: the access point stays up until the join closes it)
+  if (wifiTried_ && !cfg_.forceAp && !join_.busy()) {  // (also beside an access point started by hand: that one just isn't closed)
     net_policy::WifiFallback::In in;
     in.nowMs = now;
     in.wired = ethUp;  // on the cable: no access point, and the Wi-Fi is only tried now and then

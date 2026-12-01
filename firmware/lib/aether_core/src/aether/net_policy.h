@@ -72,6 +72,33 @@ class WifiFallback {
   uint32_t lostAt_ = 0, lastTry_ = 0, tries_ = 0;
 };
 
+// ---- joining a Wi-Fi from the node's own access point ------------------------------------------
+// First set-up: a phone on the node's access point picks the Wi-Fi. The node used to save it and
+// restart, which dropped the phone with no way to learn the node's new address. Now it joins with
+// its access point still up (no restart). Once joined it saves the network (Save) and says its
+// address in the status, and kCloseMs later closes the access point (CloseAp): the phone goes back
+// to its own Wi-Fi and the page opens the node there. A network it can't join within kJoinMs (a
+// wrong password, out of range) is given up (GiveUp): nothing is saved and the node stays on its
+// access point as it was. The result stays in the status for kShowMs.
+class WifiJoin {
+ public:
+  static constexpr uint32_t kJoinMs = 25000, kCloseMs = 12000, kShowMs = 600000;
+  enum class State : uint8_t { None, Joining, Joined, Failed };
+  enum class Do : uint8_t { None, Save, GiveUp, CloseAp };
+  // False while one is under way (joining, or joined with the access point not yet closed)
+  bool start(uint32_t nowMs);
+  Do step(uint32_t nowMs, bool staUp);
+  State state() const { return state_; }
+  bool busy() const { return state_ == State::Joining || (state_ == State::Joined && !closed_); }
+  // ms until the access point closes: joined and not yet closed, else 0
+  uint32_t closeInMs(uint32_t nowMs) const;
+
+ private:
+  State state_ = State::None;
+  bool closed_ = false;
+  uint32_t at_ = 0;
+};
+
 // ---- a Wi-Fi trial's result (src/wifi_trial) ---------------------------------------------------
 // Reported on the boot it happened in and the next one (going back to the old network restarts
 // the node), then no more. A-133: it was reported on every boot for ever, and the Setup tab said

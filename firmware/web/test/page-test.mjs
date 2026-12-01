@@ -176,6 +176,11 @@ g.fetch = async (u, o = {}) => {
     node.removeBodies.push(b);
     return b.force ? res(200, { ok: true }) : res(202, { ok: true, resetting: true });
   }
+  if (u.startsWith('http://')) {  // the node at another address (a Wi-Fi join): answers only once it is "reachable"
+    if (node.reach && node.reach.has(new URL(u).host)) return res(200, {});
+    throw new Error('unreachable');
+  }
+  if (u === '/api/wifi/join') { node.joinBody = b; return res(200, { ok: true, joining: true }); }
   if (u === '/api/status') return res(200, node.status);
   if (u === '/api/events') { node.eventAsks = (node.eventAsks || 0) + 1; return res(200, { events: [{ agoS: 60, at: 0, level: 2, text: 'aethernode-0002 restarted: crash' }], count: node.status.eventCount, lastCrash: 'In loop at 0x400d1234' }); }
   if (u === '/api/nodes') return res(200, node.nodes);
@@ -642,6 +647,49 @@ node.down = false;
 run('tick()');
 await wait(30);
 check('and clears when it answers again', run('lost') === false && els.lostBar.hidden === true);
+
+// Joining a Wi-Fi from the node's own access point (0.27.0): no restart, and the page follows the
+// node to the network, at its name.local first. (Last: it leaves the page in its "moved" state.)
+{
+  const ap = clone(leader);
+  ap.mode = 'access-point';
+  delete ap.cluster;
+  await paint(ap);
+  check('joinable: on its own access point, only the Wi-Fi changed', run('joinable({wifiSsid:"Home",name:cfg.name})') === true);
+  check('not with a fixed address', run('joinable({wifiSsid:"Home",name:cfg.name,staticIp:"10.0.0.5"})') === false);
+  check('not with a new name (that needs the restart)', run('joinable({wifiSsid:"Home",name:"other"})') === false);
+  await paint(leader);
+  check('not when the node is on a network already', run('joinable({wifiSsid:"Home",name:cfg.name})') === false);
+  await paint(ap);
+  const configPosts = node.posts.filter(u => u === '/api/config').length;
+  const el = id => g.document.getElementById(id);
+  el('ssid').value = 'Home';
+  el('wifiPass').value = 'secret123';
+  el('name').value = node.cfg.name;
+  el('forceAp').checked = false;
+  for (const id of ['stIp', 'stMask', 'stGw', 'stDns', 'apPass']) el(id).value = '';
+  run('saveNet()');
+  await wait(30);
+  check('Save on the access point joins, and saves no settings', !!node.joinBody && node.joinBody.ssid === 'Home' && node.joinBody.pass === 'secret123' && node.posts.filter(u => u === '/api/config').length === configPosts, JSON.stringify(node.joinBody));
+  clearNotes();
+  await paint({ ...ap, wifiJoin: { state: 'failed', ssid: 'Home', why: "the network wasn't found" } });
+  check('a join that failed is said', notes().includes("Couldn't join Home") && run('jn') === null, notes());
+  run('renderSetup()');
+  check('and shown in Setup', String(g.document.getElementById('wifiJoin').textContent).includes('still on its own access point'), String(g.document.getElementById('wifiJoin').textContent));
+  check('reach: a node that doesn\'t answer', (await run('reach("up.test")')) === false);
+  node.reach = new Set(['aethernode-ab12.local']);
+  check('and one that does', (await run('reach("aethernode-ab12.local")')) === true);
+  node.reach = new Set();
+  g.location.href = '';
+  await paint({ ...ap, ip: '192.168.1.57', wifiJoin: { state: 'joined', ssid: 'Home', ip: '192.168.1.57', host: 'aethernode-ab12.local', closeInS: 1 } });
+  await wait(20);
+  check('joined: the page says where the node is', String(els.lostBar.textContent).includes('aethernode-ab12.local (192.168.1.57)'), String(els.lostBar.textContent));
+  await wait(40);
+  check('and doesn\'t move while neither answers', g.location.href === '');
+  node.reach = new Set(['192.168.1.57', 'aethernode-ab12.local']);
+  await wait(60);
+  check('it opens the node at its name.local once that answers', g.location.href === 'http://aethernode-ab12.local/', g.location.href);
+}
 
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');
 process.exit(failed ? 1 : 0);

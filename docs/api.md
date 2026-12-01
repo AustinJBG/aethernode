@@ -267,7 +267,7 @@ marked `?` are only present when they apply.
 | `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters (`framesDropped?`: messages from other members dropped because the node was behind), `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
 | `eventCount`, `eventProblem?` | How many things have happened to the nodes so far (it moves when there is a new one: read the list with `GET /api/events`), and true while a problem among them is less than 10 minutes old |
-| `adopt?`, `wifiTrial?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, Locate's seconds left, tests running |
+| `adopt?`, `wifiTrial?`, `wifiJoin?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, a Wi-Fi join from the access point (see `POST /api/wifi/join`), Locate's seconds left, tests running |
 
 ### Playback and lights
 
@@ -375,6 +375,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | GET | `/api/wifi/scan` | | Open | No |
 | POST | `/api/wifi/scan` | | Admin | No |
 | POST | `/api/wifi/try` | `ssid`, `pass` | Admin; x-node | No |
+| POST | `/api/wifi/join` | `ssid`, `pass` | Admin | No |
 | GET | `/api/token` | | Risky | No |
 | POST | `/api/token/new` | | Risky | No |
 
@@ -425,6 +426,14 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   up to 20 networks.
 - **`POST /api/wifi/try`** restarts the node onto another Wi-Fi network. If it hasn't joined within
   90 s it goes back to the old one by itself. Status `wifiTrial` shows how it went.
+- **`POST /api/wifi/join`** (0.27.0) joins a Wi-Fi network with the node's own access point still
+  up, no restart: for first set-up from the access point. `409` with the reason unless the node is
+  on its access point only, not in a cluster, with no fixed address, **Always start the access
+  point** off and the access point not opened with the button. A blank `pass` for the network it
+  already has keeps that network's password. Status `wifiJoin` (`state` `joining`, `joined` or
+  `failed`, `ssid`, and `why` when it failed): once joined the network is saved, `ip`, `host`
+  (`<name>.local`) and `closeInS` say where the node is and when the access point closes (12 s
+  after joining). Not joined in 25 s: nothing is saved, the node stays on its access point.
 - **`GET /api/token`** returns the API token and the access point's password. Treat the answer as
   a secret. **`POST /api/token/new`** makes a new token and returns it; the old one stops working.
 

@@ -950,6 +950,18 @@ void buildStatus(JsonDocument &d) {
       if (g_ctx.playback->inProgrammer(f.lightId)) o["prog"] = true;
     }
   }
+  if (const auto js = g_ctx.net->joinState(); js != net_policy::WifiJoin::State::None) {
+    static const char *const kJoin[] = {"", "joining", "joined", "failed"};
+    JsonObject wj = d["wifiJoin"].to<JsonObject>();
+    wj["state"] = kJoin[static_cast<int>(js)];
+    wj["ssid"] = g_ctx.net->joinSsid();
+    if (js == net_policy::WifiJoin::State::Failed) wj["why"] = g_ctx.net->joinWhy();
+    if (js == net_policy::WifiJoin::State::Joined) {
+      wj["ip"] = WiFi.localIP().toString();
+      wj["host"] = g_ctx.cfg->name + ".local";
+      wj["closeInS"] = (g_ctx.net->joinCloseInMs() + 999) / 1000;
+    }
+  }
   if (wifi_trial::state() != wifi_trial::State::None) {
     static const char *const kTrial[] = {"", "trying", "joined", "reverted"};
     JsonObject wt = d["wifiTrial"].to<JsonObject>();
@@ -1528,6 +1540,39 @@ void handleWifiTry() {
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
   g_restartAt = armDeadline(millis(), 1500);
   sendOk(true);
+}
+
+// POST /api/wifi/join {"ssid","pass"}: from the node's own access point, join this network with
+// the access point still up, no restart. Joined: the network is saved, the status's wifiJoin says
+// the node's address, and the access point closes a few seconds later so the phone goes back to
+// its own Wi-Fi, where the page opens the node. Not joined in 25 s: nothing is saved.
+void handleWifiJoin() {
+  if (!allow(Level::Admin)) return;
+  Params p;
+  NodeConfig next = *g_ctx.cfg;
+  next.wifiSsid = p.str("ssid");
+  next.wifiPass = p.str("pass");
+  // (the password left blank for the network it already has: the one it has)
+  if (next.wifiPass.empty() && next.wifiSsid == g_ctx.cfg->wifiSsid) next.wifiPass = g_ctx.cfg->wifiPass;
+  std::string err;
+  if (next.wifiSsid.empty()) return sendError(400, "choose a Wi-Fi network");
+  if (!validateConfig(next, err)) return sendError(400, err);
+  err = g_ctx.net->join(next.wifiSsid, next.wifiPass);
+  if (!err.empty()) return sendError(409, err);
+  JsonDocument d;
+  d["ok"] = true;
+  d["joining"] = true;
+  sendJson(200, d);
+}
+
+// The network a join from the access point got onto: saved now (a restart then comes up on it)
+void wifiJoinLoop() {
+  std::string ssid, pass;
+  if (!g_ctx.net->takeJoined(ssid, pass)) return;
+  g_ctx.cfg->wifiSsid = ssid;
+  g_ctx.cfg->wifiPass = pass;
+  g_ctx.store->acceptLoss();
+  g_ctx.store->saveNow(*g_ctx.cfg);
 }
 
 void handleClusterLeave() {
@@ -2321,6 +2366,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);
   g_server.on("/api/wifi/try", HTTP_POST, handleWifiTry);
+  g_server.on("/api/wifi/join", HTTP_POST, handleWifiJoin);
   g_server.on("/api/wifi/try", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
@@ -2343,6 +2389,7 @@ void Web::loop() {
   liveLoop();
   checkRemovals();
   testsLoop();
+  wifiJoinLoop();
   if (deadlinePassed(g_restartAt, millis())) ESP.restart();
 }
 

@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.27.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Joining the Wi-Fi takes you to the node",
+          "detail": "Choosing a Wi-Fi network from the node's own access point saved it and restarted the node, which dropped your phone with no way to find the node's new address. The node now joins the network without a restart, saves it once joined and shows where it is (its name.local and its address). A few seconds later it closes its access point, your phone goes back to its own Wi-Fi, and the page opens the node there: at its .local name, or at its address where .local names don't work (some Android phones). A network it can't join in 25 s is not saved, and the page says why. New route POST /api/wifi/join, status wifiJoin. Not yet tried on hardware or a phone."
+        }
+      ]
+    },
+    {
       "version": "0.26.0",
       "stage": "InDev",
       "date": "2026-12-01",

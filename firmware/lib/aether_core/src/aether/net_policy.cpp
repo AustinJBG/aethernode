@@ -105,6 +105,51 @@ WifiFallback::Do WifiFallback::step(const In &in) {
   return Do::StopTrying;
 }
 
+bool WifiJoin::start(uint32_t nowMs) {
+  if (busy()) return false;
+  state_ = State::Joining;
+  closed_ = false;
+  at_ = nowMs;
+  return true;
+}
+
+WifiJoin::Do WifiJoin::step(uint32_t nowMs, bool staUp) {
+  const uint32_t since = nowMs - at_;
+  switch (state_) {
+    case State::Joining:
+      if (staUp) {
+        state_ = State::Joined;
+        at_ = nowMs;
+        return Do::Save;
+      }
+      if (since >= kJoinMs) {
+        state_ = State::Failed;
+        at_ = nowMs;
+        return Do::GiveUp;
+      }
+      return Do::None;
+    case State::Joined:
+      if (!closed_) {
+        if (since < kCloseMs) return Do::None;
+        closed_ = true;
+        return Do::CloseAp;
+      }
+      if (since >= kShowMs) state_ = State::None;
+      return Do::None;
+    case State::Failed:
+      if (since >= kShowMs) state_ = State::None;
+      return Do::None;
+    default:
+      return Do::None;
+  }
+}
+
+uint32_t WifiJoin::closeInMs(uint32_t nowMs) const {
+  if (state_ != State::Joined || closed_) return 0;
+  const uint32_t since = nowMs - at_;
+  return since >= kCloseMs ? 0 : kCloseMs - since;
+}
+
 uint8_t trialResultAtBoot(bool trying, uint8_t res, uint8_t &store) {
   store = res;
   if (trying) return 0;  // (start() cleared it)

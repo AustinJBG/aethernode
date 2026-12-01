@@ -44,6 +44,15 @@ class Net {
   // The settings changed: an open cluster access point takes a new password at once (whoever is
   // on it with the old one is dropped and rejoins with the new)
   void settingsChanged();
+  // Join a Wi-Fi network with the access point still up (first set-up from the access point, no
+  // restart; net_policy::WifiJoin). "" once started, else why it can't be.
+  std::string join(const std::string &ssid, const std::string &pass);
+  net_policy::WifiJoin::State joinState() const { return join_.state(); }
+  uint32_t joinCloseInMs() const { return join_.closeInMs(millis()); }
+  const std::string &joinSsid() const { return joinSsid_; }
+  const char *joinWhy() const { return joinWhy_; }  // why it failed
+  // Once, when a join has succeeded: the network for the caller to save
+  bool takeJoined(std::string &ssid, std::string &pass);
   void mac(uint8_t out[6]) const;
   // Bumped every time the address changes, so UDP listeners know to restart
   uint32_t generation() const { return gen_; }
@@ -53,6 +62,10 @@ class Net {
   void startAp();
   void stopAp();
   net_policy::WifiFallback fallback_;
+  net_policy::WifiJoin join_;
+  std::string joinSsid_, joinPass_;
+  const char *joinWhy_ = "";
+  bool joinedPending_ = false;
   bool manualAp_ = false;   // asked for by hand: stays until restart
   bool staWasUp_ = false;
   bool haveKnown_ = false;  // where the Wi-Fi was last seen, for a quick try

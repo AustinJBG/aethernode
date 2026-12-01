@@ -90,8 +90,20 @@ Adopting is done from a node that has an admin password, or over that node's own
 ## 2. Join the production network (optional)
 
 On the setup page, under **Network**: tap **Scan**, pick the network, type its password and tap
-**Save and restart**. The node restarts and joins it; browse to **http://aethernode-xxxx.local**
-(or the node's IP from your router) to get back to the page.
+**Save and restart**. From the node's own access point it joins the network without restarting:
+a green bar at the top says when it has joined and where the node now is (its
+**aethernode-xxxx.local** name and its address). A few seconds later the node closes its access
+point, your phone goes back to its usual Wi-Fi, and the page opens the node there by itself, at its
+**.local** name, or at its address on phones that can't open .local names (some Android phones).
+Open the page in your phone's browser rather than the sign-in window that pops up when you join
+the access point: that window closes with the access point. If the network can't be joined in
+25 seconds (a wrong password, out of range) nothing is saved: the page says why and the node stays
+on its access point.
+
+Saving other network settings with it (a new name, a fixed address, **Always start the access
+point**), or saving from anywhere but the node's own access point, restarts the node instead;
+browse to **http://aethernode-xxxx.local** (or the node's IP from your router) to get back to the
+page.
 
 If the network isn't there at power-up, the node keeps trying for 30 seconds and then starts its
 own access point again, so you can always reach it. On the access point it looks for the Wi-Fi
