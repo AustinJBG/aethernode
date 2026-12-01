@@ -325,8 +325,14 @@ static void test_shared_config() {
   TEST_ASSERT_EQUAL_STRING("admin-pw", d.adminPass.c_str());
   TEST_ASSERT_EQUAL_STRING("tok", d.apiToken.c_str());
   {
-    NodeConfig none = c, member = d;  // the password removed on one member is removed on all
+    // The password removed on one member is removed on all. Since 0.19.21 that takes someone
+    // removing it: a member that simply has none doesn't take the others' away (see
+    // test_a_password_is_only_removed_on_purpose).
+    NodeConfig none = c, member = d;
     none.adminPass.clear();
+    TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(none), member, err), err.c_str());
+    TEST_ASSERT_EQUAL_STRING("admin-pw", member.adminPass.c_str());
+    TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"clearAdminPass\":true}", none, err), err.c_str());
     TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(none), member, err), err.c_str());
     TEST_ASSERT_EQUAL_STRING("", member.adminPass.c_str());
     // a sender from before 0.19.15 doesn't send it: ours stays
