@@ -11,7 +11,11 @@ static const char *kTmp = "/show.tmp";
 static const char *kBad = "/show.bad";
 
 bool ShowStore::begin() {
-  mounted_ = LittleFS.begin(true);  // true: format the partition if it isn't LittleFS yet
+  mounted_ = LittleFS.begin(false);
+  if (!mounted_) {
+    lost_ = true;
+    mounted_ = LittleFS.begin(true);  // true: format the partition (a new board's isn't LittleFS yet)
+  }
   return mounted_;
 }
 
@@ -51,7 +55,10 @@ bool ShowStore::load(Show &show) {
 }
 
 bool ShowStore::saveNow(const Show &show) {
-  if (!mounted_) return false;
+  if (!mounted_) {
+    t_.failed(millis());  // counted, so the Storage line says the show isn't being saved
+    return false;
+  }
   const std::string json = showToJson(show);
   bool ok = !json.empty();  // "": no memory to write it out in full, and half a show isn't saved
   if (ok) {

@@ -712,6 +712,49 @@ void test_stale_show_is_not_taken() {
   TEST_ASSERT_EQUAL(1, rev);
 }
 
+// Clear (and editing, updating or cancelling a look) asks every light ID to let go. That used to
+// make a state for each of the 255, about 10 KB in the middle of a show, on a rig with two lights.
+static void test_clear_makes_no_light_states() {
+  Rig r;
+  TEST_ASSERT_EQUAL(0, static_cast<int>(r.pb.lightStates()));
+  r.pb.clearProgrammer(1000);
+  r.pb.clearProgrammer(0);
+  r.pb.clearProgrammer(std::vector<uint8_t>{1, 2, 200}, 0);
+  TEST_ASSERT_EQUAL(0, static_cast<int>(r.pb.lightStates()));
+  TEST_ASSERT_EQUAL(0, static_cast<int>(r.pb.programmerCount()));
+  // and with something recorded and recalled, only the lights in use have one
+  r.sacn(dmx({200, 255, 0, 0, 0, 100, 0, 255, 0, 0}));
+  r.run(50);
+  const uint16_t id = r.pb.record("Look", 0);
+  TEST_ASSERT_TRUE(r.pb.goScene(id));
+  r.run(50);
+  r.pb.clearProgrammer(0);
+  TEST_ASSERT_TRUE(r.pb.lightStates() <= 4);  // two lights, a look state and at most a programmer state each
+}
+
+// The text of a document is asked for in one piece, where the answer can be "no". Written into a
+// string that grows by doubling, a failed growth stopped the node.
+static void test_json_text_needs_one_block_or_gives_nothing() {
+  JsonDocument d;
+  d["name"] = std::string(5000, 'x');
+  const std::string full = jsonText(d);
+  TEST_ASSERT_EQUAL(measureJson(d), full.size());
+  CappedAllocator small(1000);  // room for nothing that size
+  setJsonAllocator(&small);
+  const std::string none = jsonText(d);
+  std::string part = "left over";
+  const bool ok = jsonTextOf(d["name"], part);
+  setJsonAllocator(nullptr);
+  TEST_ASSERT_TRUE(none.empty());
+  TEST_ASSERT_FALSE(ok);
+  TEST_ASSERT_TRUE(part.empty());
+  CappedAllocator enough(20000);
+  setJsonAllocator(&enough);
+  const std::string again = jsonText(d);
+  setJsonAllocator(nullptr);
+  TEST_ASSERT_TRUE(again == full);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_show_json_ct_gm);
@@ -734,5 +777,7 @@ int main(int, char **) {
   RUN_TEST(test_no_memory_never_gives_part_of_a_show_or_settings);
   RUN_TEST(test_record_as_new_never_replaces_a_look);
   RUN_TEST(test_stale_show_is_not_taken);
+  RUN_TEST(test_clear_makes_no_light_states);
+  RUN_TEST(test_json_text_needs_one_block_or_gives_nothing);
   return UNITY_END();
 }

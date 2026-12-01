@@ -706,7 +706,10 @@ void setup() {
   // An empty show that only exists because ours couldn't be read must not be published as the
   // newest version (every member would take it): this node holds "the oldest there is" instead,
   // so the cluster's show comes back to it.
-  if (g_showStore.unreadable() && !g_cfg.clusterName.empty()) cluster_link::joined();
+  if ((g_showStore.unreadable() || g_showStore.lost()) && !g_cfg.clusterName.empty()) {
+    if (g_showStore.lost()) g_log.write("WARN the show storage had to be formatted: taking the show from the cluster\n");
+    cluster_link::joined();
+  }
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",

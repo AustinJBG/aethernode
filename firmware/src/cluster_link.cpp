@@ -482,9 +482,18 @@ bool g_rebuild = false;  // the text of what we hold has to be written out again
 std::string buildBlob() {
   const std::string c = sharedConfigJson(*g_h.cfg);
   if (c.empty()) return "";
-  std::string out = std::to_string(c.size()) + "\n" + c;
   const std::string s = showToJson(*g_h.show);
   if (s.empty()) return "";
+  const std::string head = std::to_string(c.size()) + "\n";
+  // One block for the whole text, asked for where the answer can be "no" (see jsonTextOf)
+  const size_t n = head.size() + c.size() + s.size();
+  void *probe = malloc(n + 1);
+  if (!probe) return "";
+  free(probe);
+  std::string out;
+  out.reserve(n);
+  out += head;
+  out += c;
   out += s;
   return out;
 }

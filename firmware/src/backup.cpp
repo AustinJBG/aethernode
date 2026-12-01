@@ -1,5 +1,7 @@
 #include "backup.h"
 
+#include "aether/json_alloc.h"
+
 #include <ArduinoJson.h>
 #include <esp_random.h>
 #include <mbedtls/gcm.h>
@@ -64,8 +66,12 @@ std::string makeBackup(const NodeConfig &cfg, const Show &show, const std::strin
       secrets[k] = all[k];
       all.remove(k);
     }
+  // A document that ran out of memory keeps what fitted and carries on: checked at every copy, or
+  // the file that comes out is a valid backup with looks, lights or keys missing, found out when
+  // it is restored
   std::string plain;
-  serializeJson(secrets, plain);
+  if (secrets.overflowed() || !jsonTextOf(secrets, plain)) return "";
+  secrets.clear();
 
   uint8_t salt[16], iv[12], key[32], tag[16];
   esp_fill_random(salt, sizeof(salt));
@@ -87,16 +93,19 @@ std::string makeBackup(const NodeConfig &cfg, const Show &show, const std::strin
   d["firmware"] = AETHER_FW_LABEL;
   d["name"] = cfg.name;
   d["config"] = all;
-  JsonDocument sh;
-  if (deserializeJson(sh, showJson) != DeserializationError::Ok) return "";
-  d["show"] = sh;
+  all.clear();  // (copied: its memory is wanted for the show)
+  {
+    JsonDocument sh;
+    if (deserializeJson(sh, showJson) != DeserializationError::Ok || sh.overflowed()) return "";
+    d["show"] = sh;
+  }
   JsonObject s = d["secrets"].to<JsonObject>();
   s["salt"] = toHex(salt, sizeof(salt));
   s["iv"] = toHex(iv, sizeof(iv));
   s["tag"] = toHex(tag, sizeof(tag));
   s["data"] = toHex(enc.data(), enc.size());
   std::string out;
-  serializeJson(d, out);
+  if (d.overflowed() || !jsonTextOf(d, out)) return "";
   return out;
 }
 
@@ -129,15 +138,17 @@ bool readBackup(const std::string &json, const std::string &password, NodeConfig
   JsonDocument c;
   c.set(d["config"]);
   for (JsonPairConst kv : sec.as<JsonObjectConst>()) c[kv.key()] = kv.value();
+  // (the same on the way back: settings with part of the light list missing must not be stored)
   std::string cjson;
-  serializeJson(c, cjson);
+  if (c.overflowed() || !jsonTextOf(c, cjson)) return err = "not enough free memory to restore just now: try again", false;
+  c.clear();
   NodeConfig next;
   if (!applyConfigJson(cjson, next, err)) return err = "settings in the backup: " + err, false;
   // The JSON can't express "no admin password" over a default, so carry it explicitly
   next.adminPass = sec["adminPass"] | "";
 
   std::string sjson;
-  serializeJson(d["show"], sjson);
+  if (!jsonTextOf(d["show"], sjson)) return err = "not enough free memory to restore just now: try again", false;
   Show nshow;
   if (!showFromJson(sjson, nshow, err)) return err = "scenes and cues in the backup: " + err, false;
 

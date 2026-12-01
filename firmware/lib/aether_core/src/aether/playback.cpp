@@ -97,10 +97,7 @@ std::string showToJson(const Show &show) {
       o["followWait"] = msToSec(c.followMs);
     }
   }
-  if (d.overflowed()) return "";  // out of memory: part of the show is missing from it
-  std::string out;
-  serializeJson(d, out);
-  return out;
+  return jsonText(d);  // "": out of memory (part of the show would be missing, or no room for the text)
 }
 
 bool showFromJson(const std::string &json, Show &show, std::string &err) { return showFromJson(json.data(), json.size(), show, err); }
@@ -332,8 +329,11 @@ void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
 }
 
 void Playback::progRelease(uint8_t id, uint32_t ms) {
-  LightState &s = prog_[id];
-  if (!s.active || s.releasing) return;
+  // (find, not []: Clear asks for every light ID, and [] made an entry for each of the 255,
+  // about 10 KB, more than the table the per-light container replaced)
+  LightState *sp = prog_.find(id);
+  if (!sp || !sp->active || sp->releasing) return;
+  LightState &s = *sp;
   s.from = s.cur;
   s.start = clock_.millis();
   s.setDur(ms);
@@ -341,7 +341,8 @@ void Playback::progRelease(uint8_t id, uint32_t ms) {
   if (ms == 0) {
     s.active = s.releasing = false;
     const int i = patch_.indexOfLight(id);
-    if (!st_[id].active && i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
+    const LightState *look = st_.find(id);
+    if (!(look && look->active) && i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
   }
 }
 

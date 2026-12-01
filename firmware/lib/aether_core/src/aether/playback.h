@@ -139,6 +139,8 @@ class Playback {
   // mustBeNew: `id` is for a new look, so if a look has it already nothing is recorded (0). A
   // page that picked the next free id from an old copy of the show replaced another page's look.
   uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0, bool mustBeNew = false);
+  // How many lights it holds a state for (memory: each is a separate small block)
+  size_t lightStates() const { return st_.count() + prog_.count(); }
 
   // Cue lists (list = its id, 1-8)
   bool cueGo(uint8_t list = 1);    // next cue (the first, if none is running)

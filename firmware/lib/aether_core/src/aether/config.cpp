@@ -212,10 +212,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     JsonArray l = o["lights"].to<JsonArray>();
     for (uint8_t id : g.lights) l.add(id);
   }
-  if (d.overflowed()) return "";  // out of memory: part of the settings is missing from it
-  std::string out;
-  serializeJson(d, out);
-  return out;
+  return jsonText(d);  // "": out of memory (part of the settings would be missing, or no room for the text)
 }
 
 bool validateConfig(const NodeConfig &c, std::string &err) {
@@ -503,10 +500,7 @@ std::string sharedConfigJson(const NodeConfig &cfg) {
   JsonDocument d(jsonAllocator());
   if (deserializeJson(d, all) != DeserializationError::Ok) return "";
   for (const char *const *k = kPerNodeFields; *k; k++) d.remove(*k);
-  if (d.overflowed()) return "";
-  std::string out;
-  serializeJson(d, out);
-  return out;
+  return jsonText(d);
 }
 
 bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string &err, bool *more) {
