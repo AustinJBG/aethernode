@@ -338,7 +338,10 @@ Looks and cues are stored on the board and survive a restart.
 Locate. Everything else needs the **admin password** once one is set: settings, the show file,
 pairing, the light tests, restart, and above all firmware, backup and restore, factory reset, the
 cluster and the token itself. In a cluster the admin password and the token are the cluster's:
-set either on one member and every member has it, and a node that joins takes them.
+set either on one member and every member has it, and a node that joins takes them. Remove the
+password on one member and it's removed on all; a member that simply never had one doesn't take
+the others' away (and if a node that has a password joins a cluster that never had one, the
+cluster takes that node's).
 
 **A node with no admin password** (every new node) runs the show and can be set up from anywhere on
 the network, but firmware, backup, restore, factory reset, cluster changes and the token are
@@ -381,7 +384,11 @@ to its old network by itself.
 3. The Cluster panel lists the members, the leader and whether they're all in step. The node
    that leads keeps the lead for as long as it's running: one that joins or restarts follows it.
    When the leader goes away, the member with the lowest priority number takes over (with equal
-   numbers, the lowest ID), about 6 seconds later. A member whose priority number is lower than
+   numbers, one that has been running goes before one that has just started, then the lowest ID),
+   about 6 seconds later. A leader that crashes and comes straight back follows whoever took
+   over, so the look and the cue positions carry on. A member that loses the others for a while
+   (out of range, say) leads itself meanwhile so its lights keep running, and follows the
+   cluster's leader again when it hears it. A member whose priority number is lower than
    the leader's takes the lead from it. **Leave cluster** keeps the node's current lights and show
    but stops sharing.
 

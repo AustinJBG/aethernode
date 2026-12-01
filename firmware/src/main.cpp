@@ -630,11 +630,13 @@ void setup() {
   ch.applied = [](bool inputs) {
     configChanged();
     g_store.saveNow(g_cfg);
+    g_showStore.markDirty(millis());  // so a save that fails here is tried again
     g_showStore.saveNow(g_show);
     if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
     if (inputs) restartUdp();
   };
   ch.saveSettings = [] { g_store.markDirty(millis()); };
+  ch.dataSaved = [] { return !g_store.dirty() && !g_showStore.dirty(); };
   ch.sidusMoved = [] { g_sidusMoveWhy = "another member of the cluster uses the old one"; };
   ch.node = &g_node;
   ch.playback = &g_playback;

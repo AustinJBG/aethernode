@@ -43,6 +43,21 @@ static void test_failed_save_waits_before_the_next_try() {
   TEST_ASSERT_FALSE(t.dirty());
 }
 
+// A save nobody announced (the cluster's show arriving, saved at once) that fails is still tried
+// again. It used to fail once and for all: the old show stayed on the flash, and after a restart
+// the node sent it to the whole cluster as the newest.
+static void test_a_failed_save_is_tried_again_whoever_asked() {
+  SaveTimer t;
+  TEST_ASSERT_FALSE(t.dirty());
+  t.failed(5000);  // saveNow() with no markDirty() before it
+  TEST_ASSERT_TRUE(t.dirty());
+  TEST_ASSERT_FALSE(t.due(6000, 3000));
+  TEST_ASSERT_TRUE(t.due(35000, 3000));  // 30 s after the failure
+  t.saved();
+  TEST_ASSERT_FALSE(t.dirty());
+  TEST_ASSERT_FALSE(t.due(999999, 3000));
+}
+
 // A save that always fails, asked about every 10 ms for 10 minutes: 3 tries, not 60,000
 static void test_a_failing_save_is_not_retried_every_pass() {
   SaveTimer t;
@@ -72,6 +87,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_changes_are_batched);
   RUN_TEST(test_failed_save_waits_before_the_next_try);
+  RUN_TEST(test_a_failed_save_is_tried_again_whoever_asked);
   RUN_TEST(test_a_failing_save_is_not_retried_every_pass);
   RUN_TEST(test_across_the_clock_wrap);
   return UNITY_END();

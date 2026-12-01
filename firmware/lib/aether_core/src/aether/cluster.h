@@ -61,6 +61,10 @@ constexpr uint32_t kMemberTimeoutMs = 6000;
 constexpr size_t kMaxMembers = 16;
 constexpr uint32_t kSameBootMs = 10000;  // (the rule before 0.19.16) started within this of each other: the ID decides
 constexpr uint32_t kClaimMs = 4000;      // four Hellos: time to hear a leader before taking the lead
+// A node up for less than this has "just started": when nobody leads, one that has been running
+// goes first (it holds the look and the cue positions; a leader that crashed and came straight
+// back holds neither, and used to be handed the lead again because it was first by ID)
+constexpr uint32_t kFreshS = 30;
 
 // Finds the cluster again for a node with no Wi-Fi network of its own to follow (a wired one). The
 // cluster link runs on whatever channel the members' Wi-Fi is on, and a router that changes channel
@@ -243,6 +247,7 @@ struct Member {
   bool ext = false;
   bool lead = false;
   uint32_t term = 0;
+  bool alone = false;  // it leads with nobody else heard (0.19.21): it gives way to a leader that has members
 };
 
 uint64_t macId(const uint8_t mac[6]);
@@ -385,6 +390,12 @@ class Core {
   std::vector<Member> members_;
   bool leading_ = false;  // we say we lead
   uint32_t term_ = 0;
+  // We lead with nobody else heard. A node cut off from the others takes the lead of itself (its
+  // lights still need running), but when it hears them again it must not take the lead from the
+  // leader that had the cluster all along, so a lead held alone gives way to one that isn't.
+  bool alone_ = false;
+  uint32_t notAloneSinceMs_ = 0;  // when members were first heard again with no other leader
+  uint32_t topTerm_ = 0;          // the highest term any member has ever said
   uint32_t activeSinceMs_ = 0;
   uint32_t claimAfterMs_ = kClaimMs;
   bool legacy_ = false;

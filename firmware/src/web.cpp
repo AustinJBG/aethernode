@@ -73,7 +73,7 @@ class GatedServer : public WebServer {
           g = web_guard::requestGate(h, static_cast<size_t>(n), static_cast<size_t>(avail),
                                      h.complete && !h.bad ? limitsFor(h, _currentClient) : web_guard::Limits(), status);
         }
-        if (g == web_guard::Gate::Refuse) return refuse(status);
+        if (g == web_guard::Gate::Refuse) return refuse(status, avail);
         if (g != web_guard::Gate::Parse) {
           if (now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
           // Its sender has gone, or is sending a byte at a time: dropped, not waited for. (A
@@ -95,7 +95,7 @@ class GatedServer : public WebServer {
     _currentStatus = HC_NONE;
   }
   // Answers a request the gate won't hand over, and closes
-  void refuse(int status) {
+  void refuse(int status, int waiting) {
     const char *reason = "Bad Request", *msg = "this request can't be read";
     switch (status) {
       case 401: reason = "Unauthorized", msg = "log in as admin"; break;
@@ -111,6 +111,14 @@ class GatedServer : public WebServer {
                              status, reason, status == 401 ? "WWW-Authenticate: Basic realm=\"AetherNode\"\r\n" : "",
                              static_cast<unsigned>(strlen(msg) + 12), msg);
     if (len > 0) _currentClient.write(reinterpret_cast<const uint8_t *>(out), static_cast<size_t>(len) < sizeof(out) ? len : sizeof(out) - 1);
+    // What has arrived is taken off the socket (without waiting for more): closing with it unread
+    // resets the connection, and the sender then often never sees the answer
+    char junk[256];
+    while (waiting > 0) {
+      const int r = lwip_recv(_currentClient.fd(), junk, waiting < static_cast<int>(sizeof(junk)) ? waiting : sizeof(junk), MSG_DONTWAIT);
+      if (r <= 0) break;
+      waiting -= r;
+    }
     close();
   }
 

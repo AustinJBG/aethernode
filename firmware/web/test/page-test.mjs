@@ -172,9 +172,13 @@ moved.cluster.members.forEach(m => (m.version = v + 1));
 await paint(moved);
 check('says when every member has it', flags().includes('Saved on all 3 nodes'));
 moved.cluster.members[0].version = v;
+moved.cluster.synced = false;  // as the node reports it: not every member holds this node's version
 run('stepBad=Date.now()-7000');
 await paint(moved);
 check('names a member that stays behind', flags().includes(moved.cluster.members[0].name + ' out of step'));
+moved.cluster.members[0].version = v + 2;  // and when it is this node that is behind, it says that
+await paint(moved);
+check('says when this node is the one behind', flags().includes('This node is catching up'));
 
 // -- the show changes somewhere else
 node.show.scenes.push({ id: 2, name: 'B', fade: 1, lights: [] });

@@ -34,6 +34,9 @@ class SaveTimer {
     fails_ = 0;
   }
   void failed(uint32_t nowMs) {
+    // Whatever asked for it, something is unsaved now: it is tried again. (A save that wasn't
+    // preceded by markDirty, the cluster's show arriving for one, used to fail once and for all.)
+    if (!dirty_) dirty_ = true, dirtyAt_ = nowMs;
     failAt_ = nowMs;
     if (fails_ < 0xFFFF) fails_++;
   }

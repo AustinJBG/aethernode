@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,9 +90,11 @@ struct Air {
   // One count per receiver: with a shared one, a reply sent from inside a delivery (the leader's
   // Ack) shifts the count so that every copy of it lands on a lost slot, which a real link doesn't do
   std::map<const Node *, int> count;
+  std::set<const Node *> away;  // out of radio range: nothing reaches them, nothing of theirs is heard
   void deliver(Node *from, const uint8_t *f, size_t n) {
+    if (away.count(from)) return;
     for (Node *to : nodes) {
-      if (to == from) continue;
+      if (to == from || away.count(to)) continue;
       if (dropEvery && ++count[to] % dropEvery == 0) continue;
       to->core.onFrame(from->mac, f, n, -50);
     }
@@ -970,6 +973,150 @@ static void test_fullest_hello_fits_its_frame() {
   TEST_ASSERT_TRUE(a.id() == b.core.leader());
 }
 
+// A leader that crashes and is back within the 6 s it takes the others to drop it used to be
+// handed the lead again (it was first by ID), and ran its just-started state: the look and the
+// cue positions were gone. A member that has been running takes the lead and carries on.
+static void test_a_leader_that_restarts_does_not_get_the_lead_back() {
+  FakeClock clock;
+  clock.t = 100000;  // everyone has been up a while
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  run(clock, air, 3000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &a));  // it crashes
+  run(clock, air, 2000);
+  TEST_ASSERT_EQUAL(2, b.core.members().size());  // b hasn't given up on it yet
+  LateClock boot(clock, clock.t);  // and is back: the same node, started just now
+  Node again(0x10, 7, boot);
+  join(air, again, "a", 100);
+  run(clock, air, 4000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(b.core.isLeader());  // the next in line of those that kept running
+  TEST_ASSERT_FALSE(again.core.isLeader());
+  TEST_ASSERT_TRUE(b.id() == again.core.leader());
+  TEST_ASSERT_TRUE(b.id() == c.core.leader());
+  run(clock, air, 40000);  // and it stays that way once the restarted node has been up a while
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(b.core.isLeader());
+  // A cold start is as before: everyone has just started, and the lowest ID leads
+  FakeClock cold;
+  Air air2;
+  Node x(0x30, 7, cold), y(0x10, 7, cold);
+  join(air2, x, "x", 100);
+  join(air2, y, "y", 100);
+  run(cold, air2, 3000);
+  TEST_ASSERT_TRUE(y.core.isLeader());
+}
+
+// A member that hears nobody for a while leads itself, so its lights keep running. When it hears
+// the cluster again it follows the leader that had the cluster all along. It used to take the
+// lead from it: at once if it had the lower ID, or the second time it dropped out (its claim
+// was the newer one, and the newer claim won).
+static void test_a_member_that_drops_out_does_not_take_the_lead() {
+  FakeClock clock;
+  Air air;
+  Node a(0x20, 7, clock), b(0x10, 7, clock), c(0x30, 7, clock);
+  join(air, a, "a", 100);
+  run(clock, air, 2000);
+  join(air, b, "b", 100);  // b has the lowest ID, and follows: a leads already
+  join(air, c, "c", 100);
+  run(clock, air, 4000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  for (int round = 0; round < 3; round++) {
+    air.away.insert(&b);
+    run(clock, air, 9000);
+    TEST_ASSERT_TRUE(b.core.isLeader());  // of itself, alone
+    TEST_ASSERT_TRUE(a.core.isLeader());
+    TEST_ASSERT_TRUE(a.id() == c.core.leader());
+    air.away.erase(&b);
+    run(clock, air, 4000);
+    TEST_ASSERT_EQUAL(1, leaders(air));
+    TEST_ASSERT_TRUE(a.core.isLeader());
+    TEST_ASSERT_TRUE(a.id() == b.core.leader());
+    TEST_ASSERT_TRUE(a.id() == c.core.leader());
+  }
+  // The leader that drops out of a cluster of three: the other two elect one, and it keeps the
+  // lead when the old leader is heard again (that one led alone meanwhile)
+  air.away.insert(&a);
+  run(clock, air, 9000);
+  TEST_ASSERT_TRUE(b.core.isLeader());
+  TEST_ASSERT_TRUE(b.id() == c.core.leader());
+  air.away.erase(&a);
+  run(clock, air, 4000);
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(b.core.isLeader());
+  TEST_ASSERT_TRUE(b.id() == a.core.leader());
+}
+
+// Two nodes only: when the link between them drops both lead alone. The one that led before
+// still leads afterwards, however often it happens.
+static void test_two_nodes_the_leader_stays_the_leader() {
+  FakeClock clock;
+  Air air;
+  Node a(0x20, 7, clock), b(0x10, 7, clock);
+  join(air, a, "a", 100);
+  run(clock, air, 2000);
+  join(air, b, "b", 100);
+  run(clock, air, 4000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  for (int round = 0; round < 3; round++) {
+    air.away.insert(&b);
+    run(clock, air, 9000);
+    TEST_ASSERT_TRUE(a.core.isLeader());
+    TEST_ASSERT_TRUE(b.core.isLeader());
+    air.away.erase(&b);
+    run(clock, air, 4000);
+    TEST_ASSERT_EQUAL(1, leaders(air));
+    TEST_ASSERT_TRUE(a.core.isLeader());
+    TEST_ASSERT_TRUE(a.id() == b.core.leader());
+  }
+}
+
+// After an update from before 0.19.15 (each node had its own admin password, most of them none),
+// the first member to publish its settings replaced everyone's password with its own, a blank
+// one included. A password is now only removed when someone removed it.
+static void test_a_password_is_only_removed_on_purpose() {
+  NodeConfig has, none;
+  has.adminPass = "the-venue-password";
+  std::string err;
+  bool more = false;
+  // a member with none publishes: ours stays, and is to go out to the cluster
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(none), has, err, &more), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("the-venue-password", has.adminPass.c_str());
+  TEST_ASSERT_TRUE(more);
+  // the one with a password publishes: the other takes it
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(has), none, err, &more), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("the-venue-password", none.adminPass.c_str());
+  TEST_ASSERT_FALSE(more);
+  // removed on one member on purpose: removed on all
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"clearAdminPass\":true}", none, err), err.c_str());
+  TEST_ASSERT_TRUE(none.adminPass.empty());
+  TEST_ASSERT_TRUE(none.adminPassCleared);
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(none), has, err, &more), err.c_str());
+  TEST_ASSERT_TRUE(has.adminPass.empty());
+  TEST_ASSERT_TRUE(has.adminPassCleared);
+  TEST_ASSERT_FALSE(more);
+  // set again on one: set on all, and no longer marked removed
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"adminPass\":\"another-password\"}", has, err), err.c_str());
+  TEST_ASSERT_FALSE(has.adminPassCleared);
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(has), none, err, &more), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("another-password", none.adminPass.c_str());
+  TEST_ASSERT_FALSE(none.adminPassCleared);
+  // the mark is kept with the settings (a backup, a restart)
+  NodeConfig cleared, back;
+  cleared.adminPassCleared = true;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(cleared, true), back, err), err.c_str());
+  TEST_ASSERT_TRUE(back.adminPassCleared);
+  // a different password from another member is taken as before: the cluster has one
+  NodeConfig other;
+  other.adminPass = "a-different-one";
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(other), has, err, &more), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("a-different-one", has.adminPass.c_str());
+}
+
 static void test_show_state_more_than_fits() {
   ShowState s;
   for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
@@ -1048,6 +1195,10 @@ int main() {
   RUN_TEST(test_refused_version_is_not_claimed_and_is_asked_for_again_later);
   RUN_TEST(test_version_too_big_for_memory_is_refused);
   RUN_TEST(test_room_to_apply);
+  RUN_TEST(test_a_leader_that_restarts_does_not_get_the_lead_back);
+  RUN_TEST(test_a_member_that_drops_out_does_not_take_the_lead);
+  RUN_TEST(test_two_nodes_the_leader_stays_the_leader);
+  RUN_TEST(test_a_password_is_only_removed_on_purpose);
   RUN_TEST(test_show_state_more_than_fits);
   RUN_TEST(test_fullest_hello_fits_its_frame);
   return UNITY_END();

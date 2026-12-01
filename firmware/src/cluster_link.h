@@ -28,6 +28,9 @@ struct Hooks {
   // Another member's settings and show were applied over ours: rebuild, save. `inputs` = the
   // network inputs changed (universe, sACN, Art-Net, OSC), so the listeners must restart.
   std::function<void(bool inputs)> applied;
+  // The settings and the show are on the flash as they are in memory (nothing waiting to be
+  // saved). The cluster version is only stored once they are: see g_versionDue.
+  std::function<bool()> dataSaved;
   // Our Sidus address moved (another member had it): rebuild, save
   std::function<void()> sidusMoved;
   // Release 2: the show runs on the leader

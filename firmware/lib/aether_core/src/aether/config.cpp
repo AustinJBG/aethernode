@@ -169,6 +169,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     d["wifiPass"] = c.wifiPass;
     d["apPass"] = c.apPass;
     d["adminPass"] = c.adminPass;
+    if (c.adminPassCleared) d["adminPassCleared"] = true;
     d["apiToken"] = c.apiToken;
     if (c.hasMeshKey) d["meshKey"] = hexKey(c.meshKey);
   } else {
@@ -357,11 +358,12 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!s.empty()) n.apPass = s;
   s.clear();
   if (!readField<const char *>(o, "adminPass", s, err)) return false;
-  if (!s.empty()) n.adminPass = s;
+  if (!s.empty()) n.adminPass = s, n.adminPassCleared = false;
+  if (o["adminPassCleared"].is<bool>()) n.adminPassCleared = o["adminPassCleared"].as<bool>() && n.adminPass.empty();
   s.clear();
   if (!readField<const char *>(o, "apiToken", s, err)) return false;
   if (!s.empty()) n.apiToken = s;
-  if (o["clearAdminPass"].is<bool>() && o["clearAdminPass"].as<bool>()) n.adminPass.clear();
+  if (o["clearAdminPass"].is<bool>() && o["clearAdminPass"].as<bool>()) n.adminPass.clear(), n.adminPassCleared = true;
   s.clear();
   if (!readField<const char *>(o, "meshKey", s, err)) return false;
   if (!s.empty()) {
@@ -531,7 +533,20 @@ bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string
   }
   // The cluster's one login is taken as it is, "no password" included (applyConfigJson leaves a
   // secret alone when it's blank). A sender from before 0.19.15 doesn't send it: ours stays.
-  if (d["adminPass"].is<const char *>()) n.adminPass = d["adminPass"].as<const char *>();
+  bool keptOurs = false;
+  if (d["adminPass"].is<const char *>()) {
+    const std::string theirs = d["adminPass"].as<const char *>();
+    const bool cleared = d["adminPassCleared"].is<bool>() && d["adminPassCleared"].as<bool>();
+    if (theirs.empty() && !cleared && !cfg.adminPass.empty()) {
+      // They have none and nobody removed one: ours stays, and goes out to the cluster
+      n.adminPass = cfg.adminPass;
+      n.adminPassCleared = false;
+      keptOurs = true;
+    } else {
+      n.adminPass = theirs;
+      n.adminPassCleared = theirs.empty() && cleared;
+    }
+  }
   if (more) {
     *more = false;
     for (uint8_t a : n.sidusUsed) {
@@ -539,6 +554,7 @@ bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string
       for (JsonVariantConst v : d["sidusUsed"].as<JsonArrayConst>()) theirs = theirs || v.as<long>() == a;
       if (!theirs) *more = true;
     }
+    if (keptOurs) *more = true;
   }
   cfg = n;
   return true;

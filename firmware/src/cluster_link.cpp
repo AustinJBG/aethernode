@@ -1,6 +1,7 @@
 #include "cluster_link.h"
 
 #include "aether/by_light.h"
+#include "aether/version.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -488,13 +489,25 @@ std::string buildBlob() {
   return out;
 }
 
+// The firmware that wrote the stored hash (see begin())
+uint32_t fwMark() { return cluster::hash(std::string(AETHER_FW_LABEL)); }
+
 void saveVersion() {
   if (!g_prefsOpen) return;
   const cluster::Version &v = g_core->version();
   g_prefs.putUInt("vc", v.counter);
   g_prefs.putULong64("vo", v.origin);
   g_prefs.putUInt("vh", g_lastHash);
+  g_prefs.putUInt("vw", fwMark());
 }
+
+// The version number and hash describe the settings and show this node holds, so they go to the
+// flash only once those are there. They used to be stored at once, up to seconds (or a whole
+// burst of edits) before the show was: a node that lost power in between came back with the old
+// show under the new number, saw that it differed from the hash, and sent the old show to the
+// whole cluster as the newest. Stored late, the same node comes back behind the others and takes
+// theirs.
+bool g_versionDue = false;
 
 void saveCounter() {
   if (!g_prefsOpen) return;
@@ -558,7 +571,7 @@ void applyReceived(const cluster::Version &v, std::string &blob) {
         g_lastHash = cluster::hash(ours);
         g_core->setShared(v, std::move(ours));
       }
-      saveVersion();
+      g_versionDue = true;
       return;
     }
     std::string().swap(blob);
@@ -741,9 +754,19 @@ void begin(const Hooks &h) {
   cluster::Version v;
   g_lastHash = cluster::hash(blob);
   if (g_prefsOpen && g_prefs.isKey("vh")) {
-    g_lastHash = g_prefs.getUInt("vh", 0);
     v.counter = g_prefs.getUInt("vc", 0);
     v.origin = g_prefs.getULong64("vo", 0);
+    if (g_prefs.getUInt("vw", 0) == fwMark()) {
+      g_lastHash = g_prefs.getUInt("vh", 0);
+    } else {
+      // The first start of another firmware version. The same settings and show can come out as
+      // different text (a new field, one that moved from each node's own to the cluster's), and
+      // that is not a change anybody made: it isn't published as one. It used to be, so as a
+      // cluster was updated every node in turn sent its own copy out as the newest, and the last
+      // one's settings, admin password included, replaced everyone's.
+      g_prefs.putUInt("vh", g_lastHash);
+      g_prefs.putUInt("vw", fwMark());
+    }
   }
   g_core->setShared(v, blob);
   g_lastCheckMs = h.clock->millis();
@@ -850,8 +873,16 @@ void loop() {
     keepChannel(finder.channel(), "the cluster was found on it");
     addEvent(1, "This node found the cluster on Wi-Fi channel " + std::to_string(finder.channel()) + " and moved its link there");
     finder.found();
+    startSettling(now);  // members are here: listen for their leader before running anything
   }
-  if (const uint8_t go = finder.step(now, !onWifi && !apUp, heard, g_h.cfg->clusterChannel)) esp_wifi_set_channel(go, WIFI_SECOND_CHAN_NONE);
+  if (const uint8_t go = finder.step(now, !onWifi && !apUp, heard, g_h.cfg->clusterChannel)) {
+    esp_wifi_set_channel(go, WIFI_SECOND_CHAN_NONE);
+    // Looking for the others is not the cluster moving: the node goes on running its lights
+    // while it looks. (Every hop used to count as a channel change and start the listening
+    // period again, so a wired node on its own stopped driving its lights and refused control
+    // for about 26 s in every 77.)
+    g_settleChannel = go;
+  }
   if (now - lastChan >= 5000) {
     lastChan = now;
     if (WiFi.getMode() == WIFI_AP) WiFi.mode(WIFI_AP_STA);
@@ -879,7 +910,7 @@ void loop() {
         g_rebuild = false;
         g_lastHash = cluster::hash(mine);
         g_core->setShared(g_core->version(), std::move(mine));
-        saveVersion();
+        g_versionDue = true;
       }
     } else if (!g_core->behind()) {
       const std::string mine = buildBlob();
@@ -889,10 +920,14 @@ void loop() {
           g_more = false;
           g_lastHash = h;
           g_core->localChange(mine);
-          saveVersion();
+          g_versionDue = true;
         }
       }
     }
+  }
+  if (g_versionDue && (!g_h.dataSaved || g_h.dataSaved())) {
+    g_versionDue = false;
+    saveVersion();
   }
   if (g_core->sidusClash()) moveSidusAddress();
   healthLoop(now);

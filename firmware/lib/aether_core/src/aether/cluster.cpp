@@ -79,6 +79,8 @@ void Core::setActive(bool on) {
   passesLeft_ = 0;
   lastHelloMs_ = 0;
   leading_ = false;  // a node that has just joined listens for a leader first
+  alone_ = false;
+  notAloneSinceMs_ = 0;
   activeSinceMs_ = clock_.millis();
 }
 
@@ -209,7 +211,7 @@ void Core::sendHello() {
   }
   if (!legacy_) {
     b[n++] = kLeadMark;
-    b[n++] = leading_ ? 1 : 0;
+    b[n++] = static_cast<uint8_t>((leading_ ? 1 : 0) | (alone_ ? 2 : 0));
     put32(b + n, term_);
     n += 4;
   }
@@ -547,7 +549,9 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
     }
     m->ext = n == at + kLeadBytes && b[at] == kLeadMark;
     m->lead = m->ext && (b[at + 1] & 1);
+    m->alone = m->ext && (b[at + 1] & 2);
     m->term = m->ext ? get32(b + at + 2) : 0;
+    topTerm_ = std::max(topTerm_, m->term);
   }
   m->rssi = rssi;
   m->lastSeenMs = clock_.millis();
@@ -663,10 +667,22 @@ void Core::tick() {
 }
 
 namespace {
-// Of two nodes that both say they lead, a is the one to follow
-bool outranks(uint8_t pa, uint32_t ta, uint64_t ia, uint8_t pb, uint32_t tb, uint64_t ib) {
+// Of two nodes that both say they lead, a is the one to follow: the lowest priority number; then
+// one that leads with members over one that leads alone (a node that was cut off); then the one
+// that has led longest (the lower term). The newer claim used to win: a member that dropped out
+// twice came back with a higher term and took the lead, and the show, from the running leader.
+bool outranks(uint8_t pa, bool aloneA, uint32_t ta, uint64_t ia, uint8_t pb, bool aloneB, uint32_t tb, uint64_t ib) {
   if (pa != pb) return pa < pb;
-  if (ta != tb) return ta > tb;
+  if (aloneA != aloneB) return !aloneA;
+  if (ta != tb) return ta < tb;
+  return ia < ib;
+}
+// When nobody leads, a goes before b: the lowest priority number; then a node that has been
+// running over one that has just started (kFreshS); then the lowest ID
+bool ahead(uint8_t pa, uint32_t upA, uint64_t ia, uint8_t pb, uint32_t upB, uint64_t ib) {
+  if (pa != pb) return pa < pb;
+  const bool fa = upA < kFreshS, fb = upB < kFreshS;
+  if (fa != fb) return !fa;
   return ia < ib;
 }
 }  // namespace
@@ -700,16 +716,18 @@ uint64_t Core::legacyLeader() const {
 uint64_t Core::leader() const {
   if (anyLegacy()) return legacyLeader();
   // Whoever says it leads and nobody outranks
-  bool have = leading_;
+  bool have = leading_, ba = alone_;
   uint8_t bp = self_.priority;
   uint32_t bt = term_;
   uint64_t bi = self_.id;
   for (const Member &m : members_)
-    if (m.lead && (!have || outranks(m.priority, m.term, m.id, bp, bt, bi))) have = true, bp = m.priority, bt = m.term, bi = m.id;
+    if (m.lead && (!have || outranks(m.priority, m.alone, m.term, m.id, bp, ba, bt, bi)))
+      have = true, bp = m.priority, ba = m.alone, bt = m.term, bi = m.id;
   if (have) return bi;
   // Nobody yet (a cluster that has just started, or whose leader has just gone): who's first in line
+  uint32_t bu = clock_.millis() / 1000;
   for (const Member &m : members_)
-    if (m.priority < bp || (m.priority == bp && m.id < bi)) bp = m.priority, bi = m.id;
+    if (ahead(m.priority, m.uptimeS, m.id, bp, bu, bi)) bp = m.priority, bu = m.uptimeS, bi = m.id;
   return bi;
 }
 
@@ -731,30 +749,44 @@ void Core::elect(uint32_t now) {
     leading_ = lead;
     return;
   }
-  uint32_t top = term_;
+  uint32_t top = std::max(term_, topTerm_);
   const Member *c = nullptr;  // the member to follow, of those that say they lead
   for (const Member &m : members_) {
     top = std::max(top, m.term);
-    if (m.lead && (!c || outranks(m.priority, m.term, m.id, c->priority, c->term, c->id))) c = &m;
+    if (m.lead && (!c || outranks(m.priority, m.alone, m.term, m.id, c->priority, c->alone, c->term, c->id))) c = &m;
   }
   if (leading_) {
-    if (c && outranks(c->priority, c->term, c->id, self_.priority, term_, self_.id)) {
+    if (c && outranks(c->priority, c->alone, c->term, c->id, self_.priority, alone_, term_, self_.id)) {
       leading_ = false;  // two led (they couldn't hear each other for a while, say): this one follows
+      alone_ = false;
       lastHelloMs_ = 0;
+      return;
+    }
+    if (members_.empty()) {
+      alone_ = true;  // nobody hears us, as far as we can tell
+      notAloneSinceMs_ = 0;
+    } else if (alone_) {
+      // Heard again. Once no other node says it leads (it has followed us), this lead is an ordinary one
+      if (c) notAloneSinceMs_ = 0;
+      else if (!notAloneSinceMs_) notAloneSinceMs_ = now ? now : 1;
+      else if (now - notAloneSinceMs_ >= claimAfterMs_) alone_ = false, lastHelloMs_ = 0;
     }
     return;
   }
+  alone_ = false;
   bool take = false;
   if (c) {
     take = self_.priority < c->priority;  // the lowest priority number always leads
   } else if (now - activeSinceMs_ >= claimAfterMs_) {
     take = true;  // nobody leads: the first in line does
     for (const Member &m : members_)
-      if (m.priority < self_.priority || (m.priority == self_.priority && m.id < self_.id)) take = false;
+      if (ahead(m.priority, m.uptimeS, m.id, self_.priority, now / 1000, self_.id)) take = false;
   }
   if (take) {
     term_ = top + 1;
     leading_ = true;
+    alone_ = members_.empty();
+    notAloneSinceMs_ = 0;
     lastHelloMs_ = 0;  // say so now
   }
 }

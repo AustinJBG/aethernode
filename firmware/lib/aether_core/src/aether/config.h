@@ -88,6 +88,11 @@ struct NodeConfig {
   bool otaAutoCheck = false;
   // Security
   std::string adminPass;  // empty = no login needed for changes
+  // The password was removed on purpose (Setup > Security > Remove). Shared with the cluster: a
+  // member with no password that publishes its settings doesn't take away the others', unless
+  // this says someone meant it. (After an update from before 0.19.15, where each node had its
+  // own, whichever node published last blanked everyone's.)
+  bool adminPassCleared = false;
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
   // Lights
   bool hasMeshKey = false;
