@@ -613,6 +613,11 @@ uint8_t freeLightId(const NodeConfig &cfg) {
   return 0;
 }
 
+bool handsOverNode(const NodeConfig &a, const NodeConfig &b) {
+  return a.adminPass != b.adminPass || a.apiToken != b.apiToken || a.apPass != b.apPass || a.clusterName != b.clusterName ||
+         memcmp(a.clusterKey, b.clusterKey, sizeof(a.clusterKey)) != 0 || a.clusterChannel != b.clusterChannel || a.otaFeed != b.otaFeed;
+}
+
 uint16_t freshSidusAddr(const NodeConfig &cfg, const std::vector<uint16_t> &inUse) {
   for (uint16_t a = 1; a <= 0xFF; a++) {
     bool taken = a == cfg.sidusAddr;

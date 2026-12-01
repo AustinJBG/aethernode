@@ -20,21 +20,53 @@ enum class Ws { More, Bad, Ready };
 Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key);
 
 // ---- HTTP requests ---------------------------------------------------------------------------------
-// The server reads a request in one go, waiting (up to 5 s a gap) for whatever hasn't arrived. So
-// a request is only handed to it once it's all there: the header, and a body small enough to sit
-// in the socket's buffer. A page that goes away mid-request is dropped instead of waited for.
-constexpr size_t kPeek = 1024;          // how much of the start web.cpp looks at
+// The server reads a request in one go, waiting for whatever hasn't arrived: up to 5 s a gap for
+// a body, with no limit at all inside a form upload, and all of it before any login is checked.
+// So nothing is handed to it that could make it wait:
+//   - a request is handed over once it has all arrived: its header, and a body small enough to
+//     sit in the socket's buffer. One that hasn't after kRequestMs is dropped.
+//   - a body too big for that is only read for the few routes that take one (the show, the
+//     settings, a restore), and only from someone allowed to use that route
+//   - a form upload is only read at the firmware route, from someone allowed to update, and that
+//     route takes nothing else (handed anything else, the server called the upload code with no
+//     upload: a crash, from one request with no login)
+//   - anything the gate can't judge is refused: a header that doesn't fit in what it can see, a
+//     length that isn't a number, a header given twice (the server takes the last one)
+// The header has to arrive in one piece (one network packet, at most kPeek bytes: a browser's is
+// about 600): the gate can only look at the first.
+constexpr size_t kPeek = 1436;          // how much of the start web.cpp looks at (one packet)
 constexpr size_t kWindow = 4096;        // a request up to this size is waited for in full
 constexpr uint32_t kRequestMs = 2000;   // how long, from its first bytes
 
+// What the start of a request says
+struct Head {
+  bool complete = false;  // its blank line has arrived (CR LF CR LF, which the server's parser needs)
+  bool bad = false;       // can't be judged: no request line, a length that isn't digits, a header given twice
+  size_t headLen = 0;     // up to and including the blank line
+  std::string method, path, query;  // path without the "?..." part
+  bool hasLength = false;
+  unsigned long length = 0;  // Content-Length
+  bool form = false;         // a multipart form (an upload)
+  std::string authorization, origin, host;
+};
+Head readHead(const char *peek, size_t n);
+
+// What this request may bring: web.cpp decides from its path and who sent it
+struct Limits {
+  bool form = false;      // may send a form upload
+  bool formOnly = false;  // the route takes a form upload and nothing else
+  size_t maxBody = 0;     // a body bigger than the window may be this long (0: none)
+  int denied = 0;         // the status to answer with when it brings one it may not (0: 415 or 413)
+};
+
 enum class Gate {
-  Parse,     // complete, or too big to wait for here (uploads, a large show): the server reads it
+  Parse,     // complete, or a large body or upload from someone allowed to send it: the server reads it
   WaitHead,  // the header hasn't all arrived
   WaitBody,  // the header says a body is coming and it hasn't all arrived
+  Refuse,    // answered with `status` and closed
 };
-// `peek`: the first `n` bytes waiting on the connection (at most kPeek); `available`: how many
-// bytes are waiting in all.
-Gate requestGate(const char *peek, size_t n, size_t available, size_t window = kWindow);
+// `n`: how many bytes the head was read from (at most kPeek); `available`: how many are waiting in all
+Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, int &status, size_t window = kWindow);
 
 }  // namespace web_guard
 }  // namespace aether

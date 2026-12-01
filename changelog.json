@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.20",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "One request with no login could crash a node",
+          "detail": "A request to the firmware address that wasn't a proper firmware upload (a typing slip with curl is enough, or a page on another site sending it through your browser) made the node read an upload that didn't exist, crash and restart. It needed no login, and repeating it kept a node down. Those requests are now refused before the node reads them. This had been there since before 0.19.11."
+        },
+        {
+          "type": "fixed",
+          "title": "A request with no login can no longer stall the lights",
+          "detail": "0.19.12 stopped a half-sent request from freezing the node, but three ways were left, none needing a login: a form upload sent to any address but the firmware one (the node read it for ever, until its watchdog restarted it), a request that claimed a large body and sent nothing, and a request whose header arrived slowly. A form upload is now only read at the firmware address, from someone allowed to update. A large request is only read for the show, the settings and a restore, from someone allowed to change them. A header that hasn't arrived whole within 2 seconds, or is too long to check, is dropped or refused. One limit to know: a request's header must arrive in one piece of at most 1.4 KB, which every browser and Companion do."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with no admin password can no longer be taken over from the network",
+          "detail": "On a node with no admin password, firmware, backups, resets, the cluster and the token were locked unless you were on the node's own access point, but the settings request was not: anyone on the network could set the first password and then do all of those, or move the node into a cluster of their own. The first admin password, the API token, the access-point password, the cluster and the update feed are now only taken over the node's own access point (or arrive with its cluster) until a password is set. Setting up a new node is otherwise unchanged; set its password while you're on its access point."
+        }
+      ]
+    },
+    {
       "version": "0.19.19",
       "stage": "InDev",
       "date": "2026-11-30",

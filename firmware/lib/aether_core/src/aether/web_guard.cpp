@@ -57,22 +57,84 @@ Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key) {
   return Ws::Ready;
 }
 
-Gate requestGate(const char *peek, size_t n, size_t available, size_t window) {
-  size_t len = 0;
-  const size_t end = headerEnd(peek, n, len);
-  if (end == std::string::npos) {
-    // More header than can be seen from here: the server reads it as it always did
-    return n >= kPeek - 24 ? Gate::Parse : Gate::WaitHead;
+namespace {
+
+// How many lines of the header block p[0..n) start with `name` (lower case, with its colon)
+int headerCount(const char *p, size_t n, const char *name) {
+  const size_t nl = strlen(name);
+  int count = 0;
+  size_t line = 0;
+  while (line < n) {
+    size_t end = line;
+    while (end < n && p[end] != '\n') end++;
+    if (end - line >= nl) {
+      bool same = true;
+      for (size_t k = 0; k < nl && same; k++) same = tolower(static_cast<unsigned char>(p[line + k])) == name[k];
+      if (same) count++;
+    }
+    line = end + 1;
   }
-  const size_t headLen = end + len;
-  if (!headerValue(peek, end, "transfer-encoding:").empty()) return Gate::Parse;
-  const std::string cl = headerValue(peek, end, "content-length:");
-  if (cl.empty()) return Gate::Parse;
-  char *stop = nullptr;
-  const unsigned long body = strtoul(cl.c_str(), &stop, 10);
-  if (stop == cl.c_str() || body == 0) return Gate::Parse;
-  if (body > window || headLen + body > window) return Gate::Parse;
-  return available >= headLen + body ? Gate::Parse : Gate::WaitBody;
+  return count;
+}
+
+}  // namespace
+
+Head readHead(const char *p, size_t n) {
+  Head h;
+  size_t end = std::string::npos;
+  for (size_t i = 0; i + 3 < n && end == std::string::npos; i++)
+    if (p[i] == '\r' && p[i + 1] == '\n' && p[i + 2] == '\r' && p[i + 3] == '\n') end = i;
+  if (end == std::string::npos) return h;
+  h.complete = true;
+  h.headLen = end + 4;
+  size_t le = 0;
+  while (le < end && p[le] != '\r' && p[le] != '\n') le++;
+  const std::string line(p, le);
+  const size_t s1 = line.find(' '), s2 = s1 == std::string::npos ? s1 : line.find(' ', s1 + 1);
+  if (s1 == std::string::npos || s2 == std::string::npos || s1 == 0 || s2 == s1 + 1) return h.bad = true, h;
+  h.method = line.substr(0, s1);
+  const std::string target = line.substr(s1 + 1, s2 - s1 - 1);
+  const size_t q = target.find('?');
+  h.path = target.substr(0, q);
+  if (q != std::string::npos) h.query = target.substr(q + 1);
+  // The server takes the last of a header given twice: one that says "small" first and "huge"
+  // (or "a form") second would get past a gate that read the first
+  if (headerCount(p, end, "content-length:") > 1 || headerCount(p, end, "content-type:") > 1 ||
+      headerCount(p, end, "transfer-encoding:") > 1)
+    return h.bad = true, h;
+  const std::string cl = headerValue(p, end, "content-length:");
+  if (!cl.empty()) {
+    for (char c : cl)
+      if (c < '0' || c > '9') return h.bad = true, h;
+    h.hasLength = true;
+    h.length = cl.size() > 9 ? 999999999ul : strtoul(cl.c_str(), nullptr, 10);  // (more than any body there is)
+  }
+  std::string ct = headerValue(p, end, "content-type:");
+  for (char &c : ct) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  h.form = ct.compare(0, 10, "multipart/") == 0;
+  h.authorization = headerValue(p, end, "authorization:");
+  h.origin = headerValue(p, end, "origin:");
+  h.host = headerValue(p, end, "host:");
+  return h;
+}
+
+Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, int &status, size_t window) {
+  status = 0;
+  if (!h.complete) {
+    // More header than can be seen from here: the server would read it for as long as it kept coming
+    if (n >= kPeek - 24) return status = 431, Gate::Refuse;
+    return Gate::WaitHead;
+  }
+  if (h.bad) return status = 400, Gate::Refuse;
+  if (h.form) {
+    if (!lim.form) return status = lim.denied ? lim.denied : 415, Gate::Refuse;
+    return Gate::Parse;  // the firmware, from someone allowed to send it: read as it comes (web.cpp cuts off one that stalls)
+  }
+  if (lim.formOnly) return status = 415, Gate::Refuse;
+  if (!h.hasLength || h.length == 0) return Gate::Parse;
+  if (h.headLen + h.length <= window) return available >= h.headLen + h.length ? Gate::Parse : Gate::WaitBody;
+  if (h.length > lim.maxBody) return status = lim.denied ? lim.denied : 413, Gate::Refuse;
+  return Gate::Parse;
 }
 
 }  // namespace web_guard

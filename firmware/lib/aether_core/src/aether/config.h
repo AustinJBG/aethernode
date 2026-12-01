@@ -167,6 +167,12 @@ uint8_t freeLightId(const NodeConfig &cfg);
 // Unicast address for the next Aputure light: above every light's elements, from 0x0100 up (the
 // addresses below are for the nodes themselves). 0 if the mesh is full.
 uint16_t nextSidusAddress(const NodeConfig &cfg);
+// True if going from `a` to `b` changes a setting that hands the node to whoever sets it: the
+// admin password, the API token, the access-point password, the cluster it's in, or where its
+// updates come from. On a node with no admin password these are only taken over its own access
+// point (web.cpp): from the network anyone could set the password first and own the node.
+bool handsOverNode(const NodeConfig &a, const NodeConfig &b);
+
 // An address for a node itself (1-255) that nothing has sent from: not this node's present one,
 // not in sidusUsed, not a light's, not one in `inUse` (the members heard now). 0 if none is left.
 uint16_t freshSidusAddr(const NodeConfig &cfg, const std::vector<uint16_t> &inUse);

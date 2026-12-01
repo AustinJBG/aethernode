@@ -50,8 +50,10 @@ curl.exe -u admin:<admin-password> -F firmware=@aethernode-0.17.0-esp32dev-ota.b
 ```
 
 The node must have an admin password for this (section 5): with none set, firmware is only taken
-over the node's own access point (`http://192.168.4.1/api/update`, no `-u`). An upload the node
-won't take is cut off, so curl reports a reset connection, not an error message.
+over the node's own access point (`http://192.168.4.1/api/update`, no `-u`). The file has to be
+sent as a form (`-F`, as above): the node refuses anything else at that address, and refuses an
+upload from someone not logged in before reading it, so curl may report the refusal or a reset
+connection.
 
 Add `-u admin:<password>` once the node has an admin password. A file built for the other board
 is the wrong one: pick the file for the node's board.
@@ -106,8 +108,9 @@ four blank to go back to automatic. If the node can't be reached afterwards, the
 wrong for that network: hold **BOOT** for 10 seconds to clear the network settings, or on a wired
 node switch it off and on, after which its own access point stays up for 3 minutes.
 
-Set an **admin password** under **Security** before the node goes on a shared network. Without
-one, anyone on the network can change its settings.
+Set an **admin password** under **Security** now, while you're on the node's access point, before
+it goes on a shared network. Without one, anyone on the network can change its settings, and the
+first password can only be set over the node's own access point (section 5).
 
 The WT32-ETH01 build joins a wired network on its own (DHCP, or the fixed address above): plug in
 Ethernet and find it at http://aethernode-xxxx.local. Once the cable has an address the node's own
@@ -339,8 +342,13 @@ set either on one member and every member has it, and a node that joins takes th
 
 **A node with no admin password** (every new node) runs the show and can be set up from anywhere on
 the network, but firmware, backup, restore, factory reset, cluster changes and the token are
-locked unless you're connected to the node's own access point. The page shows **No admin
-password** until you set one. Set it before the node goes on a network other people use.
+locked unless you're connected to the node's own access point. So are the settings that would
+hand the node to someone else: the admin password itself, the access-point password and the
+update feed. The page shows **No admin password** until you set one. Set it while you're on the
+node's access point during first setup, before the node goes on a network other people use. If it
+is already on the Wi-Fi with no password, hold **BOOT** for 3 seconds to start its access point,
+join that, and set the password under **Setup > Security**. A node that joins a cluster or is
+adopted takes the cluster's password and needs none of this.
 
 Requests from a web page on another site are refused whatever the login (a page you happen to have
 open can't drive the node through your browser). Companion, scripts and the node's own pages are

@@ -146,6 +146,45 @@ static void test_adoptable() {
   TEST_ASSERT_TRUE(adoptable(c, false, false));
 }
 
+// On a node with no admin password, anyone on the network could set the first one through the
+// settings request, and so own the node: its firmware, its keys, its cluster. The settings that
+// hand a node over are named here, and web.cpp only takes them from the network once a password
+// is set.
+static void test_settings_that_hand_the_node_over() {
+  NodeConfig a;
+  NodeConfig b = a;
+  TEST_ASSERT_FALSE(handsOverNode(a, b));
+  b.name = "booth";
+  b.universe = 3;
+  b.wifiSsid = "venue";
+  b.tz = "PST8PDT";
+  b.sendMs = 80;
+  TEST_ASSERT_FALSE(handsOverNode(a, b));  // setting a node up is still open
+  b = a, b.adminPass = "x";
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.apiToken = "t";
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.apPass = "another-one";
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.clusterName = "theirs";
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.clusterKey[15] = 1;
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.clusterChannel = static_cast<uint8_t>(a.clusterChannel + 1);
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  b = a, b.otaFeed = "https://elsewhere.example/latest.json";
+  TEST_ASSERT_TRUE(handsOverNode(a, b));
+  // and what that means for a request: locked from the network, allowed on the node's own access point
+  access::Who lan;
+  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, lan) == access::Verdict::Locked);
+  access::Who ap;
+  ap.ownAp = true;
+  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, ap) == access::Verdict::Allow);
+  access::Who admin;
+  admin.passwordSet = admin.adminOk = true;
+  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, admin) == access::Verdict::Allow);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_no_password);
@@ -155,5 +194,6 @@ int main() {
   RUN_TEST(test_text_from_the_network);
   RUN_TEST(test_random_ap_password);
   RUN_TEST(test_adoptable);
+  RUN_TEST(test_settings_that_hand_the_node_over);
   return UNITY_END();
 }

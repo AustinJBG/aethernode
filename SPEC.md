@@ -140,7 +140,7 @@ The node runs on the production network when there is one, and on a single cable
 **Security**
 
 - Admin password on the web app and API, with an optional read-only status view without login. An API token for Companion.
-- OTA updates need the admin password (the API token isn't enough), and on a node with no password are only taken over its own access point; the same goes for backup, restore, factory reset, cluster changes and the token. A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
+- OTA updates need the admin password (the API token isn't enough), and on a node with no password are only taken over its own access point; the same goes for backup, restore, factory reset, cluster changes, the token, and the first admin password itself (with the access-point password and the update feed). A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
 - The own-AP network uses WPA2 with a configurable password.
 - sACN and Art-Net have no authentication, which is why they stay on the production VLAN.
 

@@ -69,12 +69,30 @@ static void test_ws_bad_requests() {
 
 // ---- HTTP requests ---------------------------------------------------------------------------------
 
-static Gate gate(const std::string &seen, size_t available) { return requestGate(seen.data(), seen.size(), available); }
+// What the gate says to the bytes seen so far, for a sender allowed `lim`
+static Gate gate(const std::string &seen, size_t available, const Limits &lim = Limits(), int *st = nullptr) {
+  int status = 0;
+  const Head h = readHead(seen.data(), seen.size());
+  const Gate g = requestGate(h, seen.size(), available, lim, status);
+  if (st) *st = status;
+  return g;
+}
+static Limits mayUpload() {
+  Limits l;
+  l.form = l.formOnly = true;
+  return l;
+}
+static Limits maySendBig(size_t max) {
+  Limits l;
+  l.maxBody = max;
+  return l;
+}
 
 static void test_gate_get_is_parsed_once_its_header_is_in() {
   const std::string get = "GET /api/status HTTP/1.1\r\nHost: node\r\n\r\n";
   TEST_ASSERT_TRUE(gate(get, get.size()) == Gate::Parse);
   TEST_ASSERT_TRUE(gate(get.substr(0, 20), 20) == Gate::WaitHead);  // the rest is still coming
+  TEST_ASSERT_TRUE(gate(get.substr(0, get.size() - 1), get.size() - 1) == Gate::WaitHead);
 }
 
 // The case that froze shows: the header arrived, the body didn't (the tablet went out of range).
@@ -87,6 +105,9 @@ static void test_gate_waits_for_a_small_body() {
   // Lower-case header name, as some clients send it
   const std::string lower = "POST /api/master HTTP/1.1\r\ncontent-length: 13\r\n\r\n";
   TEST_ASSERT_TRUE(gate(lower, lower.size()) == Gate::WaitBody);
+  // Just inside the window: still waited for
+  const std::string fits = "POST /api/show HTTP/1.1\r\nContent-Length: 4000\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(fits, fits.size()) == Gate::WaitBody);
 }
 
 static void test_gate_post_with_no_body_is_parsed() {
@@ -96,27 +117,105 @@ static void test_gate_post_with_no_body_is_parsed() {
   TEST_ASSERT_TRUE(gate(b, b.size()) == Gate::Parse);
 }
 
-// Bodies that can't sit in the socket's buffer (a firmware upload, a big show) and headers longer
-// than the part looked at go to the server as before: waiting here would never end
-static void test_gate_big_requests_go_straight_to_the_server() {
+// One request with no login crashed the node: a POST to the firmware route that isn't a form
+// upload makes the server call the upload code with no upload behind it. And a form sent to any
+// other route put the server's form reader in a loop that never ends. A form is now only read at
+// the firmware route, from someone allowed to update, and that route takes nothing else.
+static void test_gate_form_upload_only_where_it_is_allowed() {
+  int st = 0;
   const std::string upload = "POST /api/update HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 1671104\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(upload, upload.size()) == Gate::Parse);
-  const std::string chunked = "POST /api/show HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(chunked, chunked.size()) == Gate::Parse);
-  const std::string longHead = "GET / HTTP/1.1\r\nCookie: " + std::string(kPeek, 'c');
-  TEST_ASSERT_TRUE(requestGate(longHead.data(), kPeek, 3000) == Gate::Parse);
-  // Just inside the window: waited for. Just outside: not.
-  const std::string fits = "POST /api/show HTTP/1.1\r\nContent-Length: 4000\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(fits, fits.size()) == Gate::WaitBody);
-  const std::string over = "POST /api/show HTTP/1.1\r\nContent-Length: 4090\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(over, over.size()) == Gate::Parse);
+  TEST_ASSERT_TRUE(gate(upload, upload.size(), mayUpload()) == Gate::Parse);
+  // not logged in: refused before any of it is read, with what web.cpp says the reason is
+  Limits notIn;
+  notIn.formOnly = true;
+  notIn.denied = 401;
+  TEST_ASSERT_TRUE(gate(upload, upload.size(), notIn, &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(401, st);
+  // the crash: no body at all, a plain body, a urlencoded one
+  const std::string bare = "POST /api/update HTTP/1.1\r\nHost: node\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(bare, bare.size(), mayUpload(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(415, st);
+  TEST_ASSERT_TRUE(gate(bare, bare.size(), notIn) == Gate::Refuse);
+  const std::string raw = "POST /api/update HTTP/1.1\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\n\r\nabcd";
+  TEST_ASSERT_TRUE(gate(raw, raw.size(), mayUpload()) == Gate::Refuse);
+  const std::string enc = "POST /api/update HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1";
+  TEST_ASSERT_TRUE(gate(enc, enc.size(), mayUpload()) == Gate::Refuse);
+  // the endless loop: a complete little form on a route that takes none (any route but the firmware's)
+  const std::string form = "POST /api/master HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: 5\r\n\r\n--b\r\n";
+  TEST_ASSERT_TRUE(gate(form, form.size(), Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(415, st);
+  const std::string shout = "POST /api/master HTTP/1.1\r\nCONTENT-TYPE: Multipart/Form-Data; boundary=b\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(shout, shout.size()) == Gate::Refuse);
+  // a preflight for the upload is an ordinary request
+  const std::string opt = "OPTIONS /api/update HTTP/1.1\r\nOrigin: http://10.0.0.5\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(opt, opt.size()) == Gate::Parse);
 }
 
-static void test_gate_nonsense_length_is_left_to_the_server() {
-  const std::string a = "POST /api/master HTTP/1.1\r\nContent-Length: abc\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(a, a.size()) == Gate::Parse);
-  const std::string b = "POST /api/master HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n";
-  TEST_ASSERT_TRUE(gate(b, b.size()) == Gate::Parse);
+// A body that can't sit in the socket's buffer is read by the server as it comes, 5 s a gap. That
+// is only done for the routes that take one, for someone allowed to use them; anyone else could
+// hold the node with "Content-Length: 5000" and nothing after it.
+static void test_gate_large_body_only_where_it_is_allowed() {
+  int st = 0;
+  const std::string claim = "POST /api/master HTTP/1.1\r\nContent-Length: 5000\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(claim, claim.size(), Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(413, st);
+  const std::string show = "POST /api/show?base=7 HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 30000\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(show, show.size(), maySendBig(131072)) == Gate::Parse);
+  Limits notIn;
+  notIn.denied = 401;
+  TEST_ASSERT_TRUE(gate(show, show.size(), notIn, &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(401, st);
+  TEST_ASSERT_TRUE(gate(show, show.size(), maySendBig(20000), &st) == Gate::Refuse);  // over that route's limit
+  TEST_ASSERT_EQUAL(413, st);
+  const std::string huge = "POST /api/show HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(huge, huge.size(), maySendBig(131072), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(413, st);
+}
+
+// What the gate can't judge is refused or left to time out, never handed to the server: it would
+// read a header for as long as bytes kept coming, and it believes the LAST of a header given twice.
+static void test_gate_refuses_what_it_cannot_judge() {
+  int st = 0;
+  const std::string longHead = "GET / HTTP/1.1\r\nCookie: " + std::string(kPeek, 'c');
+  TEST_ASSERT_TRUE(gate(longHead.substr(0, kPeek), 3000, Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(431, st);
+  // bare newlines: the server's parser would wait a second at a time for the returns
+  const std::string bareLf = "GET / HTTP/1.1\nHost: node\n\n";
+  TEST_ASSERT_TRUE(gate(bareLf, bareLf.size()) == Gate::WaitHead);
+  const std::string twoLengths = "POST /api/master HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 5000\r\n\r\nabcde";
+  TEST_ASSERT_TRUE(gate(twoLengths, twoLengths.size(), Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(400, st);
+  const std::string twoTypes = "POST /api/master HTTP/1.1\r\nContent-Type: application/json\r\ncontent-type: multipart/form-data; boundary=b\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(twoTypes, twoTypes.size()) == Gate::Refuse);
+  const std::string words = "POST /api/master HTTP/1.1\r\nContent-Length: abc\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(words, words.size(), Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(400, st);
+  const std::string signedLen = "POST /api/master HTTP/1.1\r\nContent-Length: -1\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(signedLen, signedLen.size()) == Gate::Refuse);
+  const std::string noLine = "NONSENSE\r\nHost: node\r\n\r\n";
+  TEST_ASSERT_TRUE(gate(noLine, noLine.size()) == Gate::Refuse);
+}
+
+static void test_head_is_read() {
+  const std::string r = "POST /api/show?base=12&x=1 HTTP/1.1\r\nHost: 10.0.0.7\r\nOrigin: http://10.0.0.7\r\nauthorization:  Basic abc=\r\n"
+                        "Content-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"scenes\":[]}";
+  const Head h = readHead(r.data(), r.size());
+  TEST_ASSERT_TRUE(h.complete);
+  TEST_ASSERT_FALSE(h.bad);
+  TEST_ASSERT_EQUAL_STRING("POST", h.method.c_str());
+  TEST_ASSERT_EQUAL_STRING("/api/show", h.path.c_str());
+  TEST_ASSERT_EQUAL_STRING("base=12&x=1", h.query.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.0.7", h.host.c_str());
+  TEST_ASSERT_EQUAL_STRING("http://10.0.0.7", h.origin.c_str());
+  TEST_ASSERT_EQUAL_STRING("Basic abc=", h.authorization.c_str());
+  TEST_ASSERT_TRUE(h.hasLength);
+  TEST_ASSERT_EQUAL(12, h.length);
+  TEST_ASSERT_FALSE(h.form);
+  TEST_ASSERT_EQUAL(r.size() - 13, h.headLen);
+  // a header only counts at the start of a line (the body, or another header's value, isn't one)
+  const std::string inValue = "GET / HTTP/1.1\r\nX-Note: Content-Length: 9000\r\n\r\n";
+  TEST_ASSERT_FALSE(readHead(inValue.data(), inValue.size()).hasLength);
+  TEST_ASSERT_FALSE(readHead(r.data(), 30).complete);
 }
 
 int main() {
@@ -129,7 +228,9 @@ int main() {
   RUN_TEST(test_gate_get_is_parsed_once_its_header_is_in);
   RUN_TEST(test_gate_waits_for_a_small_body);
   RUN_TEST(test_gate_post_with_no_body_is_parsed);
-  RUN_TEST(test_gate_big_requests_go_straight_to_the_server);
-  RUN_TEST(test_gate_nonsense_length_is_left_to_the_server);
+  RUN_TEST(test_gate_form_upload_only_where_it_is_allowed);
+  RUN_TEST(test_gate_large_body_only_where_it_is_allowed);
+  RUN_TEST(test_gate_refuses_what_it_cannot_judge);
+  RUN_TEST(test_head_is_read);
   return UNITY_END();
 }

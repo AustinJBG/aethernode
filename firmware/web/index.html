@@ -328,7 +328,11 @@ let cfg=null,show=null,st=null,lastEdit=0,lastPost=0,cuesDirty=false,mode=localS
 let sel=new Set(JSON.parse(localStorage.sel||'[]'));
 function note(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',3500)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function api(u,b,quiet){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+// A large request is only read by the node from a browser that is logged in, so the login is checked (and asked for) first
+async function loginFor(u){const r=await fetch('/api/auth'+(u.startsWith('/api/restore')?'':'?level=admin'),{cache:'no-store'}).catch(()=>null);if(!r||r.ok||r.status==404)return;
+ const j=await r.json().catch(()=>({})),e=new Error(j.error||'Log in as admin first');e.status=r.status;throw e}
+async function api(u,b,quiet){const body=JSON.stringify(b||{});if(body.length>2500){try{await loginFor(u)}catch(e){if(!quiet)note(e.message);throw e}}
+ const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body});
  const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status));const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
 function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
@@ -547,7 +551,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
- if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node. Set one on Setup, Security. Until then firmware, backups, resets, the cluster and the token only work over the node\'s own access point.">No admin password</span>');
+ if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node. Until one is set, firmware, backups, resets, the cluster and the token only work over the node\'s own access point, and so does setting the password itself: join the node\'s access point, then Setup, Security.">No admin password</span>');
  if(st.apDefault)f.push('<span class="chip warn" title="This node\'s access point still uses the old password every AetherNode shared. Change it on Setup, Network.">Default access-point password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');

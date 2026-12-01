@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <WebServer.h>
+#include <base64.h>
 #include <WiFi.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
@@ -34,12 +35,19 @@ namespace aether {
 
 namespace {
 
-// The stock server with one change: a request is only handed to it once it has all arrived (see
-// web_guard.h). Left alone it waits inside handleClient() for the rest of a request, up to 5 s a
-// gap, and the lights wait with it: a tablet that walked out of range mid-request froze the show.
+// What a request may bring, from its path and who sent it (defined with the access rules, below)
+web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client);
+
+// The stock server behind a gate (see web_guard.h): a request is only handed to it once nothing
+// in it can make the server wait. Left alone it waits inside handleClient() for the rest of a
+// request, and the lights wait with it: a tablet that walked out of range mid-request froze the
+// show, and one request with no login could stop or crash the node.
 class GatedServer : public WebServer {
  public:
   using WebServer::WebServer;
+  // A form upload is being read (the upload hook is also called for a body that isn't one, with
+  // no upload behind it)
+  bool inUpload() const { return static_cast<bool>(_currentUpload); }
   void handleClient() override {
     if (_currentStatus == HC_NONE) {
       _currentClient = _server.available();
@@ -58,15 +66,20 @@ class GatedServer : public WebServer {
         if (!firstData_) firstData_ = now ? now : 1;
         static char peek[web_guard::kPeek];
         const int n = lwip_recv(_currentClient.fd(), peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT);
+        web_guard::Gate g = web_guard::Gate::WaitHead;
+        int status = 0;
         if (n > 0) {
-          const web_guard::Gate g = web_guard::requestGate(peek, static_cast<size_t>(n), static_cast<size_t>(avail));
-          if (g != web_guard::Gate::Parse && now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
-          if (g == web_guard::Gate::WaitBody) {  // its sender has gone: dropped, not waited for
-            drop();
-            _currentClient = WiFiClient();
-            _currentStatus = HC_NONE;
-            return;
-          }
+          const web_guard::Head h = web_guard::readHead(peek, static_cast<size_t>(n));
+          g = web_guard::requestGate(h, static_cast<size_t>(n), static_cast<size_t>(avail),
+                                     h.complete && !h.bad ? limitsFor(h, _currentClient) : web_guard::Limits(), status);
+        }
+        if (g == web_guard::Gate::Refuse) return refuse(status);
+        if (g != web_guard::Gate::Parse) {
+          if (now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
+          // Its sender has gone, or is sending a byte at a time: dropped, not waited for. (A
+          // header still incomplete used to be handed to the server at this point, which then
+          // waited on it.)
+          return close();
         }
       }
     }
@@ -76,6 +89,31 @@ class GatedServer : public WebServer {
   void drop() { _currentClient.stop(); }
 
  private:
+  void close() {
+    drop();
+    _currentClient = WiFiClient();
+    _currentStatus = HC_NONE;
+  }
+  // Answers a request the gate won't hand over, and closes
+  void refuse(int status) {
+    const char *reason = "Bad Request", *msg = "this request can't be read";
+    switch (status) {
+      case 401: reason = "Unauthorized", msg = "log in as admin"; break;
+      case 403: reason = "Forbidden", msg = "refused: this request came from a page on another site"; break;
+      case 413: reason = "Payload Too Large", msg = "too large: only the show, the settings and a restore take a large request"; break;
+      case 415: reason = "Unsupported Media Type", msg = "only /api/update takes a form upload, and it takes nothing else (curl -F firmware=@file)"; break;
+      case 423: reason = "Locked", msg = "locked until an admin password is set: on a node with none this only works over its own access point"; break;
+      case 431: reason = "Request Header Fields Too Large", msg = "the request's header is too large"; break;
+    }
+    char out[420];
+    const int len = snprintf(out, sizeof(out),
+                             "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%sContent-Length: %u\r\nConnection: close\r\n\r\n{\"error\":\"%s\"}",
+                             status, reason, status == 401 ? "WWW-Authenticate: Basic realm=\"AetherNode\"\r\n" : "",
+                             static_cast<unsigned>(strlen(msg) + 12), msg);
+    if (len > 0) _currentClient.write(reinterpret_cast<const uint8_t *>(out), static_cast<size_t>(len) < sizeof(out) ? len : sizeof(out) - 1);
+    close();
+  }
+
   uint32_t firstData_ = 0;  // when the request's first bytes were seen (0 = none yet)
 };
 
@@ -230,6 +268,42 @@ bool allow(Level need, bool crossNode = false) {
   if (v == access::Verdict::Locked) return sendError(423, kLockedMsg), false;
   g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
   return false;
+}
+
+// Bodies bigger than the gate's window, and the firmware form. The gate asks this before the
+// server reads any of it, so the check is the handler's own, made from the header alone.
+constexpr size_t kMaxShowBody = 128 * 1024, kMaxConfigBody = 48 * 1024, kMaxRestoreBody = 192 * 1024;
+web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client) {
+  web_guard::Limits lim;
+  if (h.method != "POST") return lim;
+  struct Big {
+    const char *path;
+    Level need;
+    bool crossNode, form;
+    size_t maxBody;
+  };
+  static const Big kBig[] = {
+      {"/api/update", Level::Risky, true, true, 0},
+      {"/api/show", Level::Admin, false, false, kMaxShowBody},
+      {"/api/config", Level::Admin, false, false, kMaxConfigBody},
+      {"/api/restore", Level::Risky, false, false, kMaxRestoreBody},
+  };
+  for (const Big &b : kBig) {
+    if (h.path != b.path) continue;
+    lim.formOnly = b.form;
+    const NodeConfig &c = *g_ctx.cfg;
+    access::Who w;
+    w.passwordSet = !c.adminPass.empty();
+    w.adminOk = w.passwordSet && h.authorization.size() > 6 && h.authorization.compare(0, 6, "Basic ") == 0 &&
+                String(h.authorization.c_str() + 6).equalsConstantTime(base64::encode(String("admin:") + c.adminPass.c_str()));
+    w.ownAp = g_ctx.net->apOn() && client.localIP() == WiFi.softAPIP();
+    const access::Verdict v = access::decide(b.need, w);
+    if (!access::originAllowed(h.origin.c_str(), h.host.c_str(), b.crossNode)) lim.denied = 403;
+    else if (v == access::Verdict::Login) lim.denied = 401;
+    else if (v == access::Verdict::Locked) lim.denied = 423;
+    else lim.form = b.form, lim.maxBody = b.maxBody;
+  }
+  return lim;
 }
 
 bool authorised() { return allow(Level::Control); }  // the API token or the admin login
@@ -713,6 +787,16 @@ void handlePostConfig() {
   NodeConfig next = *g_ctx.cfg;
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
+  if (handsOverNode(*g_ctx.cfg, next)) {
+    // The lock on a node with no password covers these too: it used to be that anyone on the
+    // network could set the first password (and so take the firmware, the keys and the cluster),
+    // or put the node in a cluster of their own, through this one request
+    bool badOrigin = false;
+    if (verdict(Level::Risky, false, badOrigin) == access::Verdict::Locked)
+      return sendError(423, "This node has no admin password yet. Its first password, the API token, the access-point password, the "
+                            "cluster and the update feed are only taken over the node's own access point (or come with its cluster). "
+                            "Join the node's access point and set them there.");
+  }
   const bool restart = networkChanged(*g_ctx.cfg, next);
   *g_ctx.cfg = next;
   g_ctx.store->acceptLoss();  // settings saved from the page replace stored ones that couldn't be read
@@ -774,9 +858,13 @@ void handleScan() {
 
 // GET /api/auth: 200 if this request's login would be accepted for a change, else 401. The page
 // asks before it uploads firmware, because a refused upload is cut off instead of answered.
+// GET /api/auth: is this browser allowed the risky actions (or, with ?level=admin, the admin
+// ones)? A page asks before it sends something large: the gate refuses a large request from
+// someone not logged in without reading it, and a refusal sent that way doesn't always reach the
+// browser's login prompt.
 void handleAuth() {
   addCors();
-  if (!risky(true)) return;
+  if (reqArg("level") == "admin" ? !allow(Level::Admin, true) : !risky(true)) return;
   sendOk();
 }
 
@@ -1434,6 +1522,10 @@ constexpr uint32_t kMaxUploadMs = 4 * 60 * 1000;  // a good link takes under a m
 uint32_t g_updateStartMs = 0;
 
 void handleUpdateChunk() {
+  // The server also calls this for a body that isn't a form upload, and then there is no upload
+  // to look at: reading it crashed the node, from one request with no login. The gate refuses
+  // those now; this is in case one ever gets past it.
+  if (!g_server.inUpload()) return g_server.drop();
   HTTPUpload &u = g_server.upload();
   static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
