@@ -88,6 +88,13 @@ bool parse(const char *buf, size_t len, Info &o) {
   return true;
 }
 
+void Table::setCluster(const std::string &name, Mac mac) {
+  // As a heartbeat's cluster name is read (parse): a name with a quote or an & in it would
+  // otherwise never match, and its members' heartbeats would never count as signed
+  cluster_ = access::plainText(name);
+  mac_ = cluster_.empty() ? nullptr : std::move(mac);
+}
+
 bool Table::onPacket(const char *buf, size_t len, const std::string &srcIp, uint32_t now, const std::string &selfId) {
   Info i;
   if (!parse(buf, len, i) || i.id == selfId) return false;

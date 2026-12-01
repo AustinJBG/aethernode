@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.22.3",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Signed heartbeats work for a cluster whose name has a quote or an & in it",
+          "detail": "0.22.2 compared a heartbeat's cluster name, cleaned of quotes and similar characters, with the node's own name as typed. A cluster named with one of them never matched, so its members' rows on the Nodes list weren't protected. Both are now cleaned the same way."
+        }
+      ]
+    },
+    {
       "version": "0.22.2",
       "stage": "InDev",
       "date": "2026-12-01",

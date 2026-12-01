@@ -194,6 +194,14 @@ static void test_signed_heartbeats() {
   TEST_ASSERT_TRUE(u.onPacket(plain.data(), plain.size(), "10.0.20.99", 1000, "me"));
   TEST_ASSERT_TRUE(u.onPacket(hb.data(), hb.size(), "10.0.20.31", 2000, "me"));
   TEST_ASSERT_EQUAL_STRING("10.0.20.31", u.nodes()[0].ip.c_str());
+  // a cluster name with characters a heartbeat's text drops still matches
+  peers::Info bob = node("aethernode-cd34", "pulpit");
+  bob.cluster = "Bob's \"rig\" & co";
+  const std::string bb = peers::heartbeat(bob, fakeMac(7));
+  peers::Table v;
+  v.setCluster("Bob's \"rig\" & co", fakeMac(7));
+  TEST_ASSERT_TRUE(v.onPacket(bb.data(), bb.size(), "10.0.20.32", 1000, "me"));
+  TEST_ASSERT_TRUE(v.nodes()[0].sameCluster);
 }
 
 int main() {

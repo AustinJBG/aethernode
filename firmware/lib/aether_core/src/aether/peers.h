@@ -63,7 +63,7 @@ bool parse(const char *buf, size_t len, Info &out);
 class Table {
  public:
   // The cluster this node is in and its MAC (no name: none). Heartbeats naming it are checked.
-  void setCluster(const std::string &name, Mac mac) { cluster_ = name, mac_ = name.empty() ? nullptr : std::move(mac); }
+  void setCluster(const std::string &name, Mac mac);
   // A packet from `srcIp`. Ignores anything that isn't a heartbeat, and our own (selfId).
   bool onPacket(const char *buf, size_t len, const std::string &srcIp, uint32_t now, const std::string &selfId);
   void expire(uint32_t now);
