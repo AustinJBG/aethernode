@@ -1130,6 +1130,9 @@ static void test_a_leader_that_restarts_does_not_get_the_lead_back() {
   TEST_ASSERT_EQUAL(2, b.core.members().size());  // b hasn't given up on it yet
   LateClock boot(clock, clock.t);  // and is back: the same node, started just now
   Node again(0x10, 7, boot);
+  // Its frame counter carries on from where it was stored, a block ahead, as cluster_link does (a
+  // new Core starting at 1 was refused as a replay by the others, so this never heard it)
+  again.core.setCounter(a.core.counter() + 1024);
   join(air, again, "a", 100);
   run(clock, air, 4000);
   TEST_ASSERT_EQUAL(1, leaders(air));

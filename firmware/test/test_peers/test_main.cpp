@@ -134,7 +134,7 @@ static void test_full_table_drops_the_stalest() {
     const std::string hb = peers::heartbeat(node(id, id));
     TEST_ASSERT_TRUE(t.onPacket(hb.data(), hb.size(), "10.0.0.1", 1000 + 10 * i, "me"));
   }
-  const std::string real = peers::heartbeat(node("aethernode-ab12", "stage left"));
+  const std::string real = peers::heartbeat(node("aethernode-ab12", "stage-left"));
   TEST_ASSERT_TRUE(t.onPacket(real.data(), real.size(), "10.0.20.31", 2000, "me"));
   TEST_ASSERT_EQUAL(peers::kMaxPeers, t.nodes().size());
   bool realIn = false, firstIn = false;
@@ -155,16 +155,16 @@ static peers::Mac fakeMac(uint8_t key) {
 // A-48: in a cluster heartbeats are signed with its key. A row signed by our cluster can't be
 // taken over by an unsigned heartbeat, nor pushed out of a full table.
 static void test_signed_heartbeats() {
-  peers::Info me = node("aethernode-ab12", "stage left");
+  peers::Info me = node("aethernode-ab12", "stage-left");
   me.cluster = "Main stage";
   const std::string hb = peers::heartbeat(me, fakeMac(7));
   peers::Info back;
   TEST_ASSERT_TRUE(peers::parse(hb.data(), hb.size(), back));  // (still read by firmware that doesn't sign)
-  TEST_ASSERT_EQUAL_STRING("stage left", back.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("stage-left", back.name.c_str());
   TEST_ASSERT_TRUE(peers::signedBy(hb.data(), hb.size(), fakeMac(7)));
   TEST_ASSERT_FALSE(peers::signedBy(hb.data(), hb.size(), fakeMac(8)));  // another cluster's key
   std::string changed = hb;
-  changed[changed.find("stage left")] = 'S';
+  changed[changed.find("stage-left")] = 'S';
   TEST_ASSERT_FALSE(peers::signedBy(changed.data(), changed.size(), fakeMac(7)));
   const std::string plain = peers::heartbeat(me);
   TEST_ASSERT_FALSE(peers::signedBy(plain.data(), plain.size(), fakeMac(7)));
