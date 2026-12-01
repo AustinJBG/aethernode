@@ -76,7 +76,7 @@ jobs:
           python scripts/release_images.py --out site "$@"
           mv site/release release
           cp installer/index.html docs/logo.svg scripts/flash.py scripts/flash.ps1 site/
-          cp scripts/flash.py scripts/flash.ps1 release/
+          cp scripts/flash.py scripts/flash.ps1 scripts/flash-cluster.ps1 scripts/cluster-leaders.mjs release/
           # the licence and the third-party notices go wherever the binaries go
           cp LICENSE site/LICENSE.txt
           cp THIRD_PARTY.md site/

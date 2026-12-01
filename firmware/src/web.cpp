@@ -692,7 +692,10 @@ void buildStatus(JsonDocument &d) {
       cl["framesIn"] = k.framesIn();
       cl["framesOut"] = k.framesOut();
       cl["rejected"] = k.rejected();
-      cl["role"] = cluster_link::role();
+      // While it takes new firmware a node is out of the cluster, and what it knew of it is from
+      // before the upload: a leader went on answering "leader" in the second before it
+      // restarted, after another node had taken the lead. (It sent nothing as leader then.)
+      cl["role"] = cluster_link::isUpdating() ? "updating" : cluster_link::role();
       cl["controlsLost"] = k.controlsLost();
       for (const cluster::Member &m : k.members())
         if (m.id == k.leader()) {

@@ -169,6 +169,14 @@ run('netOpen=true;checkFw()');
 await wait(20);
 await paint(leader);
 check('a member on other firmware is flagged', flags().includes('Firmware differs'));
+{
+  // a leader taking new firmware is out of the cluster until it restarts, and says so
+  const up = clone(leader);
+  up.cluster.role = 'updating';
+  await paint(up);
+  check('a node taking new firmware shows Updating, not Leader', flags().includes('>Updating<') && !flags().includes('>Leader<'), flags().slice(0, 300));
+  await paint(leader);
+}
 const v = leader.cluster.version;
 run('lastPost=Date.now()');  // this page has just saved something
 const moved = clone(leader);

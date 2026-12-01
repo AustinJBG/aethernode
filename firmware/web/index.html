@@ -575,7 +575,8 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.apDefault)f.push('<span class="chip warn" title="This node\'s access point still uses the old password every AetherNode shared. Change it on Setup, Network.">Default access-point password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
-  else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>')}
+  else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>');
+  else if(c.role=='updating')f.push('<span class="chip warn" title="It takes no part in the cluster until it has restarted">Updating</span>')}
  $('flags').innerHTML=f.join('');renderNet()}
 // In a cluster: has what was just saved reached every member? They hold it when their version
 // of the settings and show is the cluster's newest. A change made from this page is followed

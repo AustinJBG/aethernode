@@ -960,6 +960,8 @@ void loop() {
   if (g_core->counter() + 64 >= g_counterMark) saveCounter();
 }
 
+bool isUpdating() { return g_updating; }
+
 void updating(bool on) {
   g_updating = on;
   if (on) g_updatingSinceMs = g_h.clock->millis();

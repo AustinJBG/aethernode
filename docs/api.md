@@ -1,7 +1,7 @@
 # AetherNode network API
 
 A reference for scripting a node with curl, Companion, QLab or anything else that can send HTTP or
-OSC. It describes firmware **0.19.27 InDev** and was written from the code (`firmware/src/web.cpp`,
+OSC. It describes firmware **0.20.0 InDev** and was written from the code (`firmware/src/web.cpp`,
 `firmware/src/ota_pull.cpp`, and `access`, `web_guard`, `osc`, `playback`, `config` under
 `firmware/lib/aether_core/src/aether/`). Where something could not be told from the code it says
 "not checked".
@@ -204,7 +204,7 @@ marked `?` are only present when they apply.
 
 | Key | Content |
 | --- | --- |
-| `name`, `builtIn`, `firmware` | The node's name, its fixed built-in name (`aethernode-xxxx`), and the version label, for example `0.19.27 InDev` |
+| `name`, `builtIn`, `firmware` | The node's name, its fixed built-in name (`aethernode-xxxx`), and the version label, for example `0.20.0 InDev` |
 | `mode`, `ip`, `ssid`, `rssi`, `apSsid?`, `apClients?` | How it is connected |
 | `uptimeS`, `heap`, `heapMin`, `heapBlock`, `memoryLow?`, `allocFails?` | Uptime in seconds and free memory in bytes |
 | `resetReason`, `restart`, `crashed?`, `lastCrash?`, `crashes?` | Why it last restarted |
@@ -223,7 +223,7 @@ marked `?` are only present when they apply.
 | `clock` | `set`, and `local` (`YYYY-MM-DD HH:MM:SS`) and `weekday` (0 = Sunday) once the clock is set |
 | `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`) |
 | `aputure` | Pairing `state` and `msg?`, and the Aputure sender's counters |
-| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, and `members[]` (the other members) |
+| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
 | `events[]` | What happened to the nodes lately: `agoS`, `at?`, `level`, `text` |
 | `adopt?`, `wifiTrial?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, Locate's seconds left, tests running |

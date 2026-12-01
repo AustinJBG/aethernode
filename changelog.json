@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.20.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A script that updates a whole cluster",
+          "detail": "scripts/flash-cluster.ps1 uploads new firmware to every node you name, members first and the leader last. It asks for the admin password once, waits for each node to come back on the new version with its trial passed before it goes on, checks that the new version still takes an upload, and stops at the first node that fails so the others stay as they were. scripts/cluster-leaders.mjs shows who each node says leads. Both come with every release."
+        },
+        {
+          "type": "fixed",
+          "title": "A node taking an update no longer says it leads",
+          "detail": "A leader that had just taken new firmware answered leader on its status for the second before it restarted, after another node had taken the lead. It sent nothing to the lights or the cluster in that second; only the status was wrong. It now says updating, and its page shows an Updating chip."
+        },
+        {
+          "type": "changed",
+          "title": "Version numbers say what kind of release it is",
+          "detail": "From this version on, a release that adds something moves the middle number and one that only changes or fixes things moves the last. CI checks it. Up to 0.19.27 that was not kept to: 14 of the 39 releases numbered as fixes also added something. Those numbers stay, because the nodes, the commits and the docs carry them."
+        }
+      ]
+    },
+    {
       "version": "0.19.27",
       "stage": "InDev",
       "date": "2026-12-01",

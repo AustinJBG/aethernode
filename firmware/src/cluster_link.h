@@ -102,6 +102,9 @@ uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a networ
 
 // An update started (true) or failed (false): tells the cluster at once, ignores its frames meanwhile
 void updating(bool on);
+// True from the start of an update until it fails or the node restarts into the new firmware.
+// The node takes no part in the cluster meanwhile (no frames in or out, nothing sent to lights).
+bool isUpdating();
 
 // The last few events, oldest first
 const std::vector<Event> &events();
