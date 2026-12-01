@@ -8,6 +8,7 @@
 #include "aether/board_marker.h"
 #include "aether/config.h"
 #include "aether/ota_feed.h"
+#include "aether/ota_trial.h"
 
 using namespace aether;
 using namespace aether::ota_feed;
@@ -218,6 +219,91 @@ static void test_board_marker() {
   TEST_ASSERT_EQUAL_STRING("esp32dev", scan("AETHER-BOARD:esp32dev;AETHER-BOARD:wt32-eth01;", 3).board().c_str());
 }
 
+// A-53: new firmware is kept for being on the network, not for running a minute; A-55: a trial
+// for firmware that never became the boot image is dropped; A-121: a rollback that fails isn't
+// recorded as done
+void test_update_trial() {
+  using namespace ota_trial;
+  TEST_ASSERT_TRUE(check(kHealthyMs, false) == Verdict::Wait);  // a minute up, off the network: not yet
+  TEST_ASSERT_TRUE(check(kHealthyMs - 1, true) == Verdict::Wait);
+  TEST_ASSERT_TRUE(check(kHealthyMs, true) == Verdict::Keep);
+  TEST_ASSERT_TRUE(check(kGiveUpMs - 1, false) == Verdict::Wait);
+  TEST_ASSERT_TRUE(check(kGiveUpMs, false) == Verdict::Fail);  // five minutes off it: a failed boot
+  TEST_ASSERT_TRUE(check(kGiveUpMs + 5, true) == Verdict::Keep);
+  // an access point that opens after 10 minutes (its longest fallback) still gets its chance
+  TEST_ASSERT_EQUAL(kGiveUpMs, giveUpAfter(30));
+  TEST_ASSERT_TRUE(check(kGiveUpMs, false, giveUpAfter(600)) == Verdict::Wait);
+  TEST_ASSERT_TRUE(check(600000 + 5000, true, giveUpAfter(600)) == Verdict::Keep);
+  TEST_ASSERT_TRUE(check(giveUpAfter(600), false, giveUpAfter(600)) == Verdict::Fail);
+
+  Stored s;
+  TEST_ASSERT_TRUE(onBoot(s, "app1") == Boot::Normal);
+  s.trial = true, s.slot = "app1";
+  for (int i = 1; i <= kMaxBoots; i++) {  // three boots on trial, each counted
+    TEST_ASSERT_TRUE(onBoot(s, "app1") == Boot::OnTrial);
+    TEST_ASSERT_EQUAL(i, s.boots);
+  }
+  TEST_ASSERT_TRUE(onBoot(s, "app1") == Boot::RollBack);  // the fourth goes back
+  afterRollBack(s, false);  // the switch failed: nothing is recorded as undone
+  TEST_ASSERT_TRUE(s.trial);
+  TEST_ASSERT_FALSE(s.rolled);
+  afterRollBack(s, true);
+  TEST_ASSERT_FALSE(s.trial);
+  TEST_ASSERT_TRUE(s.rolled);
+  TEST_ASSERT_TRUE(onBoot(s, "app0") == Boot::Normal);
+
+  // the power went after the trial was set and before the new image was taken: the old firmware
+  // boots from the other slot, and the trial isn't held against it
+  Stored t;
+  t.trial = true, t.slot = "app1";
+  TEST_ASSERT_TRUE(onBoot(t, "app0") == Boot::Stale);
+  TEST_ASSERT_FALSE(t.trial);
+  TEST_ASSERT_TRUE(onBoot(t, "app0") == Boot::Normal);
+  // a trial set by older firmware names no slot: it counts wherever it boots
+  Stored o;
+  o.trial = true;
+  TEST_ASSERT_TRUE(onBoot(o, "app0") == Boot::OnTrial);
+}
+
+// A-57: the daily check runs in a quiet hour, never during a show, and soon after it's switched on
+void test_daily_check_timing() {
+  AutoCheck a;
+  const int night = 3 * 60 + 30, showTime = 19 * 60;
+  TEST_ASSERT_FALSE(a.due(5000, -1, false));        // no clock yet
+  TEST_ASSERT_FALSE(a.due(5000, showTime, false));  // not at 19:00 (it used to run 3 min after boot)
+  TEST_ASSERT_FALSE(a.due(5000, night, true));      // nor while a show runs, even at night
+  TEST_ASSERT_TRUE(a.due(5000, night, false));
+  a.started(5000);
+  TEST_ASSERT_FALSE(a.due(5000 + 3600000, night, false));  // once a night, not every look
+  TEST_ASSERT_TRUE(a.due(5000 + 24 * 3600000u, night, false));
+  // a failed check tries again an hour later, still in the quiet hours
+  a.failed(5000);
+  TEST_ASSERT_FALSE(a.due(5000 + 60000, night, false));
+  TEST_ASSERT_TRUE(a.due(5000 + 3600000, night, false));
+  // switched on: once a couple of minutes later, whatever the hour, but not during a show
+  AutoCheck b;
+  b.switchedOn(1000);
+  TEST_ASSERT_FALSE(b.due(1000 + 60000, showTime, false));
+  TEST_ASSERT_FALSE(b.due(1000 + AutoCheck::kSoonMs, showTime, true));
+  TEST_ASSERT_TRUE(b.due(1000 + AutoCheck::kSoonMs, showTime, false));
+  b.started(1000 + AutoCheck::kSoonMs);
+  TEST_ASSERT_FALSE(b.due(1000 + AutoCheck::kSoonMs + 5000, showTime, false));
+  // across millis() wrapping round
+  AutoCheck c;
+  c.switchedOn(0xFFFFFFFFu - 1000);
+  TEST_ASSERT_FALSE(c.due(0xFFFFFFFFu - 500, showTime, false));
+  TEST_ASSERT_TRUE(c.due(AutoCheck::kSoonMs, showTime, false));
+}
+
+// A-122: a download that trickles is given up after 10 minutes, across millis() wrapping round
+void test_download_deadline() {
+  TEST_ASSERT_FALSE(downloadTooSlow(1000, 1000 + kDownloadMaxMs));
+  TEST_ASSERT_TRUE(downloadTooSlow(1000, 1001 + kDownloadMaxMs));
+  const uint32_t late = 0xFFFFFFFFu - 60000;
+  TEST_ASSERT_FALSE(downloadTooSlow(late, late + 120000));  // (wrapped: 2 minutes in)
+  TEST_ASSERT_TRUE(downloadTooSlow(late, late + kDownloadMaxMs + 1));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_parse_version);
@@ -228,5 +314,8 @@ int main() {
   RUN_TEST(test_urls);
   RUN_TEST(test_config_feed_setting);
   RUN_TEST(test_board_marker);
+  RUN_TEST(test_update_trial);
+  RUN_TEST(test_daily_check_timing);
+  RUN_TEST(test_download_deadline);
   return UNITY_END();
 }

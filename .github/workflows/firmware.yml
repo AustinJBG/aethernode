@@ -64,6 +64,12 @@ jobs:
       - name: Update feed
         run: python ../scripts/ota_feed.py --out "$RUNNER_TEMP/ota" esp32dev wt32-eth01
 
+      # That feed, read by the node's own parser (test/test_feed_file): the writer and the reader
+      # were only ever tested apart, so a format drift would have passed and shipped a feed every
+      # node refuses
+      - name: Update feed, read as a node reads it
+        run: AETHER_FEED_DIR="$RUNNER_TEMP/ota" pio test -e native -f test_feed_file
+
   changelog:
     runs-on: ubuntu-latest
     timeout-minutes: 5

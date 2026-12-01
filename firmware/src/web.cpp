@@ -1717,7 +1717,12 @@ void handleUpdateChunk() {
   } else if (u.status == UPLOAD_FILE_END) {
     g_uploadFd = -1;
     if (g_updateAllowed) esp_task_wdt_reset(), diag::beat();
-    if (g_updateAllowed && g_updatePaused && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+    if (g_updateAllowed && g_updatePaused && g_updateError.empty()) {
+      // The trial first: Update.end() makes the new firmware the boot image, and a power cut
+      // straight after it used to start that firmware with no trial, so nothing could roll it back
+      ota_guard::startTrial();
+      if (!Update.end(true)) g_updateError = Update.errorString(), ota_guard::clearTrial();
+    }
     if (g_updateAllowed) Serial.printf("UPDATE received %u KB%s%s\n", (unsigned)(u.totalSize / 1024), g_updateError.empty() ? "" : ": ", g_updateError.c_str());
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     g_uploadFd = -1;
@@ -1745,8 +1750,7 @@ void handleUpdateDone() {
   g_updatePaused = false;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  ota_guard::startTrial();
-  g_restartAt = millis() + 800;
+  g_restartAt = millis() + 800;  // (the trial was set before the image was taken)
   sendOk(true);
 }
 

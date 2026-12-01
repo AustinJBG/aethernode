@@ -98,7 +98,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, taken: null, posts: [], fixtureBodies: [], holdFixture: false,
+  status: leader, down: false, viaLeader: false, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [],
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -157,6 +157,11 @@ g.fetch = async (u, o = {}) => {
   if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
   if (u === '/api/status') return res(200, node.status);
   if (u === '/api/nodes') return res(200, node.nodes);
+  if (u.endsWith('/api/ota') && node.otaSeq.length) {  // an install being followed, one answer per look
+    const a = node.otaSeq.shift();
+    if (a === 'down') throw new Error('restarting');
+    return res(200, a);
+  }
   if (u.endsWith('/api/ota')) return res(200, { state: 'up-to-date', current: '0.0.2', board: 'esp32dev', newer: false, latest: null });
   return res(200, { ok: true });
 };
@@ -303,6 +308,20 @@ check('the same change on the newest show is saved', node.show.lists[0].name == 
   run('dragging=null');
   g.document.activeElement = a0;
   await paint(node.status);
+}
+
+// A-56: an install whose "restarting" the page missed (a slow link) is still an install
+{
+  const dl = { state: 'downloading', current: '0.0.2 InDev', done: 500, total: 1000 };
+  node.otaSeq = [dl, 'down', 'down', { state: 'idle', current: '0.0.3 InDev' }];
+  const got = await run('otaInstallOn("","n","0.0.3 InDev",()=>{})');
+  check('a node back on the new version after a missed "restarting" counts as installed', got === '', String(got));
+  node.otaSeq = [dl, { state: 'idle', current: '0.0.2 InDev' }];
+  const bad = await run('otaInstallOn("","n","0.0.3 InDev",()=>{})');
+  check('one still on the old version does not', bad === 'idle', String(bad));
+  node.otaSeq = [{ state: 'up-to-date', current: '0.0.3 InDev' }];
+  check('and one that already ran it says so', (await run('otaInstallOn("","n","0.0.3 InDev",()=>{})')) === 'same');
+  node.otaSeq = [];
 }
 
 // A-99: a status frame that changes nothing leaves the buttons alone

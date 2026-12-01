@@ -34,6 +34,7 @@
 #include "udp_in.h"
 #include "net.h"
 #include "ota_guard.h"
+#include "aether/ota_trial.h"
 #include "ota_pull.h"
 #include "settings_store.h"
 #include "show_store.h"
@@ -534,8 +535,8 @@ static void peersLoop(uint32_t now) {
 
 void setup() {
   Serial.begin(115200);
+  ota_guard::onBoot();  // first: after a failed update, back to the previous firmware (before anything that could crash)
   diag::begin();        // why it restarted; after a crash, what happened
-  ota_guard::onBoot();  // after a failed update: back to the previous firmware
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
@@ -629,6 +630,14 @@ void setup() {
   ota_pull::Hooks oh;
   oh.cfg = &g_cfg;
   oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
+  oh.localMinute = [] {
+    const time_t t = time(nullptr);
+    if (t < 1700000000) return -1;  // not set yet
+    struct tm lt;
+    localtime_r(&t, &lt);
+    return lt.tm_hour * 60 + lt.tm_min;
+  };
+  oh.showActive = [] { return g_node.receiving(10000) || g_playback.fading(); };
   oh.saveAll = [] {
     if (g_store.dirty()) g_store.saveNow(g_cfg);
     if (g_showStore.dirty()) g_showStore.saveNow(g_show);
@@ -756,7 +765,7 @@ static void batteryLoop(uint32_t now) {
 }
 
 void loop() {
-  ota_guard::loop(millis());
+  ota_guard::loop(millis(), g_net.up(), ota_trial::giveUpAfter(g_cfg.apFallbackS));  // on the network, or its access point open
   diag::loop(millis());
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());

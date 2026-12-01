@@ -5,8 +5,15 @@
 #     plus each board's update file, see scripts/ota_feed.py and firmware/src/ota_pull.h)
 #
 # Run by hand (Actions > Release > Run workflow) on a branch, it builds everything and keeps it as
-# the run's artifacts without publishing: nodes only ever see firmware from a tag. Run it on a tag
-# to publish that tag again.
+# the run's artifacts without publishing: nodes only ever see firmware from a tag.
+#
+# A tag publishes only if:
+#   - its commit is on main, and firmware.yml passed on it (tests, page, changelog, secrets). A tag
+#     on a branch used to go straight to every node's feed.
+#   - its version is newer than the one the live feed offers. Re-running an old tag used to put
+#     the old firmware back in the feed. To publish the same or an older version on purpose, run
+#     the workflow by hand on the tag with "republish" ticked.
+# After publishing, the live feed and each update file are downloaded and checked.
 #
 # One-time setup (README.md > Releases): Settings > Pages > Source: GitHub Actions, and in
 # Settings > Environments > github-pages allow the tag pattern v* (out of the box only the default
@@ -17,6 +24,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      republish:
+        description: "Publish this tag even if the live feed already offers this version or a newer one"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,11 +44,41 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # create the release
+      actions: read   # whether firmware.yml passed on the tag's commit
     env:
       REF_TYPE: ${{ github.ref_type }}
       REF_NAME: ${{ github.ref_name }}
+      FEED_URL: https://austinjbg.github.io/aethernode/ota/latest.json
+    outputs:
+      version: ${{ steps.live.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # to tell whether the tag's commit is on main
+
+      - name: The tag is a commit on main that passed CI
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$REF_NAME is not a commit on main. Merge it first: nodes only get firmware that main holds."
+            exit 1
+          fi
+          # firmware.yml runs on every push to main: wait for its run on this commit
+          for i in $(seq 1 50); do
+            done_=$(gh run list --workflow firmware.yml --commit "$GITHUB_SHA" --json status,conclusion --jq '[.[] | select(.status=="completed") | .conclusion] | join(",")')
+            left=$(gh run list --workflow firmware.yml --commit "$GITHUB_SHA" --json status --jq '[.[] | select(.status!="completed")] | length')
+            case ",$done_," in *,success,*) echo "firmware.yml passed on $GITHUB_SHA"; exit 0 ;; esac
+            if [ -n "$done_" ] && [ "$left" = "0" ]; then
+              echo "::error::firmware.yml did not pass on $GITHUB_SHA ($done_). Fix it on main, then tag again."
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::no finished firmware.yml run on $GITHUB_SHA after 25 minutes"
+          exit 1
 
       - uses: actions/setup-python@v5
         with:
@@ -49,6 +91,33 @@ jobs:
           restore-keys: platformio-${{ runner.os }}-
 
       - run: pip install --upgrade platformio "esptool>=4.7,<5"
+
+      # What the live feed offers now: a tag must be newer (unless republish), and the notes cover
+      # every release after it, not only the newest
+      - name: The live feed
+        id: live
+        env:
+          REPUBLISH: ${{ inputs.republish }}
+        run: |
+          python - <<'EOF'
+          import json, os, re, sys, urllib.error, urllib.request
+          vt = lambda v: tuple(int(x) for x in re.match(r"(\d+)\.(\d+)\.(\d+)", v).groups())
+          text = open("firmware/lib/aether_core/src/aether/version.h", encoding="utf-8").read()
+          mine = re.search(r'#define AETHER_FW_VERSION "([^"]+)"', text).group(1)
+          try:
+              live = json.load(urllib.request.urlopen(os.environ["FEED_URL"], timeout=30))["version"]
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  sys.exit("couldn't read the live feed: %s" % e)
+              live = ""
+          print("this build: %s, the live feed: %s" % (mine, live or "none"))
+          if os.environ["REF_TYPE"] == "tag" and live and vt(mine) <= vt(live) and os.environ.get("REPUBLISH") != "true":
+              print("::error::the live feed already offers %s, and this is %s: nodes would be offered nothing newer, "
+                    "or put back on older firmware. To publish it anyway, run the workflow by hand on the tag with republish." % (live, mine))
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("since=%s\nversion=%s\n" % (live if live and vt(live) < vt(mine) else "", mine))
+          EOF
 
       - name: Native tests
         working-directory: firmware
@@ -84,25 +153,48 @@ jobs:
 
       # The update feed, from the same build: latest.json and the update files side by side
       - name: Update feed
+        env:
+          SINCE: ${{ steps.live.outputs.since }}
         run: |
           set -- esp32dev wt32-eth01
+          if [ -n "$SINCE" ]; then set -- --since "$SINCE" "$@"; fi
           if [ "$REF_TYPE" = "tag" ]; then set -- --tag "$REF_NAME" "$@"; fi
           python scripts/ota_feed.py --out site/ota "$@"
           cat site/ota/latest.json
           ls -l site site/firmware/* site/ota release
 
+      # Every release since the one the live feed offered, newest first: a node on that one gets
+      # all of them, and used to be told only of the newest
       - name: Release notes
         id: notes
+        env:
+          SINCE: ${{ steps.live.outputs.since }}
         run: |
           python - <<'EOF'
-          import json, os
-          top = json.load(open("changelog.json", encoding="utf-8"))["releases"][0]
+          import json, os, re
+          vt = lambda v: tuple(int(x) for x in re.match(r"(\d+)\.(\d+)\.(\d+)", v).groups())
+          releases = json.load(open("changelog.json", encoding="utf-8"))["releases"]
+          top, since = releases[0], os.environ.get("SINCE", "")
+          picked = [r for r in releases if since and vt(r["version"]) > vt(since)] or [top]
           label = {"added": "Added", "changed": "Changed", "fixed": "Fixed", "removed": "Removed"}
-          lines = []
-          for e in top["entries"]:
-              lines.append("- **%s:** %s" % (label.get(e["type"], e["type"]), e["title"]))
-              if e.get("detail"):
-                  lines.append("  " + e["detail"])
+          lines, shown, total = [], 0, sum(len(r["entries"]) for r in picked)
+          if len(picked) > 1:
+              lines += ["Everything since %s, the version nodes were last offered:" % since, ""]
+          for r in picked:
+              if shown >= 60:
+                  break
+              if len(picked) > 1:
+                  lines += ["### %s%s" % (r["version"], " " + r["stage"] if r.get("stage") else ""), ""]
+              for e in r["entries"]:
+                  if shown >= 60:
+                      break
+                  shown += 1
+                  lines.append("- **%s:** %s" % (label.get(e["type"], e["type"]), e["title"]))
+                  if e.get("detail") and len(picked) == 1:
+                      lines.append("  " + e["detail"])
+              lines.append("")
+          if shown < total:
+              lines += ["... and %d more: see CHANGELOG.md." % (total - shown), ""]
           lines += ["", "**Update a running node:** Setup > System > Updates > Check for updates, then Install "
                     "(or upload `aethernode-<version>-<board>-ota.bin` on Setup > System > Firmware). "
                     "**Install on a new board:** the web installer at https://austinjbg.github.io/aethernode/ "
@@ -149,3 +241,36 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # The feed as nodes will fetch it: this version, and each update file the size and sha256 it
+      # lists (Pages can take a minute or two to serve the new site)
+      - name: Check what nodes will download
+        env:
+          PAGE: ${{ steps.deploy.outputs.page_url }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python - <<'EOF'
+          import hashlib, json, os, sys, time, urllib.request
+          base = os.environ["PAGE"].rstrip("/") + "/ota/"
+          def get(path):
+              err = None
+              for _ in range(10):
+                  try:
+                      return urllib.request.urlopen("%s%s?t=%d" % (base, path, time.time()), timeout=60).read()
+                  except Exception as e:
+                      err = e
+                      time.sleep(20)
+              sys.exit("couldn't download %s%s: %s" % (base, path, err))
+          for _ in range(15):
+              feed = json.loads(get("latest.json"))
+              if feed.get("version") == os.environ["VERSION"]:
+                  break
+              time.sleep(20)
+          else:
+              sys.exit("the live feed still says %s, not %s" % (feed.get("version"), os.environ["VERSION"]))
+          for board, b in feed["boards"].items():
+              data = get(b["url"])
+              if len(data) != b["size"] or hashlib.sha256(data).hexdigest() != b["sha256"]:
+                  sys.exit("%s: %s doesn't match the feed (%d bytes)" % (board, b["url"], len(data)))
+              print("%s: %s, %d bytes, sha256 matches" % (board, b["url"], len(data)))
+          EOF

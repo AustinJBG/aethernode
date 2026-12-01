@@ -77,5 +77,39 @@ inline bool roomForTls(size_t freeHeap, size_t largestBlock, size_t taskStack) {
   return freeHeap >= kTlsHeap + taskStack && largestBlock >= kTlsBlock + taskStack;
 }
 
+// A download that is still going after this long is given up (A-122). Data a few bytes at a time
+// never set off the 20 s read timeout, so the node stayed "downloading", refusing uploads, until
+// someone restarted it. An image of about 1.8 MB takes 10 minutes at 3 KB/s.
+constexpr uint32_t kDownloadMaxMs = 10 * 60000;
+inline bool downloadTooSlow(uint32_t startMs, uint32_t nowMs) { return nowMs - startMs > kDownloadMaxMs; }
+
+// When the daily check ("Check once a day") runs. It used to be 3 minutes after boot and every
+// 24 h from then, so a rig powered just before a show checked mid-show every day of the run, and
+// switching it on did nothing for up to a day. Now it runs in a quiet hour of the local day
+// (03:00-05:00), never while a show is running, at most once in 20 h, and once a couple of minutes
+// after it's switched on. It waits for the clock (set from the internet, which the check needs too).
+class AutoCheck {
+ public:
+  static constexpr int kQuietFrom = 3 * 60, kQuietTo = 5 * 60;  // minutes of the local day
+  static constexpr uint32_t kSoonMs = 2 * 60000, kRetryMs = 3600000, kGapMs = 20 * 3600000u;
+  // localMinute: minutes into the local day, -1 while the clock isn't set. showActive: a console
+  // sending, a fade running.
+  bool due(uint32_t nowMs, int localMinute, bool showActive) const {
+    if (showActive) return false;
+    if (soon_ && reached(nowMs, soonAt_)) return true;
+    if (localMinute < kQuietFrom || localMinute >= kQuietTo) return false;
+    if (retry_) return reached(nowMs, retryAt_);
+    return !checked_ || nowMs - lastAt_ >= kGapMs;
+  }
+  void switchedOn(uint32_t nowMs) { soon_ = true, soonAt_ = nowMs + kSoonMs; }
+  void started(uint32_t nowMs) { soon_ = retry_ = false, checked_ = true, lastAt_ = nowMs; }
+  void failed(uint32_t nowMs) { checked_ = false, retry_ = true, retryAt_ = nowMs + kRetryMs; }
+
+ private:
+  static bool reached(uint32_t now, uint32_t at) { return static_cast<int32_t>(now - at) >= 0; }
+  bool soon_ = false, retry_ = false, checked_ = false;
+  uint32_t soonAt_ = 0, retryAt_ = 0, lastAt_ = 0;
+};
+
 }  // namespace ota_feed
 }  // namespace aether

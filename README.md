@@ -5,7 +5,7 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.22.0 InDev. A standalone wireless node with a control page (Live with a console-style
+**Status:** 0.22.1 InDev. A standalone wireless node with a control page (Live with a console-style
 programmer, looks, cue lists, schedule, Show mode, a list of the other nodes and one-click updates
 for all of them, pulled from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
@@ -49,8 +49,18 @@ Pushing a tag `v<version>` (matching `version.h`) runs `.github/workflows/releas
 both boards, makes the merged images (`scripts/release_images.py`, offsets from the PlatformIO
 build), attaches them to a GitHub release and publishes the installer (`installer/index.html`) and
 images to GitHub Pages, along with the update feed nodes check (`scripts/ota_feed.py`). Running it
-by hand on a branch builds everything without publishing anything. One-time setup in the repo
-settings:
+by hand on a branch builds everything without publishing anything.
+
+A tag publishes only when its commit is on `main` and `firmware.yml` passed on it (merge the
+branch first, then tag), and when its version is newer than the one the live feed offers (to
+publish the same or an older version on purpose: Actions > Release > Run workflow on the tag, with
+**republish** ticked). The feed's and the release's notes cover every release since the version
+the live feed offered. After publishing, the run downloads the live feed and each update file and
+checks them. `release_images.py` and `ota_feed.py` refuse a build that carries this PC's mesh key
+(one made with `config/lights.local.json`); `--local` makes files named `-local` that must stay on
+this PC.
+
+One-time setup in the repo settings:
 
 1. **Settings > Pages > Build and deployment > Source: GitHub Actions.**
 2. **Settings > Environments > github-pages > Deployment branches and tags:** add the tag rule
@@ -58,6 +68,8 @@ settings:
 
 3. **Settings > Actions > General > Fork pull request workflows:** require approval for all
    external contributors. (CI runs on GitHub's own runners, never on a self-hosted one.)
+4. Recommended: **Settings > Environments > github-pages > Required reviewers:** add yourself, so
+   a release reaches the feed only once you approve the deploy in the run.
 
 **The update feed.** `https://austinjbg.github.io/aethernode/ota/latest.json` lists the newest
 version, its notes and, for each board, its update file's URL, size and sha256. A node downloads

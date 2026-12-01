@@ -65,8 +65,9 @@ written, apart from a few lines marked *(not built)* or *(built differently)*.
   a timer after that.
 - **Watchdog:** a software check of the main loop, 20 seconds, not a hardware watchdog. A node
   that is on the Wi-Fi but can't send for a minute also restarts.
-- **Update rollback:** new firmware runs on trial, and three starts without one healthy minute go
-  back to the old one. An interrupted upload leaves the running firmware in place.
+- **Update rollback:** new firmware runs on trial, and three starts without one healthy minute
+  (up a minute and on the network or its access point; five minutes without counts as a failed
+  start) go back to the old one. An interrupted upload leaves the running firmware in place.
 - **Identify** flashes for 5 seconds unless told longer.
 - **Tunables:** only the send time is a stored setting. The gap and the per-light interval are set
   from the USB console and last until a restart.

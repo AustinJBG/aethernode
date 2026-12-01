@@ -1,6 +1,53 @@
 {
   "releases": [
     {
+      "version": "0.22.1",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "New firmware is kept only once it is on the network",
+          "detail": "After an update the node used to keep the new firmware once it had run for a minute, even if it never got on the network: a node that then couldn't be reached kept it. It is now kept once it has run a minute and has an address on Ethernet or Wi-Fi, or its own access point open. Five minutes without counts as a failed start, and three failed starts go back to the previous firmware."
+        },
+        {
+          "type": "fixed",
+          "title": "A power cut during an update can't leave the new firmware without its safety net",
+          "detail": "The trial that rolls a bad update back was set a moment after the new firmware became the one the node starts. A power cut or crash in between started the new firmware with no way back. The trial is now set first. A trial whose firmware never became the start image is dropped rather than held against the firmware that did start."
+        },
+        {
+          "type": "fixed",
+          "title": "A rollback that can't happen is no longer reported as done",
+          "detail": "If the previous firmware couldn't be started, the node still recorded the update as undone and carried on with the new one, off trial. It now says so on the USB console and records nothing. The check also runs before anything else at start-up."
+        },
+        {
+          "type": "fixed",
+          "title": "Install no longer says \"Not installed: idle\" for a node that updated",
+          "detail": "A node says \"restarting\" for a moment only, and a page on a slow link could miss it: it then reported the install as failed, and Install on every member stopped there. A node that comes back on the new version now counts as installed, \"restarting\" lasts 4 seconds, and each look at the node gives up after 5."
+        },
+        {
+          "type": "fixed",
+          "title": "The daily update check waits for the night and for the show to end",
+          "detail": "Check once a day ran 3 minutes after power-up and every 24 hours from then, so a rig powered just before a show checked mid-show every day of the run, and ticking it did nothing for up to a day. It now runs between 03:00 and 05:00 local time, never while a console is sending or a fade is running, and once a couple of minutes after it is ticked."
+        },
+        {
+          "type": "fixed",
+          "title": "A download that trickles is given up after 10 minutes",
+          "detail": "A link that delivered a few bytes at a time kept the node downloading for days, refusing uploads until it was restarted."
+        },
+        {
+          "type": "fixed",
+          "title": "Releases: only from main, never older than the live feed, and checked once published",
+          "detail": "A tag on any branch went straight to every node's update feed, and re-running an old tag put old firmware back in it. A tag now publishes only when its commit is on main and passed CI, and only a version newer than the feed's (or by hand, with republish). The feed's notes cover every release since the one nodes were last offered, not only the newest. The feed is checked the way a node reads it before publishing, and downloaded and checked after."
+        },
+        {
+          "type": "fixed",
+          "title": "Release scripts refuse a build that carries this PC's mesh key",
+          "detail": "release_images.py and ota_feed.py packaged whatever was built, and a build made with config/lights.local.json carries that rig's mesh key. They now refuse it, unless --local is given, which names the files -local."
+        }
+      ]
+    },
+    {
       "version": "0.22.0",
       "stage": "InDev",
       "date": "2026-12-01",

@@ -34,9 +34,6 @@ const char *const kBoard = "wt32-eth01";
 const char *const kBoard = "esp32dev";
 #endif
 
-constexpr uint32_t kFirstAutoCheckMs = 3 * 60 * 1000;  // after boot, once the network has settled
-constexpr uint32_t kAutoEveryMs = 24 * 3600 * 1000;
-constexpr uint32_t kAutoRetryMs = 3600 * 1000;           // the last daily check failed
 constexpr uint32_t kTaskStack = 10240;
 constexpr uint32_t kTimeoutMs = 20000;
 
@@ -71,7 +68,9 @@ State g_st;
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_written{false};      // a new firmware is in the other slot: restart into it
 std::atomic<bool> g_autoFailed{false};
-uint32_t g_nextAutoAt = kFirstAutoCheckMs;
+ota_feed::AutoCheck g_auto;  // when the daily check runs (aether/ota_feed.h)
+bool g_autoWasOn = false;
+uint32_t g_autoLookAt = 0;
 uint32_t g_restartAt = 0;
 
 struct Job {
@@ -123,7 +122,7 @@ class TextSink : public Stream {
 // the size the feed gave
 class FlashSink : public Stream {
  public:
-  explicit FlashSink(uint32_t expect) : expect_(expect) {
+  explicit FlashSink(uint32_t expect) : expect_(expect), startMs_(millis()) {
     mbedtls_sha256_init(&sha_);
     mbedtls_sha256_starts_ret(&sha_, 0);
   }
@@ -135,6 +134,10 @@ class FlashSink : public Stream {
     if (!error.empty()) return 0;
     if (written + n > expect_) {
       error = "the download is bigger than the feed says";
+      return 0;
+    }
+    if (ota_feed::downloadTooSlow(startMs_, millis())) {
+      error = "the download is too slow: not done after 10 minutes. The node keeps its current firmware";
       return 0;
     }
     mbedtls_sha256_update_ret(&sha_, b, n);
@@ -160,6 +163,7 @@ class FlashSink : public Stream {
 
  private:
   uint32_t expect_;
+  uint32_t startMs_;
   mbedtls_sha256_context sha_;
 };
 
@@ -225,7 +229,11 @@ bool download(const std::string &url, const ota_feed::Image &img, std::string &e
     Update.abort();
     return err = "the download's sha256 doesn't match the feed (" + ota_feed::toHex(sha, 32) + ")", false;
   }
-  if (!Update.end()) return err = std::string("the firmware didn't check out: ") + Update.errorString(), false;
+  ota_guard::startTrial();  // before the image becomes the boot image (see web.cpp's upload)
+  if (!Update.end()) {
+    ota_guard::clearTrial();
+    return err = std::string("the firmware didn't check out: ") + Update.errorString(), false;
+  }
   return true;
 }
 
@@ -348,7 +356,10 @@ void statusJson(JsonDocument &d) {
 
 }  // namespace
 
-void begin(const Hooks &h) { g_h = h; }
+void begin(const Hooks &h) {
+  g_h = h;
+  g_autoWasOn = h.cfg->otaAutoCheck;  // (already on at boot isn't switching it on)
+}
 
 bool busy() { return g_busy || g_written; }
 
@@ -357,26 +368,27 @@ const char *board() { return kBoard; }
 void loop(uint32_t nowMs) {
   if (g_written) {
     if (!g_restartAt) {
-      if (g_h.saveAll) g_h.saveAll();
-      ota_guard::startTrial();
-      g_restartAt = nowMs + 1500;  // long enough for the page to see "restarting"
+      if (g_h.saveAll) g_h.saveAll();  // (the trial was set before the image was taken)
+      g_restartAt = nowMs + 4000;  // long enough for a page on a slow link to see "restarting"
       if (!g_restartAt) g_restartAt = 1;
     } else if (static_cast<int32_t>(nowMs - g_restartAt) >= 0) {
       ESP.restart();
     }
     return;
   }
-  if (g_autoFailed.exchange(false)) g_nextAutoAt = nowMs + kAutoRetryMs;
-  if (static_cast<int32_t>(nowMs - g_nextAutoAt) < 0) return;
-  g_nextAutoAt = nowMs + kAutoEveryMs;
-  if (!g_h.cfg->otaAutoCheck || g_h.cfg->otaFeed.empty() || g_busy) return;
+  if (g_autoFailed.exchange(false)) g_auto.failed(nowMs);
+  const bool on = g_h.cfg->otaAutoCheck;
+  if (on && !g_autoWasOn) g_auto.switchedOn(nowMs);
+  g_autoWasOn = on;
+  if (!on || g_h.cfg->otaFeed.empty() || g_busy) return;
+  if (static_cast<int32_t>(nowMs - g_autoLookAt) < 0) return;
+  g_autoLookAt = nowMs + 10000;  // (every 10 s is plenty)
   // In a cluster the leader checks for everyone; a member (or one still listening) doesn't
   const char *role = cluster_link::role();
   if (strcmp(role, "member") == 0 || strcmp(role, "starting") == 0) return;
-  if (g_h.online && !g_h.online()) {
-    g_nextAutoAt = nowMs + kAutoRetryMs;
-    return;
-  }
+  if (!g_auto.due(nowMs, g_h.localMinute ? g_h.localMinute() : -1, g_h.showActive && g_h.showActive())) return;
+  if (g_h.online && !g_h.online()) return g_auto.failed(nowMs);
+  g_auto.started(nowMs);
   start(false, true, "");
 }
 

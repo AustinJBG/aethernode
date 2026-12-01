@@ -32,6 +32,10 @@ struct Hooks {
   const NodeConfig *cfg;
   std::function<bool()> online;   // on a network that may reach the internet
   std::function<void()> saveAll;  // settings and show to flash, before the restart
+  // For the daily check: minutes into the local day (-1 while the clock isn't set), and whether
+  // a show is running (it waits for a quiet moment)
+  std::function<int()> localMinute;
+  std::function<bool()> showActive;
 };
 
 void begin(const Hooks &h);
