@@ -10,6 +10,11 @@
 
 namespace aether {
 
+namespace {
+// Shows something: a level and a colour or white (a dark look never wakes a sleeping light)
+bool lit(const FixtureValues &v) { return v.dim && (v.r || v.g || v.b || v.w); }
+}  // namespace
+
 // ---- show JSON -------------------------------------------------------------------------------
 // {"powerUpScene":1,
 //  "scenes":[{"id":1,"name":"Warm","fade":2,"curve":"s","lights":[[1,255,255,120,40,0],...]}],
@@ -287,6 +292,11 @@ bool scheduleDue(const ScheduleEvent &e, int weekday, int minuteOfDay) {
   return e.on && weekday >= 0 && weekday < 7 && (e.days >> weekday & 1) && e.minute == minuteOfDay;
 }
 
+int scheduleDay(int year, int yday) {
+  const int y = year + 1899;  // the years before this one
+  return y * 365 + y / 4 - y / 100 + y / 400 + yday;
+}
+
 uint16_t nextSceneId(const Show &show) {
   for (uint16_t id = 1; id <= 999; id++)
     if (!findScene(show, id)) return id;
@@ -326,6 +336,7 @@ void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
   s.releasing = false;
   s.active = true;
   if (ms == 0) s.cur = v;
+  if (onWake && lit(v)) onWake(id);
 }
 
 void Playback::progRelease(uint8_t id, uint32_t ms) {
@@ -396,8 +407,11 @@ bool Playback::updateScene(uint16_t id) {
       if (l.lightId == lid) l.v = v, found = true;
     if (!found) s->lights.push_back(SceneLight{static_cast<uint8_t>(lid), v});
   }
-  // The look takes over under the programmer at once, so clearing it changes nothing on stage
-  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, 0, s->curve);
+  // The programmer's lights take their new values under it at once, so clearing it changes nothing
+  // on stage. Only those: the look's other lights stay as the stage has them (A-144: updating a
+  // look by id that wasn't on stage snapped all of its lights on).
+  for (int lid = 1; lid < 256; lid++)
+    if (inProgrammer(static_cast<uint8_t>(lid))) fadeTo(static_cast<uint8_t>(lid), prog_[lid].to, 0, s->curve);
   clearProgrammer(0);
   return true;
 }
@@ -410,6 +424,7 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   const uint32_t ms = fadeMs < 0 ? s->fadeMs : static_cast<uint32_t>(fadeMs);
   for (const SceneLight &l : s->lights) {
     fadeTo(l.lightId, l.v, ms, s->curve);
+    if (onWake && lit(l.v)) onWake(l.lightId);
     if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
   }
   scene_ = id;
@@ -514,12 +529,10 @@ bool Playback::deleteScene(uint16_t id) {
   auto it = std::find_if(show_.scenes.begin(), show_.scenes.end(), [&](const Scene &s) { return s.id == id; });
   if (it == show_.scenes.end()) return false;
   show_.scenes.erase(it);
-  for (CueList &l : show_.lists) {
-    const size_t before = l.cues.size();
+  for (CueList &l : show_.lists)
     l.cues.erase(std::remove_if(l.cues.begin(), l.cues.end(), [&](const Cue &c) { return c.sceneId == id; }), l.cues.end());
-    if (l.cues.size() != before)
-      if (ListState *st = state(l.id)) *st = ListState();
-  }
+  keepPlaces();  // (each list was reset to no cue)
+  if (editing_ == id) editing_ = 0;  // (Update then wrote into the next look given that id)
   show_.schedule.erase(std::remove_if(show_.schedule.begin(), show_.schedule.end(),
                                       [&](const ScheduleEvent &e) { return e.act == ScheduleEvent::Do::Look && e.look == id; }),
                        show_.schedule.end());
@@ -554,6 +567,7 @@ void Playback::setCuePosition(uint8_t list, int cue) {
   if (!l || !c) return;
   *l = ListState();
   l->cue = cue >= 0 && static_cast<size_t>(cue) < c->size() ? cue : -1;
+  keepPlace(list);  // (notes its cue's look)
 }
 
 int Playback::currentCue(uint8_t list) const {
@@ -577,6 +591,7 @@ void Playback::applyCue(uint8_t list, size_t index) {
   if (s)
     for (const SceneLight &l : s->lights) {
       fadeTo(l.lightId, l.v, ms, s->curve);
+      if (onWake && lit(l.v)) onWake(l.lightId);
       if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
     }
   st->fadeAt = clock_.millis() + ms;
@@ -584,11 +599,50 @@ void Playback::applyCue(uint8_t list, size_t index) {
   st->followArmed = c.follow;
 }
 
+void Playback::keepPlace(uint8_t list) {
+  ListState *st = state(list);
+  if (!st || st->cue < 0) return;
+  const std::vector<Cue> *cs = cues(list);
+  if (!cs) {  // the list is gone
+    *st = ListState();
+    return;
+  }
+  const size_t i = static_cast<size_t>(st->cue);
+  if (!st->cueScene) {  // set without its look (a position from the leader): take it now
+    if (i < cs->size()) st->cueScene = (*cs)[i].sceneId;
+    return;
+  }
+  if (i < cs->size() && (*cs)[i].sceneId == st->cueScene) return;
+  int best = -1;
+  size_t bestD = 0;
+  for (size_t k = 0; k < cs->size(); k++) {
+    if ((*cs)[k].sceneId != st->cueScene) continue;
+    const size_t d = k > i ? k - i : i - k;
+    if (best < 0 || d < bestD) best = static_cast<int>(k), bestD = d;
+  }
+  if (best >= 0) {
+    if (st->pending == st->cue) st->pending = best;
+    st->cue = best;
+    return;
+  }
+  // Its cue went: just before where it was, nothing pending or following
+  const int at = static_cast<int>(i < cs->size() ? i : cs->size());
+  *st = ListState();
+  st->cue = at - 1;
+  if (st->cue >= 0) st->cueScene = (*cs)[static_cast<size_t>(st->cue)].sceneId;
+}
+
+void Playback::keepPlaces() {
+  for (uint8_t l = 1; l <= kMaxLists; l++) keepPlace(l);
+  if (editing_ && !findScene(show_, editing_)) editing_ = 0;
+}
+
 void Playback::startCue(uint8_t list, size_t index) {
   ListState *st = state(list);
   st->cue = static_cast<int>(index);
   st->followArmed = false;
   const Cue &c = (*cues(list))[index];
+  st->cueScene = c.sceneId;
   if (c.delayMs) {
     st->pending = static_cast<int>(index);
     st->pendingAt = clock_.millis() + c.delayMs;
@@ -599,6 +653,7 @@ void Playback::startCue(uint8_t list, size_t index) {
 }
 
 bool Playback::cueGo(uint8_t list) {
+  keepPlace(list);
   const std::vector<Cue> *cs = cues(list);
   ListState *st = state(list);
   if (!cs || !st) return false;
@@ -610,10 +665,12 @@ bool Playback::cueGo(uint8_t list) {
 }
 
 bool Playback::cueBack(uint8_t list) {
+  keepPlace(list);
   const std::vector<Cue> *cs = cues(list);
   ListState *st = state(list);
   if (!cs || !st || st->cue <= 0 || static_cast<size_t>(st->cue) > cs->size()) return false;
   st->cue--;
+  st->cueScene = (*cs)[static_cast<size_t>(st->cue)].sceneId;
   st->pending = -1;
   applyCue(list, static_cast<size_t>(st->cue));
   st->followArmed = false;  // going back never runs forward on its own
@@ -641,7 +698,10 @@ bool Playback::runEvent(const ScheduleEvent &e) {
     case ScheduleEvent::Do::Look: return goScene(e.look, e.fadeMs);
     case ScheduleEvent::Do::Go: return cueGo(e.list);
     case ScheduleEvent::Do::Cue: return e.cue >= 1 && cueGoTo(e.cue - 1u, e.list);
-    case ScheduleEvent::Do::Release: release(); return true;
+    case ScheduleEvent::Do::Release:
+      release();
+      if (onReleaseAll) onReleaseAll();
+      return true;
   }
   return false;
 }
@@ -649,10 +709,20 @@ bool Playback::runEvent(const ScheduleEvent &e) {
 int Playback::runSchedule(int dayKey, int weekday, int minuteOfDay) {
   const int32_t key = dayKey * 1440 + minuteOfDay;
   if (key == lastScheduleKey_) return 0;
+  const int32_t last = lastScheduleKey_;
+  if (last >= 0 && key < last && last - key <= kRepeatMin) return 0;  // the hour again: already run
   lastScheduleKey_ = key;
+  // From the minute after the last one run, when that's near enough; else this minute alone
+  int32_t from = key;
+  if (last >= 0 && key > last && key - last <= kCatchUpMin) from = last + 1;
   int n = 0;
-  for (const ScheduleEvent &e : show_.schedule)
-    if (scheduleDue(e, weekday, minuteOfDay) && runEvent(e)) n++;
+  for (int32_t k = from; k <= key; k++) {
+    const int32_t daysBack = dayKey - k / 1440;
+    const int wd = static_cast<int>(((weekday - daysBack) % 7 + 7) % 7);
+    const int m = static_cast<int>(k % 1440);
+    for (const ScheduleEvent &e : show_.schedule)
+      if (scheduleDue(e, wd, m) && runEvent(e)) n++;
+  }
   return n;
 }
 
@@ -667,6 +737,7 @@ bool Playback::fading() const {
 
 void Playback::tick() {
   const uint32_t now = clock_.millis();
+  keepPlaces();  // (the show may have been replaced: an edit, a restore, the leader's)
   for (uint8_t id = 1; id <= kMaxLists; id++) {
     ListState &l = lists_[id - 1];
     if (l.pending >= 0 && static_cast<int32_t>(now - l.pendingAt) >= 0) {

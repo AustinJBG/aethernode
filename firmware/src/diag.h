@@ -26,7 +26,7 @@ void beat();
 void everySecond(void (*fn)());
 constexpr uint32_t kStuckMs = 20000;
 
-// On the Wi-Fi but nothing could be sent for this long (seen once: every send failed for lack of
+// On the Wi-Fi or the cable but nothing could be sent for this long (seen once: every send failed for lack of
 // memory, the page and the cluster went quiet and only a restart fixed it): the node restarts
 // itself, and the report says so with the memory then. It never returns.
 constexpr uint32_t kNetStuckS = 60;
@@ -39,6 +39,9 @@ constexpr uint32_t kRadioStuckMs = 10000;
 [[noreturn]] void radioStuck(uint32_t seconds, uint32_t lastError);
 constexpr int kRadioStuckReason = 33;
 int resetCode();
+// Seconds since the start, from the 64-bit timer (A-134: millis() / 1000 started again from 0 at
+// 49.7 days, in the Nodes list and in a crash report's "after N min")
+uint32_t uptimeS();
 
 // This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
 const char *restart();

@@ -12,6 +12,7 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/playback.h"
+#include "aether/restart_keep.h"
 
 using namespace aether;
 using namespace aether::cluster;
@@ -125,6 +126,75 @@ void test_take_over_mid_fade() {
   TEST_ASSERT_EQUAL(0, takeOver(c, clockB.ms + kSnapshotKeepMs, late.pb, late.node));
 }
 
+// A-77, A-71: a stand-alone node restarts 4 s into a 10 s fade, with group 1 at 77, the grand
+// master at half, blackout on, light 2 parked and asleep. It comes back with all of it.
+void test_restart_keeps_the_show() {
+  FakeClock clock;
+  Stage a(clock);
+  TEST_ASSERT_TRUE(a.pb.cueGo(1));
+  run(clock, a, 100);
+  TEST_ASSERT_TRUE(a.pb.cueGo(1));  // the 10 s fade
+  run(clock, a, 4000);
+  a.node.setGroupMaster(1, 77);
+  TEST_ASSERT_TRUE(a.node.park(2, fv(255, 9, 90, 9)));
+  a.node.merger().setGrandMaster(128);
+  a.pb.setLastScheduleKey(12345);
+  run(clock, a, 20);
+  a.node.sleep(2);
+  run(clock, a, 20);
+  a.node.merger().setBlackout(true);
+  uint8_t buf[keep::kMaxBytes];
+  const size_t n = keep::save(a.pb, a.node, a.cfg, 7, buf, sizeof(buf));
+  TEST_ASSERT_TRUE(n > 0 && n < 200);
+  TEST_ASSERT_EQUAL(0, keep::save(a.pb, a.node, a.cfg, 7, buf, 100));  // (too small: none)
+  TEST_ASSERT_EQUAL(n, keep::save(a.pb, a.node, a.cfg, 7, buf, sizeof(buf)));
+  keep::Snapshot s;
+  TEST_ASSERT_FALSE(keep::decode(buf, sizeof(buf), 8, s));  // other firmware
+  buf[n - 3] ^= 1;
+  TEST_ASSERT_FALSE(keep::decode(buf, sizeof(buf), 7, s));  // damaged
+  buf[n - 3] ^= 1;
+  TEST_ASSERT_TRUE(keep::decode(buf, sizeof(buf), 7, s));
+  TEST_ASSERT_TRUE(s.carry.state.blackout);
+  TEST_ASSERT_EQUAL(128, s.carry.state.master);
+  // The node after the restart: everything new, its clock from 0 again
+  FakeClock clockB;
+  clockB.ms = 2500;
+  Stage b(clockB);
+  TEST_ASSERT_EQUAL(2, keep::restore(s, clockB.ms, b.pb, b.node));
+  b.node.merger().setGrandMaster(s.carry.state.master);  // (the caller's)
+  b.node.merger().setBlackout(s.carry.state.blackout);
+  TEST_ASSERT_TRUE(b.node.merger().blackout());
+  TEST_ASSERT_EQUAL(128, b.node.merger().grandMaster());
+  TEST_ASSERT_EQUAL(77, b.node.groupMaster(1));
+  TEST_ASSERT_TRUE(b.node.merger().parked(1));
+  TEST_ASSERT_EQUAL(1, b.pb.currentCue(1));
+  TEST_ASSERT_EQUAL(12345, b.pb.lastScheduleKey());
+  run(clockB, b, 20);
+  run(clock, a, 20);
+  TEST_ASSERT_TRUE(b.node.asleep(2));
+  TEST_ASSERT_EQUAL(0, b.node.output(0).dim);  // blackout
+  // Blackout off on both: the same output, light 2 still asleep
+  a.node.merger().setBlackout(false);
+  b.node.merger().setBlackout(false);
+  run(clockB, b, 20);
+  run(clock, a, 20);
+  TEST_ASSERT_UINT8_WITHIN(3, a.node.output(0).dim, b.node.output(0).dim);
+  TEST_ASSERT_UINT8_WITHIN(3, a.node.output(0).r, b.node.output(0).r);
+  TEST_ASSERT_EQUAL(0, a.node.output(1).dim);
+  TEST_ASSERT_EQUAL(0, b.node.output(1).dim);
+  TEST_ASSERT_TRUE(b.look(2) == fv(255, 9, 90, 9));
+  // and the fade goes on to its end, about 6 s on
+  run(clockB, b, 6100);
+  TEST_ASSERT_EQUAL(200, b.look(1).dim);
+  TEST_ASSERT_EQUAL(1, b.pb.currentCue(1));
+  // A power cut leaves noise; a factory reset forgets it
+  keep::forget(buf, sizeof(buf));
+  TEST_ASSERT_FALSE(keep::decode(buf, sizeof(buf), 7, s));
+  uint8_t noise[keep::kMaxBytes];
+  for (size_t i = 0; i < sizeof(noise); i++) noise[i] = static_cast<uint8_t>(i * 37 + 11);
+  TEST_ASSERT_FALSE(keep::decode(noise, sizeof(noise), 7, s));
+}
+
 // A cue waiting for its delay, and a look recalled on its own, carry on too
 void test_take_over_delay_and_look() {
   FakeClock clock;
@@ -202,5 +272,6 @@ int main(int, char **) {
   RUN_TEST(test_take_over_delay_and_look);
   RUN_TEST(test_forward_only_changes);
   RUN_TEST(test_which_half_changed);
+  RUN_TEST(test_restart_keeps_the_show);
   return UNITY_END();
 }

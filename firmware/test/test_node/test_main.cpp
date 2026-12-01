@@ -535,6 +535,85 @@ void test_other_universe_and_out_of_order_ignored() {
   TEST_ASSERT_EQUAL(1, r.node.stats().outOfOrder);
 }
 
+// A-129: a console silent past the timeout is heard again whatever its sequence; a terminated
+// stream starts afresh too
+void test_a_console_back_after_silence_is_heard() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;
+  r.sacnFrame(s, 100);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  r.run(3000);  // gone quiet (it restarted)
+  s[1] = 0, s[2] = 255;
+  r.sacnFrame(s, 90);  // behind what it last sent
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->g);
+  TEST_ASSERT_EQUAL(0, r.node.stats().outOfOrder);
+  // terminated, then straight back with a lower number
+  auto end = e131(2, 100, 91, s, 0xA0, 0x40);
+  r.node.onUdp(5568, end.data(), end.size(), r.ip, r.reply, sizeof(r.reply));
+  s[2] = 0, s[3] = 255;
+  r.sacnFrame(s, 80);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->b);
+  TEST_ASSERT_EQUAL(0, r.node.stats().outOfOrder);
+  // still refused while it keeps sending
+  s[3] = 0, s[4] = 255;
+  r.sacnFrame(s, 70);
+  r.run(20);
+  TEST_ASSERT_EQUAL(1, r.node.stats().outOfOrder);
+}
+
+// A-127: a sender with a blank Source Name drives the lights (its name was the test)
+void test_a_source_with_no_name_drives_the_lights() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 200, s[4] = 255;
+  auto p = e131(2, 100, 1, s);
+  memset(&p[44], 0, 64);
+  r.node.onUdp(5568, p.data(), p.size(), r.ip, r.reply, sizeof(r.reply));
+  r.run(20);
+  TEST_ASSERT_TRUE(r.drv.last(1) != nullptr);
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
+}
+
+// A-71: a light the last leader put to sleep stays asleep when this member leads, the console's
+// level still live; a new look wakes it. A light it left lit isn't held.
+void test_a_sleep_kept_over_a_hand_over() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 200, s[3] = 255;  // light 1: blue at 200
+  s[5] = 180, s[6] = 255;  // light 2: red at 180
+  r.node.setRemote(true);
+  r.sacnFrame(s, 1);
+  FixtureValues held, lit;  // the leader's output: light 1 held at 0 under its look
+  held.b = 255;
+  lit.dim = 180, lit.r = 255;
+  r.node.setRemoteValue(1, held);
+  r.node.setRemoteFire(1, 0x83);  // its last fire was a sleep
+  r.node.setRemoteValue(2, lit);
+  r.node.setRemoteFire(2, 0x02);
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  const size_t before = r.drv.sets.size();
+  r.node.setRemote(false);  // the leader went quiet: this node leads
+  for (uint8_t q = 2; q < 50; q++) {
+    r.sacnFrame(s, q);
+    r.run(100);
+  }
+  TEST_ASSERT_TRUE(r.node.asleep(1));
+  TEST_ASSERT_FALSE(r.node.asleep(2));
+  for (size_t k = before; k < r.drv.sets.size(); k++)
+    if (r.drv.sets[k].first == 1) TEST_ASSERT_EQUAL(0, r.drv.sets[k].second.dim);
+  TEST_ASSERT_EQUAL(180, r.drv.last(2)->dim);
+  s[0] = 150;  // a new look
+  r.sacnFrame(s, 60);
+  r.run(20);
+  TEST_ASSERT_FALSE(r.node.asleep(1));
+  TEST_ASSERT_EQUAL(150, r.drv.last(1)->dim);
+}
+
 void test_hold_last_look_when_source_stops() {
   NodeRig r;
   std::vector<uint8_t> s(512, 0);
@@ -1218,6 +1297,9 @@ int main(int, char **) {
   RUN_TEST(test_values_cleared_from_the_queue_still_go_out);
   RUN_TEST(test_other_universe_and_out_of_order_ignored);
   RUN_TEST(test_hold_last_look_when_source_stops);
+  RUN_TEST(test_a_sleep_kept_over_a_hand_over);
+  RUN_TEST(test_a_console_back_after_silence_is_heard);
+  RUN_TEST(test_a_source_with_no_name_drives_the_lights);
   RUN_TEST(test_artnet_dmx_and_poll);
   RUN_TEST(test_artnet_disabled);
   RUN_TEST(test_identify_overrides_then_releases);

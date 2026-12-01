@@ -47,22 +47,33 @@ void Merger::remap(const std::vector<int> &from) {
   }
 }
 
+static bool isNetwork(SourceKind k) { return k == SourceKind::Sacn || k == SourceKind::ArtNet || k == SourceKind::Usb; }
+
 int Merger::findOrAddSource(const SourceId &id, SourceKind kind, const char *name) {
   int freeSlot = -1;
+  size_t network = 0;
   for (size_t i = 0; i < kMaxSources; i++) {
     if (sources_[i].used && sources_[i].id == id && sources_[i].kind == kind) return static_cast<int>(i);
+    if (sources_[i].used && isNetwork(sources_[i].kind)) network++;
     if (!sources_[i].used && freeSlot < 0) freeSlot = static_cast<int>(i);
   }
-  if (freeSlot < 0) return -1;  // full: ignore new sources until one drops out
+  // Full: a new network source waits until one drops out (counted); the local ones always fit, as
+  // there is one of each and three slots beyond the network's
+  if (freeSlot < 0 || (isNetwork(kind) && network >= kNetSources)) {
+    refused_++;
+    return -1;
+  }
   Source &s = sources_[freeSlot];
   s = Source();
   s.used = true;
   s.gen = ++nextGen_;
   s.id = id;
   s.kind = kind;
-  if (name) {
+  if (name && name[0]) {
     strncpy(s.name, name, sizeof(s.name) - 1);
     s.name[sizeof(s.name) - 1] = '\0';
+  } else {
+    strcpy(s.name, "(unnamed)");  // A-127: a sender that leaves its name blank
   }
   switch (kind) {
     case SourceKind::Sacn: s.basePriority = 100; break;
@@ -139,8 +150,9 @@ void Merger::onPerAddressPriority(const SourceId &id, uint16_t universe, const u
 void Merger::dropSource(int i) { sources_[i] = Source(); }
 
 void Merger::onTerminated(const SourceId &id) {
+  // Only an sACN source: a CID made to look like a fixed tag dropped the park or local playback (A-128)
   for (size_t i = 0; i < kMaxSources; i++)
-    if (sources_[i].used && sources_[i].id == id) dropSource(static_cast<int>(i));
+    if (sources_[i].used && sources_[i].kind == SourceKind::Sacn && sources_[i].id == id) dropSource(static_cast<int>(i));
 }
 
 static uint8_t tagFor(SourceKind k) { return static_cast<uint8_t>(k); }
@@ -197,10 +209,14 @@ bool Merger::tick() {
     uint32_t bestChanged = 0;
     uint8_t htpDim = 0;
     for (size_t i = 0; i < kMaxSources; i++) {
-      const Source &s = sources_[i];
+      Source &s = sources_[i];
       if (!s.used || f >= s.entries.size()) continue;
-      const Entry &e = s.entries[f];
+      Entry &e = s.entries[f];
       if (!entryLive(s, e, now)) continue;
+      // A value unchanged for longer than 2^30 ms (12.4 days) reads as changed 2^30 ms ago, so the
+      // latest-change comparison below stays inside 32 bits (A-130: after 24.8 days unchanged, a
+      // power-up look beat the console's newer change on an equal priority)
+      if (now - e.changedMs > kOldMs) e.changedMs = now - kOldMs;
       if (e.prio > bestPrio) {
         best = static_cast<int>(i), bestPrio = e.prio, bestChanged = e.changedMs, htpDim = e.v.dim;
       } else if (e.prio == bestPrio) {

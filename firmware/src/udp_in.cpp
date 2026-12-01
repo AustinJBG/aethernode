@@ -50,6 +50,18 @@ int UdpIn::read(uint8_t *buf, size_t size, IPAddress &from) {
   return n;
 }
 
+int UdpIn::recv(uint8_t *buf, size_t size, uint8_t fromIp[4]) {
+  IPAddress from;
+  const int n = read(buf, size, from);
+  if (n > 0)
+    for (int i = 0; i < 4; i++) fromIp[i] = from[i];
+  return n;
+}
+
+bool UdpIn::send(const uint8_t toIp[4], uint16_t port, const uint8_t *data, size_t n) {
+  return send(IPAddress(toIp[0], toIp[1], toIp[2], toIp[3]), port, data, n);
+}
+
 bool UdpIn::send(IPAddress to, uint16_t port, const uint8_t *data, size_t n) {
   if (fd_ < 0) return false;
   struct sockaddr_in a = {};

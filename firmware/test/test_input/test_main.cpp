@@ -4,7 +4,10 @@
 #include <cstring>
 #include <vector>
 
+#include "../fakes.h"
 #include "aether/artnet.h"
+#include "aether/config.h"
+#include "aether/node_core.h"
 #include "aether/patch.h"
 #include "aether/sacn.h"
 
@@ -196,6 +199,49 @@ void test_curves() {
   TEST_ASSERT_EQUAL(0, applyCurve(DimmerCurve::Linear, 20, 0));   // but 0 is still off
 }
 
+struct NullOut : OutputDriver {
+  bool begin() override { return true; }
+  void setFixture(uint16_t, const FixtureValues &) override {}
+  void tick() override {}
+  DriverStatus status() const override { return DriverStatus(); }
+};
+
+// T-07: the read loop, off the board. A datagram longer than the buffer is dropped and the next
+// one still arrives; 16 a pass, the rest on the next; an ArtPoll is answered to the sender.
+void test_udp_poll() {
+  FakeClock clock;
+  NullOut drv;
+  NodeCore node(drv, clock);
+  NodeConfig cfg;
+  cfg.universe = 1;
+  addLight(cfg, 1);
+  node.applyConfig(cfg);
+  FakeUdp u;
+  uint8_t buf[700], reply[artnet::kPollReplySize];
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255;
+  u.push(std::vector<uint8_t>(900, 0x41));
+  u.push(e131(1, 100, 1, s));
+  TEST_ASSERT_EQUAL(2, node.pollUdp(u, sacn::kPort, buf, sizeof(buf), reply, sizeof(reply)));
+  TEST_ASSERT_EQUAL_UINT32(1, node.stats().tooBig);
+  TEST_ASSERT_EQUAL_UINT32(1, node.stats().sacnPackets);
+  TEST_ASSERT_EQUAL_UINT32(0, node.stats().badPackets);
+  for (int q = 2; q < 22; q++) u.push(e131(1, 100, static_cast<uint8_t>(q), s));
+  TEST_ASSERT_EQUAL(NodeCore::kUdpPerPass, node.pollUdp(u, sacn::kPort, buf, sizeof(buf), reply, sizeof(reply)));
+  TEST_ASSERT_EQUAL(4, node.pollUdp(u, sacn::kPort, buf, sizeof(buf), reply, sizeof(reply)));
+  TEST_ASSERT_EQUAL(0, node.pollUdp(u, sacn::kPort, buf, sizeof(buf), reply, sizeof(reply)));
+  TEST_ASSERT_EQUAL_UINT32(21, node.stats().sacnPackets);
+  TEST_ASSERT_EQUAL(0, u.sent.size());
+  const uint8_t poll[14] = {'A', 'r', 't', '-', 'N', 'e', 't', 0, 0x00, 0x20, 0, 14, 0, 0};
+  const uint8_t ip[4] = {10, 0, 0, 5}, mac[6] = {1, 2, 3, 4, 5, 6};
+  node.setNetInfo(ip, mac, true, "aethernode-1");
+  u.push(std::vector<uint8_t>(poll, poll + sizeof(poll)), 9);
+  TEST_ASSERT_EQUAL(1, node.pollUdp(u, artnet::kPort, buf, sizeof(buf), reply, sizeof(reply)));
+  TEST_ASSERT_EQUAL(1, u.sent.size());
+  TEST_ASSERT_EQUAL(artnet::kPort, u.sent[0].second);
+  TEST_ASSERT_EQUAL(artnet::kPollReplySize, u.sent[0].first.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_sacn_parse);
@@ -207,5 +253,6 @@ int main(int, char **) {
   RUN_TEST(test_patch_overlap_and_auto_address);
   RUN_TEST(test_personalities);
   RUN_TEST(test_curves);
+  RUN_TEST(test_udp_poll);
   return UNITY_END();
 }

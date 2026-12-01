@@ -72,5 +72,31 @@ class WifiFallback {
   uint32_t lostAt_ = 0, lastTry_ = 0, tries_ = 0;
 };
 
+// ---- a Wi-Fi trial's result (src/wifi_trial) ---------------------------------------------------
+// Reported on the boot it happened in and the next one (going back to the old network restarts
+// the node), then no more. A-133: it was reported on every boot for ever, and the Setup tab said
+// "Couldn't join" after every restart. `res` is what's stored: 0 none, 1 joined, 2 back on the old
+// network, with kTrialShown added once a boot has reported it. Returns what this boot reports (0,
+// 1 or 2) and sets `store` to what to keep.
+constexpr uint8_t kTrialShown = 0x80;
+uint8_t trialResultAtBoot(bool trying, uint8_t res, uint8_t &store);
+
+// ---- a node that can't send --------------------------------------------------------------------
+// Each heartbeat says whether it went out. On the Wi-Fi or a cable with an address, none for
+// kStuckMs means the node can't recover by itself (seen: every send failing for lack of memory,
+// the page and the cluster silent), and it restarts (diag::netStuck). With no link, or on its own
+// access point, a failed send says nothing about the node: the time starts over. So does a loop
+// that paused for longer than kPauseMs (an update). A-132: it was armed on the Wi-Fi only, so a
+// wired node in that state never restarted.
+class SendWatch {
+ public:
+  static constexpr uint32_t kStuckMs = 60000, kPauseMs = 15000;
+  // How long nothing has gone out (ms) once that's kStuckMs or more; else 0
+  uint32_t beat(uint32_t now, bool sent, bool linkUp);
+
+ private:
+  uint32_t last_ = 0, lastBeat_ = 0;
+};
+
 }  // namespace net_policy
 }  // namespace aether

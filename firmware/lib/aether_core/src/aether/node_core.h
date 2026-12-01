@@ -23,6 +23,7 @@ struct InputStats {
   uint32_t otherUniverse = 0;  // valid packets for a universe this node doesn't use
   uint32_t outOfOrder = 0;     // sACN sequence rule (dropped)
   uint32_t badPackets = 0;
+  uint32_t tooBig = 0;         // datagrams longer than the read buffer (dropped)
   uint32_t polls = 0;          // ArtPolls answered
   uint32_t lastPacketMs = 0;   // last packet for our universe
 };
@@ -44,6 +45,13 @@ class NodeCore {
   size_t onUdp(uint16_t port, const uint8_t *buf, size_t len, const uint8_t srcIp[4], uint8_t *reply,
                size_t replyCap);
 
+  // The datagrams waiting on `sock` (sACN or Art-Net, on `port`), up to kUdpPerPass a call, each to
+  // onUdp; an ArtPoll's answer goes back to the sender. `buf` must be bigger than any real packet:
+  // one that fills it was longer, and is dropped (cut short, it could read as a different packet).
+  // Returns how many it took.
+  static constexpr int kUdpPerPass = 16;
+  int pollUdp(UdpSocket &sock, uint16_t port, uint8_t *buf, size_t size, uint8_t *reply, size_t replyCap);
+
   // Merge and send changed lights to the driver. Call every loop.
   void tick();
 
@@ -52,6 +60,7 @@ class NodeCore {
   // they send it raw commands.
   bool identify(uint8_t lightId, uint32_t ms, bool flash = true);
   void stopIdentify();
+  void stopIdentify(uint8_t lightId);  // that light's alone
 
   // Blink test: switch a light between full white and off `hz` times a second for `ms`, over
   // every input, to see how fast the bulb really follows. hz 1-25.
@@ -95,6 +104,16 @@ class NodeCore {
   // It holds the light at 0 (gliding there at its speed) until a new look for it, and powers it
   // down once it's there.
   void sleep(uint8_t lightId);
+  // A lit look recalled or set for it here (Playback::onWake): out of its sleep, or a sleep not yet
+  // reached called off, even when the look is the one it was put to sleep at (A-126)
+  void wake(uint8_t lightId);
+  // Held asleep (sleep(), not yet woken)
+  bool asleep(uint8_t lightId) const;
+  // Asleep already, from before: a restart (A-77 keeps it) or the last leader (A-71: the light woke
+  // when a new leader took over or the node restarted, the console's level still live). It's held
+  // at 0 under the first lit look within kSleepLookMs, and wakes when the look changes from that.
+  static constexpr uint32_t kSleepLookMs = 10000;
+  void holdAsleep(uint8_t lightId);
   // What goes to a light (patch position): its look glided at its speed, then its effects,
   // submaster, grand master and blackout, which act at once. A leader sends these to the members.
   const FixtureValues &output(size_t fixture) const {
@@ -131,6 +150,7 @@ class NodeCore {
     uint8_t cid[16];
     uint16_t universe;
     uint8_t last;
+    uint32_t lastMs = 0;  // silent past the merge's timeout, any sequence is taken
   };
   void onSacn(const uint8_t *buf, size_t len);
   void onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]);
@@ -172,6 +192,7 @@ class NodeCore {
   uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
   uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
   uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
+  uint32_t remoteSleep_[8] = {0};  // a member: the leader's last fire for the light was a sleep
   uint32_t sleepWait_[8] = {0};  // to sleep once it's at 0
   // Speed: what's sent glides from where it was toward the value, in 1% steps (per patch entry)
   uint8_t speed_[256] = {0};
@@ -183,6 +204,7 @@ class NodeCore {
     bool moving = false;
     bool hold = false;                   // asleep: held at 0 until its look changes
     FixtureValues sleepLook;             // the look when it was put to sleep
+    uint32_t sleepLookBy = 0;            // holdAsleep: sleepLook is the first lit look before this
   };
   std::vector<Pace> pace_;
   std::vector<FixtureValues> out_;  // per patch position: what goes to the light

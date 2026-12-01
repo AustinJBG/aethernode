@@ -71,7 +71,15 @@ void sentFrom(std::vector<uint16_t> &out);
 // Battery lights: asks one for its battery (a job: the radio is ours for up to about a second).
 // False if a job is already running.
 bool askBattery(uint16_t addr);
-// Its last reading and how old it is; false if none yet
+// Its last reading and how old it is; false if none yet, or none in kBatteryFreshMs (the reading is
+// then let go: A-134, one 49.7 days old read as new)
+constexpr uint32_t kBatteryFreshMs = 5 * 60000;
+// The lights have something to send (main.cpp sets it every loop): a battery read waiting for its
+// answer gives the radio back at once (A-78: a cue landing just after an ask waited up to a second
+// on every light this node drives)
+void setOutputWaiting(bool on);
+// Asks in a row a light didn't answer (switched off, out of range): main.cpp asks it less often
+uint8_t batteryMisses(uint16_t addr);
 bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs);
 bool busy();  // a job is running or waiting
 // Called when a job gives the radio back, before the light drivers start again (A-81: a job's

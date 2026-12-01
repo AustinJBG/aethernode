@@ -160,16 +160,21 @@ void NodeCore::onSacn(const uint8_t *buf, size_t len) {
   }
   SourceId id;
   memcpy(id.bytes, p.cid, 16);
+  const uint32_t now = clock_.millis();
+  // Sequence check per source and universe (E1.31 6.7.2). A source silent for the merge's timeout
+  // starts afresh (A-129: a console that restarted or came back could be refused for up to 20
+  // packets, as the count it last sent was kept for ever).
+  SeqTrack *t = nullptr;
+  size_t ti = 0;
+  for (size_t k = 0; k < seq_.size(); k++)
+    if (seq_[k].universe == p.universe && memcmp(seq_[k].cid, p.cid, 16) == 0) t = &seq_[k], ti = k;
   if (p.streamTerminated) {
+    if (t) seq_.erase(seq_.begin() + static_cast<long>(ti));
     merger_.onTerminated(id);
     return;
   }
-
-  // Sequence check per source and universe (E1.31 6.7.2)
-  SeqTrack *t = nullptr;
-  for (SeqTrack &s : seq_)
-    if (s.universe == p.universe && memcmp(s.cid, p.cid, 16) == 0) t = &s;
-  if (t && !sacn::sequenceAccepted(t->last, p.sequence)) {
+  const bool silent = t && now - t->lastMs >= merger_.config().timeoutMs;
+  if (t && !silent && !sacn::sequenceAccepted(t->last, p.sequence)) {
     stats_.outOfOrder++;
     return;
   }
@@ -182,6 +187,7 @@ void NodeCore::onSacn(const uint8_t *buf, size_t len) {
     t = &seq_.back();
   }
   t->last = p.sequence;
+  t->lastMs = now;
 
   stats_.sacnPackets++;
   stats_.lastPacketMs = clock_.millis();
@@ -229,7 +235,12 @@ void NodeCore::setRemote(bool on) {
       p.from = p.to = p.mixTo = p.out = was;
       p.moving = false;
       p.hold = false;
+      p.sleepLookBy = 0;
+      // Put to sleep by the last leader and still dark: it stays asleep (A-71)
+      const bool dark = !was.dim || (!was.r && !was.g && !was.b && !was.w);
+      if (hasRemote_[lid] && dark && (remoteSleep_[lid >> 5] >> (lid & 31) & 1u)) holdAsleep(lid);
     }
+  for (uint32_t &w : remoteSleep_) w = 0;
   remote_ = on;
   forgetFires();
   for (bool &h : hasRemote_) h = false;
@@ -269,7 +280,7 @@ void NodeCore::sleep(uint8_t lightId) {
   if (!lightId) return;
   const int i = patch_.indexOfLight(lightId);
   if (i >= 0 && static_cast<size_t>(i) < pace_.size() && static_cast<size_t>(i) < merger_.fixtureCount())
-    pace_[i].hold = true, pace_[i].sleepLook = merger_.merged(static_cast<size_t>(i));
+    pace_[i].hold = true, pace_[i].sleepLook = merger_.merged(static_cast<size_t>(i)), pace_[i].sleepLookBy = 0;
   setBit(fireAsked_, lightId, true);
   setBit(sleepAsked_, lightId, true);
   fireAny_ = true;
@@ -280,7 +291,28 @@ void NodeCore::sleep(uint8_t lightId) {
   if (!remote_ && !noSend_[lightId]) setBit(sleepWait_, lightId, true);
 }
 
+void NodeCore::wake(uint8_t lightId) {
+  if (!lightId) return;
+  const int i = patch_.indexOfLight(lightId);
+  if (i >= 0 && static_cast<size_t>(i) < pace_.size()) pace_[i].hold = false, pace_[i].sleepLookBy = 0;
+  setBit(sleepWait_, lightId, false);
+}
+
+bool NodeCore::asleep(uint8_t lightId) const {
+  const int i = patch_.indexOfLight(lightId);
+  return lightId && i >= 0 && static_cast<size_t>(i) < pace_.size() && pace_[i].hold;
+}
+
+void NodeCore::holdAsleep(uint8_t lightId) {
+  const int i = patch_.indexOfLight(lightId);
+  if (!lightId || i < 0 || static_cast<size_t>(i) >= pace_.size()) return;
+  const uint32_t by = clock_.millis() + kSleepLookMs;
+  pace_[i].hold = true;
+  pace_[i].sleepLookBy = by ? by : 1;
+}
+
 void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
+  setBit(remoteSleep_, lightId, (count & 0x80) != 0);
   if (!count) {  // the leader never fired it: heard as such, so its first fire fires
     if (!bitOf(fireSeenSet_, lightId)) setBit(fireSeenSet_, lightId, true), fireSeen_[lightId] = 0;
     return;
@@ -338,6 +370,14 @@ bool NodeCore::identify(uint8_t lightId, uint32_t ms, bool flash) {
   return true;
 }
 
+void NodeCore::stopIdentify(uint8_t lightId) {
+  const int i = patch_.indexOfLight(lightId);
+  if (!lightId || i < 0 || static_cast<size_t>(i) >= identifyUntil_.size()) return;
+  merger_.releaseDirect(SourceKind::Identify, static_cast<size_t>(i));
+  identifyUntil_[static_cast<size_t>(i)] = 0;
+  if (blinkUntil_ && blinkFixture_ == static_cast<size_t>(i)) blinkUntil_ = 0;
+}
+
 void NodeCore::stopIdentify() {
   merger_.releaseAll(SourceKind::Identify);
   for (uint32_t &u : identifyUntil_) u = 0;
@@ -374,6 +414,22 @@ void NodeCore::releaseParks() { merger_.releaseAll(SourceKind::Park); }
 
 bool NodeCore::receiving(uint32_t withinMs) const {
   return stats_.lastPacketMs != 0 && clock_.millis() - stats_.lastPacketMs < withinMs;
+}
+
+int NodeCore::pollUdp(UdpSocket &sock, uint16_t port, uint8_t *buf, size_t size, uint8_t *reply, size_t replyCap) {
+  int n = 0;
+  for (; n < kUdpPerPass; n++) {
+    uint8_t from[4] = {0, 0, 0, 0};
+    const int len = sock.recv(buf, size, from);
+    if (len <= 0) break;
+    if (static_cast<size_t>(len) >= size) {
+      stats_.tooBig++;
+      continue;
+    }
+    const size_t r = onUdp(port, buf, static_cast<size_t>(len), from, reply, replyCap);
+    if (r) sock.send(from, artnet::kPort, reply, r);
+  }
+  return n;
 }
 
 void NodeCore::tick() {
@@ -420,6 +476,10 @@ void NodeCore::tick() {
     // sleep that hasn't happened yet.
     FixtureValues look = merger_.merged(i);
     Pace &pc = pace_[i];
+    if (pc.hold && pc.sleepLookBy) {  // (holdAsleep) the look it sleeps under: the first lit one
+      pc.sleepLook = look;
+      if (!dark(look) || static_cast<int32_t>(now - pc.sleepLookBy) >= 0) pc.sleepLookBy = 0;
+    }
     if (pc.hold && !sameValues(look, pc.sleepLook)) {
       pc.hold = false;
       if (!dark(look)) setBit(sleepWait_, lid, false);
@@ -430,7 +490,7 @@ void NodeCore::tick() {
     shown_[lid] = dark(out_[i]) ? 0 : static_cast<uint8_t>((out_[i].dim * 100u + 254u) / 255u);
     if (noSend_[lid]) continue;  // another node of the cluster sends to it
     const FixtureValues &v = out_[i];
-    const bool controlled = merger_.controller(i)[0] != '\0';
+    const bool controlled = merger_.controlled(i);
     if (waitForSource_[i]) {
       // Nothing live yet (a new light, or since the restart): leave the bulb as it is. Blackout
       // still reaches it: blackout means dark, whatever the bulb was showing.

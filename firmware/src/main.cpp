@@ -7,6 +7,7 @@
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
 #include <mbedtls/md.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include <cstring>
@@ -20,6 +21,7 @@
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/net_policy.h"
 #include "aether/peers.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
@@ -31,6 +33,7 @@
 #include "diag.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
+#include "kept_show.h"
 #include "sidus_mesh.h"
 #include "udp_in.h"
 #include "net.h"
@@ -141,14 +144,24 @@ static void clockLoop(uint32_t now) {
   static uint32_t at = 0;
   if (now - at < 1000) return;
   at = now;
-  const time_t t = time(nullptr);
-  if (t < 1700000000) return;  // not set yet
+  time_t t = time(nullptr);
+  if (t < 1700000000) {
+    // Not set yet. In a cluster, a member that has a clock lends it (A-76: on a show network with
+    // no internet, or a leader taking over before NTP answered, the schedule never ran). The page
+    // can set it too (POST /api/time).
+    const uint32_t c = g_peers.clusterClock(now);
+    if (!c) return;
+    struct timeval tv = {static_cast<time_t>(c), 0};
+    settimeofday(&tv, nullptr);
+    g_log.printf("Clock set from the cluster\n");
+    t = static_cast<time_t>(c);
+  }
   struct tm lt;
   localtime_r(&t, &lt);
   // In a cluster the leader runs the schedule (the others would run it again)
   const char *role = cluster_link::role();
   if (role[0] && strcmp(role, "leader") != 0) return;
-  const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
+  const int ran = g_playback.runSchedule(scheduleDay(lt.tm_year, lt.tm_yday), lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
   if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
 
@@ -367,17 +380,11 @@ static void printNet() {
   g_log.printf(" universe=%u lights=%u\n", g_cfg.universe, (unsigned)g_cfg.fixtures.size());
 }
 
+// sACN's longest packet is 638 bytes and Art-Net's 530: one that fills the buffer was longer
 static void pollUdp(UdpIn &u, uint16_t port) {
   static uint8_t buf[700];
   static uint8_t reply[artnet::kPollReplySize];
-  for (int i = 0; i < 16; i++) {
-    IPAddress from;
-    const int len = u.read(buf, sizeof(buf), from);  // one bigger than the buffer is cut to fit
-    if (len <= 0) return;
-    const uint8_t src[4] = {from[0], from[1], from[2], from[3]};
-    const size_t r = g_node.onUdp(port, buf, static_cast<size_t>(len), src, reply, sizeof(reply));
-    if (r) u.send(from, artnet::kPort, reply, r);
-  }
+  g_node.pollUdp(u, port, buf, sizeof(buf), reply, sizeof(reply));
 }
 
 // ---- status LED -----------------------------------------------------------------------------
@@ -394,7 +401,7 @@ static void updateLed() {
   const uint32_t sends = g_driver.status().sends;
   if (sends != lastSends) {
     lastSends = sends;
-    flashUntil = now + 40;
+    flashUntil = now + 40;  // (compared as a difference: A-134, it stuck inverted at the wrap)
   }
   bool provisioning = false;
   for (const SeenBulb &b : g_pairing.bulbs()) provisioning = provisioning || b.pairing;
@@ -413,7 +420,7 @@ static void updateLed() {
     const uint32_t t = now % 2000;
     on = t < 60 || (t >= 200 && t < 260);
   } else on = (now % 2000) < 60;
-  if (flashable && now < flashUntil) on = !on;
+  if (flashable && static_cast<int32_t>(flashUntil - now) > 0) on = !on;
   if (AETHER_STATUS_LED >= 0) digitalWrite(AETHER_STATUS_LED, on ? HIGH : LOW);
 }
 
@@ -435,6 +442,7 @@ static bool nodeCommand(const std::string &line) {
   if (line == "cue go") return g_log.write(g_playback.cueGo() ? "OK\n" : "ERR no next cue\n"), true;
   if (line == "cue back") return g_log.write(g_playback.cueBack() ? "OK\n" : "ERR no previous cue\n"), true;
   if (line == "release") {
+    g_node.effects().stopAll();  // (as the page's Clear all)
     g_playback.release();
     g_node.releaseParks();
     g_log.write("OK released to the network\n");
@@ -568,7 +576,7 @@ static peers::Info selfInfo() {
   i.board = kBoard;
   i.mode = g_net.modeName();
   i.rssi = g_net.mode() == Net::Mode::Wifi ? g_net.rssi() : 0;
-  i.uptimeS = millis() / 1000;
+  i.uptimeS = diag::uptimeS();
   i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
   i.trial = ota_guard::onTrial();
   i.cluster = g_cfg.clusterName;
@@ -576,6 +584,8 @@ static peers::Info selfInfo() {
   i.heapMinKB = static_cast<uint16_t>(ESP.getMinFreeHeap() / 1024);
   i.restart = diag::restart();
   i.crashes = static_cast<uint16_t>(diag::crashCount());
+  const time_t now = time(nullptr);
+  if (now >= static_cast<time_t>(peers::kClockValidS)) i.clockS = static_cast<uint32_t>(now);
   return i;
 }
 
@@ -602,19 +612,16 @@ static void peersLoop(uint32_t now) {
   static std::string selfId;
   if (selfId.empty()) selfId = selfInfo().id;
   if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
-    const uint32_t prevBeat = lastBeat;
     lastBeat = now ? now : 1;
     g_peers.setCluster(g_cfg.clusterName, heartbeatMac);
     const std::string hb = peers::heartbeat(selfInfo(), g_cfg.clusterName.empty() ? peers::Mac() : peers::Mac(heartbeatMac));
-    // The heartbeat is also the check that the node can still send: if none has gone out for
-    // kNetStuckS while it's on the Wi-Fi, it can't recover by itself (see diag::netStuck)
-    static uint32_t lastSent = 0;
-    bool sent = false;
-    sent = g_peerUdp.send(IPAddress(255, 255, 255, 255), peers::kPort, reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
-    if (now - prevBeat > 3 * peers::kIntervalMs) lastSent = 0;  // the loop was paused (an update): start over
-    const bool onWifi = g_net.mode() == Net::Mode::Wifi && WiFi.status() == WL_CONNECTED;
-    if (sent || !onWifi || !lastSent) lastSent = now ? now : 1;
-    else if (now - lastSent >= diag::kNetStuckS * 1000) diag::netStuck((now - lastSent) / 1000);
+    // The heartbeat is also the check that the node can still send: if none has gone out for a
+    // minute while it's on the Wi-Fi or the cable, it can't recover by itself (see diag::netStuck)
+    static net_policy::SendWatch watch;
+    const bool sent = g_peerUdp.send(IPAddress(255, 255, 255, 255), peers::kPort, reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
+    const bool linkUp = (g_net.mode() == Net::Mode::Wifi && WiFi.status() == WL_CONNECTED) ||
+                        (g_net.mode() == Net::Mode::Ethernet && g_net.ethUp());
+    if (const uint32_t ms = watch.beat(now, sent, linkUp)) diag::netStuck(ms / 1000);
     g_peers.expire(now);
   }
   static char buf[513];
@@ -667,7 +674,15 @@ void setup() {
   else if (g_showStore.unreadable())
     g_log.printf("WARN the stored show is unreadable (%s): it's kept where it is and this node starts with an empty one\n",
                  g_showStore.loadError().c_str());
-  if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
+  // After a crash, a watchdog or a software restart a stand-alone node carries on with the show it
+  // had (A-77); the power-up scene is for a power cut
+  uint8_t keptMaster = 255;
+  bool keptBlackout = false;
+  const size_t kept = kept_show::restore(g_playback, g_node, g_cfg, keptMaster, keptBlackout);
+  if (kept)
+    g_log.printf("Restarted (%s): carrying on with the show it had (%u lights%s)\n", diag::restart(), (unsigned)kept,
+                 keptBlackout ? ", blackout" : "");
+  else if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
     g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
 
   g_net.begin(g_cfg);
@@ -676,6 +691,11 @@ void setup() {
   ctx.store = &g_store;
   ctx.node = &g_node;
   g_playback.onFire = [](uint8_t id) { g_node.fire(id); };
+  g_playback.onWake = [](uint8_t id) { g_node.wake(id); };
+  g_playback.onReleaseAll = [] {  // the schedule's Clear all, as the page's
+    g_node.effects().stopAll();
+    g_node.releaseParks();
+  };
   ctx.drv = &g_driver;
   ctx.bluetoothUp = &g_bleUp;  // (read live: a later try can start it)
   ctx.sidus = &g_sidus;
@@ -720,6 +740,7 @@ void setup() {
   ctx.peers = &g_peers;
   ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
+  if (kept) g_web.setMaster(keptMaster, keptBlackout);
   ota_pull::Hooks oh;
   oh.cfg = &g_cfg;
   oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
@@ -812,7 +833,7 @@ void setup() {
       if (!batteries) break;
       sidus::Battery b;
       uint32_t age = 0;
-      if (!f.aputure || !sidus_mesh::battery(f.meshAddr, b, age) || age > 5 * 60000u) continue;
+      if (!f.aputure || !sidus_mesh::battery(f.meshAddr, b, age) || age > sidus_mesh::kBatteryFreshMs) continue;
       if (h.batteries.size() >= cluster::kMaxBatteryFrame) break;
       cluster::LightBattery l;
       l.light = f.lightId, l.pct = b.pct, l.cable = b.cable(), l.minutes = b.minutes;
@@ -844,10 +865,12 @@ void setup() {
 }
 
 // Battery lights (Aputure): each one this node sends to is asked for its battery about once a
-// minute. Asking takes the radio for most of a second, so it only goes when the lights are still
-// (nothing sent for 2 s) and no bulbs are pairing: a show that never rests isn't interrupted.
+// minute. Asking takes the radio for up to half a second, so it only goes when the lights are
+// still (nothing sent for 2 s) and no bulbs are pairing, and gives the radio back as soon as there
+// is something to send (A-78). A light that missed its last 3 asks (switched off) is asked every
+// 10th time: it cost the whole wait every time.
 static void batteryLoop(uint32_t now) {
-  static uint32_t lastAsk = 0, busySince = 0, quietSince = 0;
+  static uint32_t lastAsk = 0, busySince = 0, quietSince = 0, rounds = 0;
   static size_t next = 0;
   const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir() && !g_pairing.scanning();
   if (!quiet) quietSince = now;
@@ -858,11 +881,13 @@ static void batteryLoop(uint32_t now) {
   for (size_t k = 0; k < n; k++) {
     const FixtureConfig &f = g_cfg.fixtures[(next + k) % n];
     if (!f.aputure || !g_node.sends(f.lightId)) continue;
+    if (sidus_mesh::batteryMisses(f.meshAddr) >= 3 && rounds % 10 != 0) continue;
     next = (next + k + 1) % n;
-    if (sidus_mesh::askBattery(f.meshAddr)) lastAsk = now ? now : 1;
+    if (sidus_mesh::askBattery(f.meshAddr)) lastAsk = now ? now : 1, rounds++;
     return;
   }
-  lastAsk = now ? now : 1;  // none of ours: look again in a minute
+  lastAsk = now ? now : 1;  // none to ask: look again in a minute
+  rounds++;
 }
 
 void loop() {
@@ -898,6 +923,7 @@ void loop() {
       case ButtonGesture::Event::HoldReset:
         g_log.write("BUTTON network settings and passwords reset (lights and mesh key kept). Restarting.\n");
         resetNetwork(g_cfg);
+        wifi_trial::forget();
         g_store.acceptLoss();
         g_store.saveNow(g_cfg);
         delay(500);
@@ -932,6 +958,7 @@ void loop() {
     g_ntpApplied.clear();  // new network: start NTP again
   }
   clockLoop(now);
+  kept_show::loop(now, g_playback, g_node, g_cfg);  // (A-77)
   peersLoop(now);
   cluster_link::loop();
   if (g_adoptedAt) {
@@ -967,6 +994,7 @@ void loop() {
   g_playback.tick();
   g_node.tick();
   g_test.tick();
+  sidus_mesh::setOutputWaiting(!g_driver.idle() || g_sidus.wants());  // (A-78: a battery read gives way)
   if (sidus_mesh::loop()) {  // otherwise an Aputure pairing or reset has the radio
     g_router.tick();
     radioWatch(now);

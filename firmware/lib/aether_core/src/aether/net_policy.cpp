@@ -105,5 +105,23 @@ WifiFallback::Do WifiFallback::step(const In &in) {
   return Do::StopTrying;
 }
 
+uint8_t trialResultAtBoot(bool trying, uint8_t res, uint8_t &store) {
+  store = res;
+  if (trying) return 0;  // (start() cleared it)
+  if (!res || (res & kTrialShown)) return store = 0, 0;
+  store = static_cast<uint8_t>(res | kTrialShown);
+  return res & 3;
+}
+
+uint32_t SendWatch::beat(uint32_t now, bool sent, bool linkUp) {
+  if (lastBeat_ && now - lastBeat_ > kPauseMs) last_ = 0;
+  lastBeat_ = now ? now : 1;
+  if (sent || !linkUp || !last_) {
+    last_ = now ? now : 1;
+    return 0;
+  }
+  return now - last_ >= kStuckMs ? now - last_ : 0;
+}
+
 }  // namespace net_policy
 }  // namespace aether

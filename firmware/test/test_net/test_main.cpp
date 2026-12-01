@@ -164,6 +164,51 @@ static void test_across_the_clock_wrap() {
   TEST_ASSERT_EQUAL(36, tries);
 }
 
+// A-132: a minute of failed sends with a link up (Wi-Fi or cable) is stuck; with no link, never;
+// a paused loop starts the minute over
+static void test_send_watch() {
+  using net_policy::SendWatch;
+  SendWatch w;
+  uint32_t t = 1000;
+  TEST_ASSERT_EQUAL_UINT32(0, w.beat(t, true, true));
+  for (int i = 0; i < 11; i++) TEST_ASSERT_EQUAL_UINT32(0, w.beat(t += 5000, false, true));  // 55 s
+  TEST_ASSERT_EQUAL_UINT32(60000, w.beat(t += 5000, false, true));
+  // the link down (a cable out): failed sends say nothing about the node
+  SendWatch d;
+  t = 0xFFFF0000u;  // (over the clock's wrap too)
+  d.beat(t, true, true);
+  for (int i = 0; i < 40; i++) TEST_ASSERT_EQUAL_UINT32(0, d.beat(t += 5000, false, false));
+  for (int i = 0; i < 11; i++) TEST_ASSERT_EQUAL_UINT32(0, d.beat(t += 5000, false, true));  // from when it came up
+  TEST_ASSERT_TRUE(d.beat(t += 5000, false, true) >= SendWatch::kStuckMs);
+  // a sent one starts it over; so does a loop paused for an update
+  SendWatch p;
+  t = 0;
+  p.beat(t, true, true);
+  for (int i = 0; i < 6; i++) p.beat(t += 5000, false, true);  // 30 s
+  TEST_ASSERT_EQUAL_UINT32(0, p.beat(t += 40000, false, true));  // the pause
+  for (int i = 0; i < 11; i++) TEST_ASSERT_EQUAL_UINT32(0, p.beat(t += 5000, false, true));
+  TEST_ASSERT_TRUE(p.beat(t += 5000, false, true) >= SendWatch::kStuckMs);
+  TEST_ASSERT_EQUAL_UINT32(0, p.beat(t += 5000, true, true));
+  TEST_ASSERT_EQUAL_UINT32(0, p.beat(t += 5000, false, true));
+}
+
+// A-133: a Wi-Fi trial's result is reported on the boot after it, then not again
+static void test_trial_result_once() {
+  using net_policy::trialResultAtBoot;
+  uint8_t store = 0;
+  TEST_ASSERT_EQUAL(0, trialResultAtBoot(true, 0, store));  // trying
+  TEST_ASSERT_EQUAL(0, store);
+  // back on the old network (stored as 2, then the restart)
+  TEST_ASSERT_EQUAL(2, trialResultAtBoot(false, 2, store));
+  TEST_ASSERT_EQUAL(2 | net_policy::kTrialShown, store);
+  TEST_ASSERT_EQUAL(0, trialResultAtBoot(false, store, store));  // the boot after: none
+  TEST_ASSERT_EQUAL(0, store);
+  TEST_ASSERT_EQUAL(0, trialResultAtBoot(false, store, store));
+  // joined (no restart): the next boot says so once
+  TEST_ASSERT_EQUAL(1, trialResultAtBoot(false, 1, store));
+  TEST_ASSERT_EQUAL(0, trialResultAtBoot(false, store, store));
+}
+
 static void test_ip4() {
   uint32_t v = 0;
   TEST_ASSERT_TRUE(parseIp4("10.0.20.50", v));
@@ -246,5 +291,7 @@ int main() {
   RUN_TEST(test_ip4);
   RUN_TEST(test_fixed_address);
   RUN_TEST(test_fixed_address_in_the_settings);
+  RUN_TEST(test_send_watch);
+  RUN_TEST(test_trial_result_once);
   return UNITY_END();
 }

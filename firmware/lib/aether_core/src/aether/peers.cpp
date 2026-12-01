@@ -46,6 +46,7 @@ std::string heartbeat(const Info &s, const Mac &mac) {
   if (s.heapKB) d["heap"] = s.heapKB, d["heapMin"] = s.heapMinKB;
   if (!s.restart.empty()) d["restart"] = s.restart;
   if (s.crashes) d["crashes"] = s.crashes;
+  if (s.clockS) d["clock"] = s.clockS;
   std::string out;
   serializeJson(d, out);
   if (mac && out.size() >= 2 && out.back() == '}') {
@@ -85,7 +86,15 @@ bool parse(const char *buf, size_t len, Info &o) {
   o.heapMinKB = u16("heapMin");
   o.crashes = u16("crashes");
   o.restart = access::plainText(str("restart", 24), 24);
+  o.clockS = d["clock"].is<uint32_t>() ? d["clock"].as<uint32_t>() : 0;
+  if (o.clockS < kClockValidS) o.clockS = 0;
   return true;
+}
+
+uint32_t Table::clusterClock(uint32_t now) const {
+  for (const Info &n : nodes_)
+    if (n.sameCluster && n.clockS && now - n.lastSeenMs < 2 * kIntervalMs) return n.clockS + (now - n.lastSeenMs) / 1000;
+  return 0;
 }
 
 void Table::setCluster(const std::string &name, Mac mac) {

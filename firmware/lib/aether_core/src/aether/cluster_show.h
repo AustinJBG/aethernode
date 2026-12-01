@@ -67,6 +67,9 @@ struct Carry {
 size_t takeOver(const Carry &c, uint32_t now, Playback &pb, NodeCore &node);
 // What the leader sends of its timing
 Timing timingOf(const Playback &pb);
+// And of its show: the cue lists' places, masters, blackout, programmer, submasters, effects and
+// parked lights
+ShowState stateOf(const Playback &pb, NodeCore &node, const NodeConfig &cfg);
 
 // A version's text: the settings' length, a newline, the settings, then the show. Where each half
 // is, and whether it differs from ours (by hash) (O-06: every version was applied and written to

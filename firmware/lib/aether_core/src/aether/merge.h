@@ -51,7 +51,11 @@ struct SourceId {
 
 class Merger {
  public:
-  static constexpr size_t kMaxSources = 8;
+  // Network sources (sACN, Art-Net, USB) share kNetSources slots; playback, park and Flash have
+  // slots of their own beyond them (A-73: eight senders on the universe, spoofed or test tools on
+  // a venue network, filled the table and the page's faders, cues, park and Flash did nothing)
+  static constexpr size_t kNetSources = 8;
+  static constexpr size_t kMaxSources = kNetSources + 3;
 
   Merger(const Clock &clock, const Patch &patch, MergeConfig cfg = MergeConfig()) : clock_(clock), patch_(patch), cfg_(cfg) {}
 
@@ -104,6 +108,10 @@ class Merger {
   FixtureValues finish(size_t fixture, FixtureValues look, uint32_t now) const;
   // Name of the source controlling a fixture ("" = holding last look)
   const char *controller(size_t fixture) const;
+  // A source controls it (A-127: the name was the test, and a sender with no name never did)
+  bool controlled(size_t fixture) const { return fixture < out_.size() && out_[fixture].controller >= 0; }
+  // Packets from new network sources turned away because kNetSources were already sending (status)
+  uint32_t refusedPackets() const { return refused_; }
   SourceKind controllerKind(size_t fixture) const;
   bool parked(size_t fixture) const;
   size_t activeSources() const;
@@ -151,6 +159,7 @@ class Merger {
     bool fading = false;
   };
 
+  static constexpr uint32_t kOldMs = 0x40000000u;
   int findOrAddSource(const SourceId &id, SourceKind kind, const char *name);
   const std::vector<uint8_t> *papFor(const Source &s, uint16_t universe, uint32_t now) const;
   bool entryLive(const Source &s, const Entry &e, uint32_t now) const;
@@ -165,6 +174,7 @@ class Merger {
   uint8_t gm_ = 255;
   const Effects *fx_ = nullptr;
   bool blackout_ = false;
+  uint32_t refused_ = 0;
 };
 
 }  // namespace aether

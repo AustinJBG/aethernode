@@ -968,6 +968,25 @@ struct BatterySeen {
 };
 BatterySeen g_batteries[8];
 portMUX_TYPE g_battMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool g_outputWaiting = false;
+struct BatteryMiss {
+  uint16_t addr = 0;
+  uint8_t n = 0;
+};
+BatteryMiss g_battMiss[8];  // (by address: the oldest goes when it's full)
+
+void noteBatteryAnswer(uint16_t addr, bool answered) {
+  portENTER_CRITICAL(&g_battMux);
+  int slot = -1;
+  for (int i = 0; i < 8; i++)
+    if (g_battMiss[i].addr == addr) slot = i;
+  for (int i = 0; i < 8 && slot < 0; i++)
+    if (!g_battMiss[i].addr) slot = i;
+  if (slot < 0) slot = 0;
+  g_battMiss[slot].addr = addr;
+  g_battMiss[slot].n = answered ? 0 : static_cast<uint8_t>(g_battMiss[slot].n < 255 ? g_battMiss[slot].n + 1 : 255);
+  portEXIT_CRITICAL(&g_battMux);
+}
 
 // Asks a light for its battery and waits for its answer (to us or to 0x0001)
 void readBattery(uint16_t addr) {
@@ -979,8 +998,10 @@ void readBattery(uint16_t addr) {
     sendAccess(addr, nullptr, acc, sizeof(acc));
     const uint32_t until = millis() + 500;
     while (static_cast<int32_t>(until - millis()) > 0) {
+      if (g_outputWaiting) return;  // a cue, a fader: the lights first (asked again in a minute)
       Access a;
-      if (!await(op, 1, a, static_cast<uint32_t>(until - millis()))) break;
+      const uint32_t left = until - millis();
+      if (!await(op, 1, a, left < 50 ? left : 50)) continue;
       sidus::Battery b;
       if (a.src != addr || a.len != 1 + sidus::kPayload || !sidus::parseBattery(a.d + 1, b)) continue;
       portENTER_CRITICAL(&g_battMux);
@@ -997,10 +1018,13 @@ void readBattery(uint16_t addr) {
       }
       g_batteries[slot].addr = addr, g_batteries[slot].b = b, g_batteries[slot].atMs = millis();
       portEXIT_CRITICAL(&g_battMux);
+      noteBatteryAnswer(addr, true);
       return;
     }
+    noteBatteryAnswer(addr, false);  // the whole wait, and no answer
   }
 }
+
 struct Job {
   JobKind kind;
   uint16_t addr;
@@ -1336,11 +1360,29 @@ bool askBattery(uint16_t addr) {
   return queueJob(j);
 }
 
+void setOutputWaiting(bool on) { g_outputWaiting = on; }
+
+uint8_t batteryMisses(uint16_t addr) {
+  uint8_t n = 0;
+  portENTER_CRITICAL(&g_battMux);
+  for (const BatteryMiss &m : g_battMiss)
+    if (m.addr == addr) n = m.n;
+  portEXIT_CRITICAL(&g_battMux);
+  return n;
+}
+
 bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs) {
   bool ok = false;
   portENTER_CRITICAL(&g_battMux);
-  for (const BatterySeen &s : g_batteries)
-    if (s.addr == addr && s.atMs) out = s.b, ageMs = millis() - s.atMs, ok = true;
+  const uint32_t now = millis();
+  for (BatterySeen &s : g_batteries) {
+    if (s.addr != addr || !s.atMs) continue;
+    if (now - s.atMs > kBatteryFreshMs) {  // too old to show: the slot is free again
+      s = BatterySeen();
+      continue;
+    }
+    out = s.b, ageMs = now - s.atMs, ok = true;
+  }
   portEXIT_CRITICAL(&g_battMux);
   return ok;
 }

@@ -7,6 +7,7 @@
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
 #include "aether/console.h"
+#include "aether/light_tests.h"
 #include "aether/pairing.h"
 #include "aether/throughput_test.h"
 
@@ -178,6 +179,66 @@ void test_console_tune() {
   TEST_ASSERT_TRUE(r.log.text.find("ERR bad value") != std::string::npos);
 }
 
+// A-140: stopping the tests stops every one of them sending, not only the holds
+void test_light_tests_stop_together() {
+  using K = LightTests::Kind;
+  LightTests t;
+  uint32_t now = 1000;
+  t.startMatch(1, now);
+  t.startLed(2, now);
+  int match = 0, led = 0;
+  for (; now < 4000; now += 10)
+    for (LightTests::Send s = t.due(now); s.kind != K::None; s = t.due(now)) (s.kind == K::Match ? match : led)++;
+  TEST_ASSERT_EQUAL(2, match);  // white LEDs, then RGB white at 1.5 s
+  TEST_ASSERT_EQUAL(3, led);    // step 1 twice, step 2 once so far
+  TEST_ASSERT_EQUAL(2, t.stop(K::Led));  // (its light, for the caller to let go)
+  TEST_ASSERT_TRUE(t.running(K::Match));
+  t.stop(K::None);  // the page's Release, Flash's Stop
+  for (uint32_t end = now + 3000; now < end; now += 10) TEST_ASSERT_TRUE(t.due(now).kind == K::None);
+  TEST_ASSERT_FALSE(t.running(K::None));
+  // a test starting on a light ends the others on it; Flash stopped on a light ends its tests
+  t.startMatch(3, now);
+  t.startRaw(3, now);
+  t.stopOn(3, K::Raw);
+  TEST_ASSERT_FALSE(t.running(K::Match));
+  TEST_ASSERT_TRUE(t.running(K::Raw));
+  t.stopOn(3);
+  TEST_ASSERT_FALSE(t.running(K::Raw));
+  // the LED test runs its 8 steps of 2 s, each sent twice, then stops by itself
+  LightTests l;
+  l.startLed(4, 0);
+  int sends = 0;
+  for (uint32_t m = 0; m < 20000; m += 10)
+    for (LightTests::Send s = l.due(m); s.kind != K::None; s = l.due(m)) sends++, TEST_ASSERT_EQUAL(4, s.light);
+  TEST_ASSERT_EQUAL(16, sends);
+  TEST_ASSERT_EQUAL(-1, l.ledStep());
+}
+
+// A-141: a deadline is never 0 (none), even over the clock's wrap; the command tester's hold is
+// let go once it passes, so it doesn't read as on again 25 days later
+void test_deadlines() {
+  const uint32_t at = 0xFFFFFFFFu - 1499;
+  const uint32_t d = armDeadline(at, 1500);
+  TEST_ASSERT_TRUE(d != 0);
+  TEST_ASSERT_FALSE(deadlinePassed(d, at + 1499));
+  TEST_ASSERT_TRUE(deadlinePassed(d, at + 1501));
+  TEST_ASSERT_FALSE(deadlinePassed(0, 12345));  // none never comes
+  TEST_ASSERT_TRUE(armDeadline(5, 0) == 5);
+  using K = LightTests::Kind;
+  LightTests t;
+  t.startRaw(1, 1000);
+  TEST_ASSERT_TRUE(t.due(1000).kind == K::None);  // after the hold's own white
+  TEST_ASSERT_TRUE(t.due(1000 + LightTests::kAfterHoldMs).kind == K::Raw);
+  t.startRaw(1, 2000);  // held already: at once
+  TEST_ASSERT_TRUE(t.due(2000).kind == K::Raw);
+  for (uint32_t m = 2000; m < 2000 + LightTests::kRawHoldMs + 1000; m += 500) t.due(m);
+  TEST_ASSERT_FALSE(t.running(K::Raw));
+  const uint32_t later = 2000 + 25u * 86400000u;
+  t.startRaw(1, later);
+  TEST_ASSERT_TRUE(t.due(later).kind == K::None);  // a new hold: it waits for the hold's white
+  TEST_ASSERT_TRUE(t.due(later + LightTests::kAfterHoldMs).kind == K::Raw);
+}
+
 void test_burst_runs_and_reports() {
   ConsoleRig r;
   r.con.handleLine("key 11223344");
@@ -239,5 +300,7 @@ int main(int, char **) {
   RUN_TEST(test_burst_runs_and_reports);
   RUN_TEST(test_ramp_drops_stale_values);
   RUN_TEST(test_sweep_restores_tunables);
+  RUN_TEST(test_light_tests_stop_together);
+  RUN_TEST(test_deadlines);
   return UNITY_END();
 }

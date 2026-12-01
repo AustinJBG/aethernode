@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
+#include <sys/time.h>
 #include <time.h>
 #include <esp_mac.h>
 #include <lwip/sockets.h>
@@ -22,12 +23,14 @@
 #include "aether/version.h"
 #include "aether/api_args.h"
 #include "aether/board_marker.h"
+#include "aether/light_tests.h"
 #include "aether/web_guard.h"
 #include "backup.h"
 #include "board.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
 #include "esp32_advertiser.h"
+#include "kept_show.h"
 #include "ota_pull.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
@@ -215,13 +218,23 @@ uint32_t g_restartAt = 0;
 float g_master = 1.0f;
 bool g_blackout = false;
 
-// LED test: one light through each kind of command, 2 s each, so you can see which LEDs a bulb has
-// and which commands it obeys (raw commands: the light's white setting doesn't apply)
-constexpr uint32_t kLedStepMs = 2000;
-constexpr int kLedSteps = 8;
-uint8_t g_ledLight = 0;
-int g_ledStep = -1;  // -1 = not running
-uint32_t g_ledStepAt = 0;
+// The light tests that send raw commands under a hold (aether/light_tests.h). LED test: one light
+// through each kind of command, 2 s each, so you can see which LEDs a bulb has and which commands
+// it obeys (raw commands: the light's white setting doesn't apply).
+LightTests g_tests;
+using TestKind = LightTests::Kind;
+
+// Every test stopped and every hold ended: the page's Release, Flash's or the blink test's Stop
+// (A-140: those ended the holds and left the tests sending)
+void stopTests() {
+  g_tests.stop(TestKind::None);
+  g_ctx.node->stopIdentify();
+}
+
+// One test stopped, and only its light let go
+void stopTest(TestKind k) {
+  if (const uint8_t l = g_tests.stop(k)) g_ctx.node->stopIdentify(l);
+}
 
 LightCommand ledTestCommand(int step) {
   switch (step) {
@@ -555,7 +568,7 @@ void buildStatus(JsonDocument &d) {
   d["ip"] = g_ctx.net->ip().toString();
   d["ssid"] = g_ctx.net->ssid();
   d["rssi"] = g_ctx.net->rssi();
-  d["uptimeS"] = millis() / 1000;
+  d["uptimeS"] = diag::uptimeS();
   if (const uint32_t l = g_ctx.locateSecondsLeft()) d["locateS"] = l;
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
@@ -655,11 +668,11 @@ void buildStatus(JsonDocument &d) {
   }
   d["blackout"] = member ? live.blackout : g_blackout;
   d["blinkTest"] = g_ctx.node->blinkTesting();
-  if (g_ledStep >= 0) {
+  if (g_tests.ledStep() >= 0) {
     JsonObject lt = d["ledTest"].to<JsonObject>();
-    lt["light"] = g_ledLight;
-    lt["step"] = g_ledStep + 1;
-    lt["of"] = kLedSteps;
+    lt["light"] = g_tests.light(TestKind::Led);
+    lt["step"] = g_tests.ledStep() + 1;
+    lt["of"] = LightTests::kLedSteps;
   }
 
   // Who's sending: the console(s) and the node's own layers
@@ -863,7 +876,7 @@ void buildStatus(JsonDocument &d) {
       // Its battery: read here, or by the cluster node that sends to it
       sidus::Battery b;
       uint32_t age = 0;
-      bool have = sidus_mesh::battery(f.meshAddr, b, age) && age <= 5 * 60000u;
+      bool have = sidus_mesh::battery(f.meshAddr, b, age) && age <= sidus_mesh::kBatteryFreshMs;
       cluster::LightBattery lb;
       if (have) lb.pct = b.pct, lb.cable = b.cable(), lb.minutes = b.minutes;
       else if (!c.clusterName.empty()) {
@@ -882,7 +895,7 @@ void buildStatus(JsonDocument &d) {
         bo["pct"] = lb.pct;
         bo["cable"] = lb.cable;
         bo["minutes"] = lb.minutes;
-        if (age && age <= 5 * 60000u) bo["mv"] = b.mv;
+        if (age && age <= sidus_mesh::kBatteryFreshMs) bo["mv"] = b.mv;
       }
     }
     o["speed"] = f.speed;  // 255 = its type's default
@@ -977,7 +990,7 @@ void handlePostConfig() {
   g_ctx.configChanged();
   if (restart) {
     g_ctx.store->saveNow(next);  // before the restart, not batched
-    g_restartAt = millis() + 1500;
+    g_restartAt = armDeadline(millis(), 1500);
   }
   sendOk(restart);
 }
@@ -995,7 +1008,7 @@ void handleReboot() {
   if (!adminOnly()) return;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  g_restartAt = millis() + 500;
+  g_restartAt = armDeadline(millis(), 500);
   sendOk(true);
 }
 
@@ -1287,6 +1300,7 @@ void handleRelease() {
   g_ctx.node->effects().stopAll();
   g_ctx.playback->release();
   g_ctx.node->releaseParks();
+  stopTests();
   sendOk();
 }
 
@@ -1451,7 +1465,7 @@ void handleClusterJoin() {
   cluster_link::joined();
   g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
-  if (restart) g_restartAt = millis() + 1500;
+  if (restart) g_restartAt = armDeadline(millis(), 1500);
   sendOk(restart);
 }
 
@@ -1468,7 +1482,7 @@ void handleWifiTry() {
   g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  g_restartAt = millis() + 1500;
+  g_restartAt = armDeadline(millis(), 1500);
   sendOk(true);
 }
 
@@ -1564,13 +1578,32 @@ void handleLocate() {
   sendOk();
 }
 
+// POST /api/time {t: Unix seconds}: the page's clock, for a node whose clock isn't set (no
+// internet: A-76, the schedule never ran). Once the clock is set (NTP, the cluster or this) it's
+// refused, so nothing on the network can move a set clock.
+void handleTime() {
+  if (!authorised()) return;
+  Params p;
+  if (time(nullptr) >= 1700000000) return sendError(409, "the clock is already set");
+  const double t = p.num("t", 0);
+  if (!(t >= 1700000000 && t < 4102444800.0)) return sendError(400, "t: the time in Unix seconds");
+  struct timeval tv = {static_cast<time_t>(t), 0};
+  settimeofday(&tv, nullptr);
+  sendOk();
+}
+
 void handleIdentify() {
   if (!authorised()) return;
   Params p;
   int id = pathLight();
   if (reqPath(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
   if (p.num("stop", 0)) {
-    g_ctx.node->stopIdentify();
+    if (id >= 1 && id <= 255) {  // that light's Flash, and any test on it (its hold is gone)
+      g_ctx.node->stopIdentify(static_cast<uint8_t>(id));
+      g_tests.stopOn(static_cast<uint8_t>(id));
+    } else {
+      stopTests();
+    }
     return sendOk();
   }
   // ms: how long it flashes, 0.5-120 s (default 5 s)
@@ -1586,34 +1619,35 @@ void handleBlinkTest() {
   const int id = pathLight();
   const long hz = static_cast<long>(p.num("hz", 5));
   if (p.num("stop", 0) != 0) {
-    g_ctx.node->stopIdentify();
+    stopTests();
     return sendOk();
   }
   if (id < 0 || hz < 1 || hz > 25 || !g_ctx.node->blinkTest(static_cast<uint8_t>(id), static_cast<uint8_t>(hz), 5000))
     return sendError(400, "light and 1-25 blinks a second needed");
+  g_tests.stop(TestKind::None);  // (starting it ended every hold: the tests' too)
   sendOk();
 }
 
 void handleLedTest() {
   if (!adminOnly()) return;
+  Params p;
+  if (p.num("stop", 0)) {  // (A-140: it had none, and ran its 16 s whatever)
+    stopTest(TestKind::Led);
+    return sendOk();
+  }
   const int id = pathLight();
   // Flash holds the light over every input for the whole test; the node won't send it anything
   // else meanwhile, and when Flash ends the light goes back to its look
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200, false))
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Led), false))
     return sendError(404, "no such light");
-  g_ledLight = static_cast<uint8_t>(id);
-  g_ledStep = 0;
-  g_ledStepAt = millis();
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Led);
+  g_tests.startLed(static_cast<uint8_t>(id), millis());
   sendOk();
 }
 
 // Command tester: send one raw command, exactly as typed, to a light. The light is held (steady,
-// over every input) for kRawHoldMs after the last one, then goes back to its look.
+// over every input) for LightTests::kRawHoldMs after the last one, then goes back to its look.
 // {"mode":"color"|"white","bri":1-127,"r","g","b":0-255,"warm","cold":0-255}, or {"stop":true}
-constexpr uint32_t kRawHoldMs = 60000;
-uint8_t g_rawLight = 0;
-uint32_t g_rawSendAt = 0;  // 0 = nothing waiting
-uint32_t g_rawHeldUntil = 0;
 LightCommand g_rawCmd;
 
 void handleRawTest() {
@@ -1621,8 +1655,7 @@ void handleRawTest() {
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
-    g_rawSendAt = g_rawHeldUntil = 0;
-    g_ctx.node->stopIdentify();
+    stopTest(TestKind::Raw);
     return sendOk();
   }
   auto byte = [&](const char *k, int hi) { return static_cast<uint8_t>(std::max(0, std::min(hi, static_cast<int>(p.num(k, 0))))); };
@@ -1631,63 +1664,52 @@ void handleRawTest() {
   if (mode == "white") g_rawCmd = LightCommand::white(bri, byte("warm", 255), byte("cold", 255));
   else if (mode == "color") g_rawCmd = LightCommand::color(bri, byte("r", 255), byte("g", 255), byte("b", 255), byte("warm", 255), byte("cold", 255));
   else return sendError(400, "mode must be color or white");
-  const bool held = g_rawLight == id && static_cast<int32_t>(g_rawHeldUntil - millis()) > 0;
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kRawHoldMs, false)) return sendError(404, "no such light");
-  g_rawLight = static_cast<uint8_t>(id);
-  g_rawHeldUntil = millis() + kRawHoldMs;
-  // A new hold first sends the hold's own white: wait for it, then send ours (the driver's
-  // refresh resends it after that)
-  g_rawSendAt = millis() + (held ? 0 : 150);
-  if (g_rawSendAt == 0) g_rawSendAt = 1;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Raw), false))
+    return sendError(404, "no such light");
+  // A new hold first sends the hold's own white: ours goes after it (the driver's refresh resends
+  // it after that)
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Raw);
+  g_tests.startRaw(static_cast<uint8_t>(id), millis());
   sendOk();
 }
 
 // White match: flips a light between its white LEDs and its RGB white every kMatchHalfMs, so the
 // RGB white can be tuned until the two look the same. The tint is read from the settings at each
 // flip, so changing it on the page shows at the next one.
-constexpr uint32_t kMatchHalfMs = 1500, kMatchMs = 60000;
-uint8_t g_matchLight = 0;
-uint32_t g_matchStart = 0, g_matchUntil = 0;  // until 0 = not running
-int g_matchPhase = -1;
 
 void handleWhiteMatch() {
   if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
-    if (g_matchUntil) g_ctx.node->stopIdentify();
-    g_matchUntil = 0;
+    stopTest(TestKind::Match);
     return sendOk();
   }
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kMatchMs + 200, false)) return sendError(404, "no such light");
-  g_matchLight = static_cast<uint8_t>(id);
-  g_matchStart = millis() + 150;  // after the hold's own white has gone out
-  g_matchUntil = g_matchStart + kMatchMs;
-  if (g_matchUntil == 0) g_matchUntil = 1;
-  g_matchPhase = -1;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Match), false))
+    return sendError(404, "no such light");
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Match);
+  g_tests.startMatch(static_cast<uint8_t>(id), millis());  // (it starts after the hold's own white)
   sendOk();
 }
 
-void matchLoop() {
-  if (!g_matchUntil) return;
-  const uint32_t now = millis();
-  if (static_cast<int32_t>(now - g_matchStart) < 0) return;
-  if (static_cast<int32_t>(now - g_matchUntil) >= 0) {
-    g_matchUntil = 0;
-    return;  // the hold ends by itself just after
+// What the light tests send now: each in turn
+void testsLoop() {
+  for (int n = 0; n < 4; n++) {
+    const LightTests::Send s = g_tests.due(millis());
+    if (s.kind == TestKind::None) return;
+    if (s.kind == TestKind::Led) g_ctx.drv->send(s.light, ledTestCommand(s.step), true);
+    if (s.kind == TestKind::Raw) g_ctx.drv->send(s.light, g_rawCmd, true);
+    if (s.kind != TestKind::Match) continue;
+    const FixtureConfig *f = nullptr;
+    for (const FixtureConfig &x : g_ctx.cfg->fixtures)
+      if (x.lightId == s.light) f = &x;
+    if (!f) continue;
+    FixtureValues w;
+    w.dim = 255, w.w = 255;
+    g_ctx.drv->send(s.light,
+                    mapBrMesh5ch(w, s.step ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
+                    true);
   }
-  const int phase = static_cast<int>(((now - g_matchStart) / kMatchHalfMs) % 2);
-  if (phase == g_matchPhase) return;
-  g_matchPhase = phase;
-  const FixtureConfig *f = nullptr;
-  for (const FixtureConfig &x : g_ctx.cfg->fixtures)
-    if (x.lightId == g_matchLight) f = &x;
-  if (!f) return;
-  FixtureValues w;
-  w.dim = 255, w.w = 255;
-  g_ctx.drv->send(g_matchLight,
-                  mapBrMesh5ch(w, phase ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
-                  true);
 }
 
 // ---- group submasters and effects ----------------------------------------------------------
@@ -1875,7 +1897,7 @@ void handleUpdateDone() {
   g_updatePaused = false;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  g_restartAt = millis() + 800;  // (the trial was set before the image was taken)
+  g_restartAt = armDeadline(millis(), 800);  // (the trial was set before the image was taken)
   sendOk(true);
 }
 
@@ -1906,13 +1928,14 @@ void handleRestore() {
   keepSidusUsed(*g_ctx.cfg, cfg);  // the backup's list of used Aputure sender addresses is older than ours
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;
+  kept_show::forget();  // the backup's show starts afresh after the restart
   g_ctx.store->acceptLoss();
   g_ctx.showStore->acceptLoss();
   const bool savedCfg = g_ctx.store->saveNow(cfg), savedShow = g_ctx.showStore->saveNow(show);
   if (!savedCfg || !savedShow)
     return sendError(507, std::string("restored, but the ") + (savedCfg ? "show" : "settings") +
                               " couldn't be saved to the node's storage: it would be gone after a restart. Try again.");
-  g_restartAt = millis() + 1000;
+  g_restartAt = armDeadline(millis(), 1000);
   sendOk(true);
 }
 
@@ -1923,7 +1946,9 @@ void handleFactoryReset() {
   g_ctx.store->erase();
   g_ctx.showStore->erase();
   g_ctx.store->markClean();
-  g_restartAt = millis() + 800;
+  kept_show::forget();  // (not the old show back after the restart)
+  wifi_trial::forget();  // (a trial's networks: A-133)
+  g_restartAt = armDeadline(millis(), 800);
   sendOk(true);
 }
 
@@ -2230,6 +2255,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/cluster/create", HTTP_POST, handleClusterCreate);
   g_server.on("/api/cluster/invite", HTTP_GET, handleClusterInvite);
   g_server.on("/api/locate", HTTP_POST, handleLocate);
+  g_server.on("/api/time", HTTP_POST, handleTime);
   g_server.on("/api/locate", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/adopt", HTTP_GET, handleAdoptList);
   g_server.on("/api/adopt", HTTP_POST, handleAdopt);
@@ -2259,29 +2285,8 @@ void Web::loop() {
   g_server.handleClient();
   liveLoop();
   checkRemovals();
-  if (g_ledStep >= 0) {
-    // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
-    // once when the test starts) and again at 1 s, in case the bulb missed it
-    static uint8_t sent = 0;
-    uint32_t in = millis() - g_ledStepAt;
-    if (in >= kLedStepMs) {
-      g_ledStepAt = millis();
-      in = 0;
-      sent = 0;
-      if (++g_ledStep >= kLedSteps) g_ledStep = -1;
-    }
-    if (g_ledStep >= 0 && ((sent == 0 && in >= 150) || (sent == 1 && in >= 1000))) {
-      sent++;
-      g_ctx.drv->send(g_ledLight, ledTestCommand(g_ledStep), true);
-    }
-    if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
-  }
-  matchLoop();
-  if (g_rawSendAt && static_cast<int32_t>(millis() - g_rawSendAt) >= 0) {
-    g_rawSendAt = 0;
-    g_ctx.drv->send(g_rawLight, g_rawCmd, true);
-  }
-  if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
+  testsLoop();
+  if (deadlinePassed(g_restartAt, millis())) ESP.restart();
 }
 
 // ---- live updates: a minimal WebSocket server on port 81 ---------------------------------------

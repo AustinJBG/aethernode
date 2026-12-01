@@ -553,9 +553,15 @@ bool Core::sendState(const ShowState &s) {
 constexpr size_t kTimingHead = 8, kTimingEntry = 18;
 static_assert(kTimingHead + kTimingEntry * kMaxLists <= kMaxBody, "Timing: one frame");
 
+static_assert(kTimingHead + kTimingEntry * kMaxLists == kTimingMax, "kTimingMax");
+
 bool Core::sendTiming(const Timing &t) {
   if (!active_) return false;
-  uint8_t b[kTimingHead + kTimingEntry * kMaxLists];
+  uint8_t b[kTimingMax];
+  return sendFrame(Type::Timing, b, encodeTiming(t, b));
+}
+
+size_t encodeTiming(const Timing &t, uint8_t *b) {
   b[0] = 1;
   put16(b + 1, t.scene);
   put32(b + 3, t.sceneLeftMs);
@@ -572,10 +578,10 @@ bool Core::sendTiming(const Timing &t) {
     put32(e + 14, c.pendingLeftMs);
   }
   b[7] = static_cast<uint8_t>(k);
-  return sendFrame(Type::Timing, b, kTimingHead + kTimingEntry * k);
+  return kTimingHead + kTimingEntry * k;
 }
 
-static bool decodeTiming(const uint8_t *b, size_t n, Timing &t) {
+bool decodeTiming(const uint8_t *b, size_t n, Timing &t) {
   if (n < kTimingHead || b[0] != 1 || b[7] > kMaxLists || n < kTimingHead + kTimingEntry * static_cast<size_t>(b[7])) return false;
   t.scene = get16(b + 1);
   t.sceneLeftMs = get32(b + 3);

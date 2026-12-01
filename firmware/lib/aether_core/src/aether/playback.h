@@ -82,6 +82,10 @@ struct ScheduleEvent {
 
 // True if the event should run in this minute (weekday 0 = Sunday, minute of the day)
 bool scheduleDue(const ScheduleEvent &e, int weekday, int minuteOfDay);
+// A day number for runSchedule that goes up by one each day, over the new year too (A-76: the
+// year * 366 + day of the year it used jumped at the new year, and a jump runs no missed minutes).
+// year as in struct tm (since 1900), yday 0-365.
+int scheduleDay(int year, int yday);
 
 struct Show {
   std::vector<Scene> scenes;
@@ -179,9 +183,16 @@ class Playback {
   // Runs a schedule event's action now (whether or not it's on). False if its target is gone.
   bool runEvent(const ScheduleEvent &e);
   // Runs every event due in this minute, once per minute: call it with the local time whenever
-  // the clock is set. dayKey is any number that changes each day (e.g. the day of the year).
-  // Returns how many ran.
+  // the clock is set. dayKey goes up by one each day (scheduleDay). Returns how many ran.
+  // Minutes it wasn't called for, up to kCatchUpMin back, run then, each once (A-76: a busy loop,
+  // a restart or the spring clock change skipping 18:00 lost the event). The clock going back up
+  // to kRepeatMin (the autumn change) runs nothing until it passes the last minute run; further
+  // back, or forward by more than kCatchUpMin, is a new clock: only that minute runs.
+  static constexpr int32_t kCatchUpMin = 90, kRepeatMin = 120;
   int runSchedule(int dayKey, int weekday, int minuteOfDay);
+  // The last minute run (dayKey * 1440 + minute, -1 = none): kept over a restart (A-77)
+  int32_t lastScheduleKey() const { return lastScheduleKey_; }
+  void setLastScheduleKey(int32_t k) { lastScheduleKey_ = k; }
 
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();
@@ -189,6 +200,12 @@ class Playback {
   // A look's or cue's Go reached a light whose look has a one-shot effect (fxOneShot): fire it,
   // so going to the same look again fires it again (see NodeCore::fire)
   std::function<void(uint8_t lightId)> onFire;
+  // A look recalled, a cue run or a light set here touched this light: wake it if it was put to
+  // sleep (NodeCore::wake). A-126: a sleeping light stayed dark when the same look was recalled.
+  std::function<void(uint8_t lightId)> onWake;
+  // Clear all from the schedule: what goes with release() on the page, OSC and the console (the
+  // effects and the parks: NodeCore). A-143: the schedule's Clear all left them running.
+  std::function<void()> onReleaseAll;
 
   bool controls(uint8_t lightId) const { return st_[lightId].active || prog_[lightId].active; }
   // What a light was last set to locally (the end of its fade): the programmer's value, else the
@@ -229,7 +246,13 @@ class Playback {
     bool followArmed = false;  // current cue follows when its fade is done
     uint32_t fadeEnd = 0;      // when it follows: the fade's end plus the cue's follow time
     uint32_t fadeAt = 0;       // when the current cue's fade ends
+    uint16_t cueScene = 0;     // the current cue's look, to find it again after an edit (0 = not yet)
   };
+  // The list's place after the show changed under it (A-142): the same cue where it went, or,
+  // when that cue is gone, just before where it was (GO runs the next). It was reset or left on
+  // an index that now meant another cue.
+  void keepPlace(uint8_t list);
+  void keepPlaces();
   uint16_t scene_ = 0;  // the last look recalled by goScene, and when its fade ends
   uint32_t sceneAt_ = 0;
   void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);

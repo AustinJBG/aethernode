@@ -8,9 +8,11 @@
 #include <Arduino.h>
 #include <IPAddress.h>
 
+#include "aether/hal.h"
+
 namespace aether {
 
-class UdpIn {
+class UdpIn : public UdpSocket {
  public:
   bool begin(uint16_t port);
   bool beginMulticast(IPAddress group, uint16_t port);  // also takes packets sent straight to the node
@@ -19,6 +21,9 @@ class UdpIn {
   // The next waiting packet: its length (at most `size`), or 0 if there is none
   int read(uint8_t *buf, size_t size, IPAddress &from);
   bool send(IPAddress to, uint16_t port, const uint8_t *data, size_t n);
+  // (UdpSocket: NodeCore::pollUdp)
+  int recv(uint8_t *buf, size_t size, uint8_t fromIp[4]) override;
+  bool send(const uint8_t toIp[4], uint16_t port, const uint8_t *data, size_t n) override;
 
  private:
   int fd_ = -1;

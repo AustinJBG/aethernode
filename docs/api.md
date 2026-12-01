@@ -282,12 +282,13 @@ All of these are `POST`, level Control, and passed to the leader by a cluster me
 | `/api/group/{id}/master` | `value` 0-1 (needed) | Group submaster. `404 no such group`, `400` without a value | Yes |
 | `/api/park/{target}` | light values | Parks at what the light shows now, with the given channels replaced | Yes |
 | `/api/unpark/{target}` | | | Yes |
-| `/api/release` | | Stops every effect, clears the programmer, looks and cue lists, releases parks: every light goes back to the network | Yes |
-| `/api/identify/{id}` or `/api/identify` with `id` | `ms` 500-120000 (default 5000), `stop=1` | Flashes one light (a single ID, not a list or group). `stop=1` ends it. `404 no such light` | Yes |
+| `/api/release` | | Stops every effect, clears the programmer, looks and cue lists, releases parks, and ends Flash and the light tests: every light goes back to the network | Yes |
+| `/api/identify/{id}` or `/api/identify` with `id` | `ms` 500-120000 (default 5000), `stop=1` | Flashes one light (a single ID, not a list or group). `stop=1` with an ID ends that light's Flash and any light test on it; without one, every Flash and test (0.25.0). `404 no such light` | Yes |
 | `/api/effect` | `type`, `target` (default `all`), `period` 0.1-60 s (default 2), `size` 0-1 (default 1), `spread` 0-1 (default 1) | Starts an effect: `breathe`, `chase`, `rainbow`, `flicker` or `strobe`. Answers `{"ok":true,"id":<n>}`. `409` when 8 are running | Yes |
 | `/api/effect/{id}/stop`, `/api/effect/all/stop` | | `404 no such effect` | Yes |
 | `/api/programmer/clear` | `fade`, `lights` (a target; none or `all` = every light) | Clears the programmer | Yes |
 | `/api/locate` | `on` (default 1), `s` 5-600 seconds (default 120) | This node's blue LED on solid. `on=0` stops it. x-node | No |
+| `/api/time` | `t` (Unix seconds) | Sets this node's clock, for a node with no internet (the page's **Use this device's time**). Only while the clock isn't set: `409 the clock is already set`. A member with no clock takes the cluster's from a member that has one (0.25.0) | No |
 
 A light with no local level yet, whose present look has no colour and no white, gets white at full
 when `/api/fixture` sets it, so `dim` alone lights it.
@@ -519,10 +520,14 @@ All Admin except the two `GET`s. None is passed to the leader. `{id}` is one lig
 
 | Method | Path | Parameters | Notes |
 | --- | --- | --- | --- |
-| POST | `/api/blinktest/{id}` | `hz` 1-25 (default 5), `stop=1` | Blinks the light at that rate for 5 s |
-| POST | `/api/ledtest/{id}` | | Steps the light through 8 raw commands, 2 s each. Status `ledTest` shows the step |
+| POST | `/api/blinktest/{id}` | `hz` 1-25 (default 5), `stop=1` | Blinks the light at that rate for 5 s. Starting or stopping it ends the other tests too |
+| POST | `/api/ledtest/{id}` | `stop=1` | Steps the light through 8 raw commands, 2 s each. Status `ledTest` shows the step |
 | POST | `/api/rawtest/{id}` | `mode` (`color` or `white`), `bri` 1-127, `r`, `g`, `b`, `warm`, `cold` 0-255, `stop=1` | Sends one raw command and holds the light for 60 s after the last one |
 | POST | `/api/whitematch/{id}` | `stop=1` | Flips the light between its white LEDs and its RGB white every 1.5 s, for 60 s |
+
+Starting a test on a light ends any other test on it; `stop=1` on the LED test, the command tester
+or the white match ends that test and lets go of its light only (0.25.0: each stop let go of every
+held light but left the other tests sending).
 | POST | `/api/sidus` | `cmd` (query or form): `selftest` or `scan` | Runs an Aputure radio diagnostic |
 | GET | `/api/sidus` | | Open. The diagnostic's output, as plain text |
 | GET | `/api/changelog` | | Open. The release notes built into the firmware (gzip JSON) |
@@ -575,15 +580,15 @@ An `/aether` prefix is optional on every address (`/aether/cue/go`).
 | Address | Arguments | Does |
 | --- | --- | --- |
 | `/cue/go` | | Next cue on list 1 |
-| `/cue/go` | `n` | Go to cue `n` (1 or more) on list 1 |
+| `/cue/go` | `n` | Go to cue `n` (1-99999) on list 1 |
 | `/cue/<n>/go` | | Go to cue `n` on list 1 |
 | `/cue/back` | | Previous cue on list 1 |
 | `/list/<l>/go` | optional `n` | Next cue, or cue `n`, on list `l` (1-8) |
 | `/list/<l>/back` | | Previous cue on list `l` |
 | `/list/<l>/cue/<n>/go` | | Cue `n` on list `l`. `/list/<l>/<n>/go` is read the same way |
-| `/look/<n>/go` or `/scene/<n>/go` | optional fade | Recall look `n`. Without a fade, the look's own |
+| `/look/<n>/go` or `/scene/<n>/go` | optional fade | Recall look `n` (1-65535). Without a fade, the look's own |
 | `/master` | level | Grand master |
-| `/group/<n>/master` | level | Group `n`'s submaster |
+| `/group/<n>/master` | level | Group `n`'s submaster (1-255) |
 | `/blackout` | optional number | No argument, or 0.5 and above: on. Below 0.5: off |
 | `/release` | | Stops every effect, clears the programmer, looks and cues, releases parks |
 | `/effect/stop` | | Stops every effect |
@@ -630,7 +635,7 @@ effect, colour temperature, tint, built-in effects, clearing the programmer, or 
 | Effects running at once | 8 | `Effects::kMax` |
 | Groups | 32; ids 1-255 | `kMaxGroups` |
 | Lights | IDs 1-255. Each needs its channels inside one 512-channel universe with no overlap: 102 five-channel lights | `validateConfig` |
-| Sources merged at once | 8, counting the node's own layers (local, park, identify) when in use. A new console is ignored while it is full | `Merger::kMaxSources` |
+| Sources merged at once | 8 consoles (sACN, Art-Net, USB), plus the node's own layers (local, park, identify), which always have room. A new console is ignored while 8 are in (0.25.0: consoles could fill every place and lock out park, Flash and the looks) | `Merger::kNetSources` |
 | Live pages (WebSocket) | 3 | `kLiveClients` in `web.cpp` |
 | Cluster members | 16 others, so 17 nodes | `cluster::kMaxMembers` |
 | Nodes in the node list | 32 others | `peers::kMaxPeers` |

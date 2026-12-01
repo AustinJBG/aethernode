@@ -6,6 +6,7 @@
 #include <esp_core_dump.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <rom/ets_sys.h>
@@ -99,9 +100,9 @@ std::string report(int why) {
     return n;
   }
   if (why == kNetStuckReason) {
-    char n[160];
+    char n[240];
     snprintf(n, sizeof(n),
-             "Network stuck: it was on the Wi-Fi but couldn't send anything for %u s (%u KB free, biggest block %u KB), so the "
+             "Network stuck: it was on the network but couldn't send anything for %u s (%u KB free, biggest block %u KB), so the "
              "node restarted itself after %s. Firmware %s",
              (unsigned)g_atBoot.netStuck, (unsigned)(g_atBoot.netFree / 1024), (unsigned)(g_atBoot.netBlock / 1024),
              duration(g_atBoot.upS).c_str(), AETHER_FW_LABEL);
@@ -211,7 +212,7 @@ void netStuck(uint32_t seconds) {
   g_kept.netStuck = seconds ? seconds : 1;
   g_kept.netFree = ESP.getFreeHeap();
   g_kept.netBlock = static_cast<uint32_t>(largestBlock());
-  Serial.printf("\nSTUCK: on the Wi-Fi but nothing could be sent for %u s (%u KB free, biggest block %u KB): restarting\n",
+  Serial.printf("\nSTUCK: on the network but nothing could be sent for %u s (%u KB free, biggest block %u KB): restarting\n",
                 (unsigned)seconds, (unsigned)(g_kept.netFree / 1024), (unsigned)(g_kept.netBlock / 1024));
   Serial.flush();
   esp_restart();
@@ -228,12 +229,14 @@ void radioStuck(uint32_t seconds, uint32_t lastError) {
 
 int resetCode() { return g_code; }
 
+uint32_t uptimeS() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
+
 void loop(uint32_t nowMs) {
   g_beatMs = nowMs;
   static uint32_t at = 0;
   if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
   at = nowMs;
-  g_kept.upS = nowMs / 1000;
+  g_kept.upS = uptimeS();
   if (g_kept.upS % 600 == 0)
     Serial.printf("MEM %u KB free, lowest %u KB, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),
                   (unsigned)(ESP.getMinFreeHeap() / 1024), (unsigned)(largestBlock() / 1024));

@@ -35,7 +35,7 @@ class Effects {
   struct Running {
     uint8_t id = 0;
     EffectSpec spec;
-    uint32_t startMs = 0;
+    mutable uint32_t startMs = 0;  // (moved on by whole cycles as it runs: see apply)
   };
 
   // Starts an effect; returns its id (1-255), or 0 if kMax are running or the spec is empty.

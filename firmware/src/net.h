@@ -30,6 +30,8 @@ class Net {
   // the same scanner) keeps out of the way for this long
   void holdProbes(uint32_t ms) { probeHoldUntil_ = millis() + ms; }
   IPAddress ip() const;
+  // The cable is in and has an address (a wired board; false on the others)
+  bool ethUp() const;
   bool dhcp() const { return cfg_.staticIp.empty(); }
   int rssi() const;
   String ssid() const;

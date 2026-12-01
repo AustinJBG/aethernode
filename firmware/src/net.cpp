@@ -30,6 +30,14 @@ IPAddress ipOf(const std::string &s) {
 }
 }  // namespace
 
+bool Net::ethUp() const {
+#ifdef AETHER_ETH
+  return g_ethUp;
+#else
+  return false;
+#endif
+}
+
 void Net::begin(const NodeConfig &cfg) {
   cfg_ = cfg;
   live_ = &cfg;

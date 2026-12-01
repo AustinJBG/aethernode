@@ -23,6 +23,7 @@ namespace peers {
 
 constexpr uint16_t kPort = 40211;
 constexpr uint32_t kIntervalMs = 5000;  // heartbeat
+constexpr uint32_t kClockValidS = 1700000000;  // a clock before this (Nov 2023) is not set
 constexpr uint32_t kForgetMs = 20000;   // silent this long: gone
 constexpr size_t kMaxPeers = 32;
 
@@ -41,6 +42,9 @@ struct Info {
   uint16_t heapKB = 0, heapMinKB = 0;
   std::string restart;  // "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...
   uint16_t crashes = 0;
+  // Its clock (Unix seconds) when it sent this; 0 = not set. A member with no clock of its own
+  // takes the cluster's (clusterClock), so a leader taking over can still run the schedule (A-76).
+  uint32_t clockS = 0;
   std::string cluster;  // the cluster it belongs to ("" = none)
   uint32_t lastSeenMs = 0;
   // Heartbeats with this ID are coming from a second address too (heartbeats aren't signed, so
@@ -68,6 +72,9 @@ class Table {
   bool onPacket(const char *buf, size_t len, const std::string &srcIp, uint32_t now, const std::string &selfId);
   void expire(uint32_t now);
   const std::vector<Info> &nodes() const { return nodes_; }
+  // The clock of a member of our cluster heard in the last two beats (signed: only it could have
+  // sent it), moved on by the time since; 0 if none has one
+  uint32_t clusterClock(uint32_t now) const;
 
  private:
   std::vector<Info> nodes_;

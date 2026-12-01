@@ -252,7 +252,8 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   group to see its number), so a Companion button can set a whole group.
 - **Submasters:** each group gets a fader under the lights. It scales the group's intensity after
   everything else (console, cues, parks), like a console's submaster; a light in two groups gets
-  both. They start at full and aren't saved: a restart puts them back to full.
+  both. They start at full and aren't saved: a power cut puts them back to full (a crash or a
+  restart keeps them, see below).
 - **Effects:** pick an effect (**Breathe**, **Chase**, **Rainbow**, **Flicker** or **Strobe**), the
   lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
   size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
@@ -276,12 +277,14 @@ one phone shows on every other page at once. If that port is blocked, pages poll
 - **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
   recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear all. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
-  its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
-  access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
-  string). In a cluster the time zone is the cluster's: set it on one member and every member has
-  it, so the schedule runs at the same times whichever node leads. The panel shows the node's time,
-  or that the clock isn't set yet. Events are saved
-  with the looks and cues, and in backups.
+  its clock over the internet (NTP); set the time zone under **Setup > Network > Clock** (a list of
+  common ones, or any POSIX TZ string). With no internet, the panel says the clock isn't set and
+  offers **Use this device's time**: it sets the node's clock from the phone or laptop the page is
+  on, until the next restart. In a cluster the time zone is the cluster's, and a member with no
+  clock takes it from one that has it, so the schedule runs at the same times whichever node
+  leads. An event the node missed by up to 90 minutes (a restart, the clocks going forward in
+  spring) runs as soon as it can, once; when the clocks go back in autumn the repeated hour runs
+  nothing again (0.25.0). Events are saved with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
 
@@ -346,6 +349,11 @@ Looks and cues are stored on the board and survive a restart.
   that key would need resetting and pairing again, so download a backup first.
 - A **watchdog** restarts the node by itself if its main loop stops for 20 seconds. The status
   then shows why it restarted ("Stuck").
+- **After a crash, a watchdog or a restart** (not a power cut, a factory reset or a restored
+  backup), a node on its own carries on with the show it had: each light's look, where every cue
+  list was (a fade goes on from where it was), the grand master, blackout, submasters, effects,
+  parks and the lights put to sleep. The power-up look is for a power cut. A cluster has its own
+  way: the next leader carries on (0.25.0).
 - **If the node can't read what it stored.** The status on the Setup tab shows a red **Storage** line. Settings
   that this firmware can't read (after going back to older firmware, say) are kept, not replaced:
   the node runs on defaults with its own access point until you install the firmware that wrote
@@ -480,7 +488,7 @@ last restart. **Lately** lists what happened and the likely cause:
 - a member that went quiet: still on the Wi-Fi (its radio isn't reaching this node), offline on
   both (lost power, crashed or out of range), or it had no Wi-Fi already;
 - a member that came back: whether it restarted, and why (power on, power dip, crash, stuck, or
-  network stuck: on the Wi-Fi but unable to send for a minute), or didn't restart and was just out
+  network stuck: on the Wi-Fi or the cable but unable to send for a minute), or didn't restart and was just out
   of reach;
 - a member or this node losing or joining the Wi-Fi, and a crash (the report is on that node's
   page).

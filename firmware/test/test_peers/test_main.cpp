@@ -204,6 +204,35 @@ static void test_signed_heartbeats() {
   TEST_ASSERT_TRUE(v.nodes()[0].sameCluster);
 }
 
+// A-76: a member's clock, from a signed heartbeat only, for a node with none of its own
+static void test_a_member_lends_its_clock() {
+  peers::Info a = node("aethernode-ab12", "stage-left");
+  a.cluster = "Main stage";
+  a.clockS = 1764600000;
+  const std::string hb = peers::heartbeat(a, fakeMac(7));
+  peers::Info back;
+  TEST_ASSERT_TRUE(peers::parse(hb.data(), hb.size(), back));
+  TEST_ASSERT_EQUAL_UINT32(1764600000u, back.clockS);
+  peers::Table t;
+  t.setCluster("Main stage", fakeMac(7));
+  TEST_ASSERT_EQUAL_UINT32(0, t.clusterClock(1000));
+  TEST_ASSERT_TRUE(t.onPacket(hb.data(), hb.size(), "10.0.20.31", 1000, "me"));
+  TEST_ASSERT_EQUAL_UINT32(1764600003u, t.clusterClock(4000));  // moved on by the time since
+  TEST_ASSERT_EQUAL_UINT32(0, t.clusterClock(1000 + 2 * peers::kIntervalMs));  // not heard lately
+  // unsigned, so anyone could have sent it: not taken
+  const std::string plain = peers::heartbeat(a);
+  peers::Table u;
+  u.setCluster("Main stage", fakeMac(7));
+  TEST_ASSERT_TRUE(u.onPacket(plain.data(), plain.size(), "10.0.20.31", 1000, "me"));
+  TEST_ASSERT_EQUAL_UINT32(0, u.clusterClock(1000));
+  // a clock that isn't set isn't sent; a made-up early one isn't read
+  a.clockS = 0;
+  TEST_ASSERT_TRUE(peers::heartbeat(a).find("clock") == std::string::npos);
+  const char early[] = "{\"aethernode\":1,\"id\":\"aethernode-ab12\",\"clock\":5}";
+  TEST_ASSERT_TRUE(peers::parse(early, sizeof(early) - 1, back));
+  TEST_ASSERT_EQUAL_UINT32(0, back.clockS);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_heartbeat_round_trip);
@@ -214,5 +243,6 @@ int main() {
   RUN_TEST(test_second_address_for_one_id);
   RUN_TEST(test_full_table_drops_the_stalest);
   RUN_TEST(test_signed_heartbeats);
+  RUN_TEST(test_a_member_lends_its_clock);
   return UNITY_END();
 }

@@ -202,6 +202,10 @@ struct Timing {
   uint16_t scene = 0;  // 0 = none fading
   uint32_t sceneLeftMs = 0;
 };
+// Its bytes (as in a Timing frame): out holds kTimingMax; returns the length
+constexpr size_t kTimingMax = 8 + 18 * kMaxLists;
+size_t encodeTiming(const Timing &t, uint8_t *out);
+bool decodeTiming(const uint8_t *b, size_t n, Timing &t);
 
 struct LightValue {
   uint8_t lightId = 0;

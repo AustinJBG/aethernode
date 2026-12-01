@@ -103,6 +103,145 @@ struct Rig {
   }
 };
 
+// A-76: a minute the loop missed still runs, once; the autumn hour again runs nothing twice
+void test_schedule_catches_up_a_missed_minute() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  ScheduleEvent ev;
+  ev.minute = 18 * 60, ev.look = 1;
+  r.show.schedule = {ev};
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 17 * 60 + 59));
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 18 * 60 + 2));  // 18:00 and 18:01 weren't called
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + 3));
+  // the autumn change: 18:59 back to 18:00, and the hour again
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + 59));
+  for (int m = 0; m < 60; m++) TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + m));
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 19 * 60));
+  // the spring change: 01:59 to 03:00 still runs a 02:30 event
+  ScheduleEvent night;
+  night.minute = 2 * 60 + 30, night.look = 1;
+  r.show.schedule = {night};
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(101, 4, 1 * 60 + 59));
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(101, 4, 3 * 60));
+  // over midnight, each minute on its own day: 23:58 Thursday to 00:01 Friday
+  ScheduleEvent fri, thu;
+  fri.minute = 0, fri.look = 1, fri.days = 1 << 5;
+  thu = fri, thu.days = 1 << 4;
+  r.show.schedule = {fri, thu};
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(101, 4, 23 * 60 + 58));
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(102, 5, 1));
+  // a big jump (the clock set or put right) runs only the minute it lands on
+  r.show.schedule = {ev};
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(110, 4, 12 * 60));
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(110, 4, 18 * 60 + 30));
+  // the day number goes on by one over the new year (leap years too)
+  TEST_ASSERT_EQUAL(scheduleDay(125, 364) + 1, scheduleDay(126, 0));  // 2025-12-31, 2026-01-01
+  TEST_ASSERT_EQUAL(scheduleDay(124, 365) + 1, scheduleDay(125, 0));  // 2024 had 366 days
+  TEST_ASSERT_EQUAL(scheduleDay(124, 59) + 1, scheduleDay(124, 60));
+}
+
+// A-126: a light put to sleep comes back when its look is recalled again (the same look)
+void test_a_look_recalled_wakes_a_sleeping_light() {
+  Rig r;
+  r.pb.onWake = [&](uint8_t id) { r.node.wake(id); };
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 0, 255, 0));
+  TEST_ASSERT_TRUE(r.pb.goScene(1));
+  r.run(50);
+  TEST_ASSERT_EQUAL(255, r.node.output(0).dim);
+  r.node.sleep(1);
+  r.run(50);
+  TEST_ASSERT_EQUAL(0, r.node.output(0).dim);
+  TEST_ASSERT_TRUE(r.pb.goScene(1));
+  r.run(50);
+  TEST_ASSERT_EQUAL(255, r.node.output(0).dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  // a light set here wakes it too
+  r.node.sleep(2);
+  r.run(50);
+  TEST_ASSERT_EQUAL(0, r.node.output(1).dim);
+  TEST_ASSERT_TRUE(r.pb.setLight(2, fv(255, 0, 255, 0)));
+  r.run(50);
+  TEST_ASSERT_EQUAL(255, r.node.output(1).dim);
+}
+
+// A-142: a look deleted from under the cue list leaves it where it was
+void test_deleting_a_look_keeps_the_cue_list_in_place() {
+  Rig r;
+  for (uint16_t id = 1; id <= 5; id++) {
+    r.scene(id, 0, fv(255, static_cast<uint8_t>(id * 40), 0, 0), fv(255, 0, 0, 0));
+    Cue c;
+    c.sceneId = id;
+    r.show.lists[0].cues.push_back(c);
+  }
+  TEST_ASSERT_TRUE(r.pb.cueGoTo(2));  // cue 3 (look 3)
+  r.run(50);
+  TEST_ASSERT_EQUAL(2, r.pb.currentCue());
+  TEST_ASSERT_TRUE(r.pb.deleteScene(1));  // cue 1 goes: look 3 is now the second cue
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue());
+  TEST_ASSERT_TRUE(r.pb.cueGo());  // GO runs look 4, as it would have
+  r.run(50);
+  TEST_ASSERT_EQUAL(160, r.drv.last(1)->r);
+  // the current cue's own look goes: just before where it was, so GO runs the one after it
+  TEST_ASSERT_TRUE(r.pb.deleteScene(4));
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue());
+  TEST_ASSERT_TRUE(r.pb.cueGo());
+  r.run(50);
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->r);
+  // the show changed some other way (a restore, the leader's): found again on the next tick
+  std::swap(r.show.lists[0].cues[0], r.show.lists[0].cues[2]);  // [5, 3, 2]
+  r.run(10);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue());
+  // a look being edited that's deleted ends the edit
+  TEST_ASSERT_TRUE(r.pb.editScene(2));
+  TEST_ASSERT_EQUAL(2, r.pb.editing());
+  TEST_ASSERT_TRUE(r.pb.deleteScene(2));
+  TEST_ASSERT_EQUAL(0, r.pb.editing());
+}
+
+// A-144: storing the programmer into a look that isn't on stage changes only the programmer's lights
+void test_updating_a_look_off_stage_keeps_the_stage() {
+  Rig r;
+  r.scene(1, 0, fv(255, 10, 0, 0), fv(255, 20, 0, 0));
+  r.scene(2, 0, fv(255, 0, 30, 0), fv(255, 0, 40, 0));
+  TEST_ASSERT_TRUE(r.pb.goScene(2));
+  r.run(50);
+  TEST_ASSERT_TRUE(r.pb.setLight(1, fv(255, 99, 0, 0)));
+  r.run(50);
+  TEST_ASSERT_TRUE(r.pb.updateScene(1));
+  r.run(50);
+  TEST_ASSERT_EQUAL(99, r.drv.last(1)->r);  // as the programmer had it
+  TEST_ASSERT_EQUAL(40, r.drv.last(2)->g);  // still look 2: look 1's light 2 didn't snap on
+  TEST_ASSERT_EQUAL(0, r.drv.last(2)->r);
+  TEST_ASSERT_EQUAL(99, findScene(r.show, 1)->lights[0].v.r);
+  TEST_ASSERT_EQUAL(20, findScene(r.show, 1)->lights[1].v.r);
+}
+
+// A-143: the schedule's Clear all stops effects and parks, as Release does everywhere else
+void test_schedule_clear_all_stops_effects_and_parks() {
+  Rig r;
+  r.pb.onReleaseAll = [&] {
+    r.node.effects().stopAll();
+    r.node.releaseParks();
+  };
+  EffectSpec sp;
+  sp.lights = {1};
+  sp.periodMs = 1000;
+  sp.type = EffectType::Breathe;
+  sp.size = 255;
+  r.node.effects().start(sp, r.clock.millis());
+  TEST_ASSERT_TRUE(r.node.park(2, fv(255, 0, 0, 77)));
+  r.run(50);
+  TEST_ASSERT_TRUE(r.node.effects().any());
+  TEST_ASSERT_TRUE(r.node.merger().parked(1));
+  ScheduleEvent off;
+  off.minute = 23 * 60, off.act = ScheduleEvent::Do::Release;
+  r.show.schedule = {off};
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 23 * 60));
+  r.run(50);
+  TEST_ASSERT_FALSE(r.node.effects().any());
+  TEST_ASSERT_FALSE(r.node.merger().parked(1));
+}
+
 void test_show_json_round_trip_and_checks() {
   Show s;
   Scene a;
@@ -827,5 +966,10 @@ int main(int, char **) {
   RUN_TEST(test_clear_makes_no_light_states);
   RUN_TEST(test_json_text_needs_one_block_or_gives_nothing);
   RUN_TEST(test_effect_name_of_an_unknown_effect);
+  RUN_TEST(test_schedule_catches_up_a_missed_minute);
+  RUN_TEST(test_a_look_recalled_wakes_a_sleeping_light);
+  RUN_TEST(test_deleting_a_look_keeps_the_cue_list_in_place);
+  RUN_TEST(test_updating_a_look_off_stage_keeps_the_stage);
+  RUN_TEST(test_schedule_clear_all_stops_effects_and_parks);
   return UNITY_END();
 }

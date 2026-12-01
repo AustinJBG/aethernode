@@ -7,6 +7,40 @@
 
 #include "aether/hal.h"
 
+#include <deque>
+#include <utility>
+
+// Datagrams waiting to be read, and what was sent
+struct FakeUdp : aether::UdpSocket {
+  struct Gram {
+    std::vector<uint8_t> data;
+    uint8_t ip[4];
+  };
+  std::deque<Gram> in;
+  std::vector<std::pair<std::vector<uint8_t>, uint16_t>> sent;
+  int reads = 0;
+  void push(const std::vector<uint8_t> &d, uint8_t lastOctet = 5) {
+    Gram g;
+    g.data = d;
+    g.ip[0] = 10, g.ip[1] = 0, g.ip[2] = 0, g.ip[3] = lastOctet;
+    in.push_back(g);
+  }
+  int recv(uint8_t *buf, size_t size, uint8_t fromIp[4]) override {
+    reads++;
+    if (in.empty()) return 0;
+    const Gram g = in.front();
+    in.pop_front();
+    const size_t n = g.data.size() < size ? g.data.size() : size;  // (a longer one is cut, as the chip does)
+    memcpy(buf, g.data.data(), n);
+    memcpy(fromIp, g.ip, 4);
+    return static_cast<int>(n);
+  }
+  bool send(const uint8_t *, uint16_t port, const uint8_t *data, size_t n) override {
+    sent.push_back({std::vector<uint8_t>(data, data + n), port});
+    return true;
+  }
+};
+
 struct FakeClock : aether::Clock {
   uint32_t ms = 1000;
   uint32_t millis() const override { return ms; }

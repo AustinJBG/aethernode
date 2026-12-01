@@ -23,7 +23,11 @@ void onBoot();
 // Every loop. Returns +1 once when the new network is joined, -1 once when the time is up and
 // cfg holds the old network again (the caller saves and restarts), else 0.
 int loop(NodeConfig &cfg, bool joined, uint32_t nowMs);
+// The trial running, or its result for this boot and the next, and for kShowMs after it (then None)
+constexpr uint32_t kShowMs = 600000;
 State state();
+// A factory reset, the button's network reset: no trial, and neither network kept (A-133)
+void forget();
 const std::string &ssid();  // the network tried
 
 }  // namespace wifi_trial

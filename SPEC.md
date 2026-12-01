@@ -66,7 +66,9 @@ written, apart from a few lines marked *(not built)* or *(built differently)*.
   Aputure light every 15 s, never an Aputure effect (0.24.0; before, nothing was refreshed on a
   timer).
 - **Watchdog:** a software check of the main loop, 20 seconds, not a hardware watchdog. A node
-  that is on the Wi-Fi but can't send for a minute also restarts.
+  that is on the Wi-Fi or the cable but can't send for a minute also restarts. A node on its own
+  carries on with its show after a crash, a watchdog or a software restart (0.25.0; before, the
+  power-up look replaced it).
 - **Update rollback:** new firmware runs on trial, and three starts without one healthy minute
   (up a minute and on the network or its access point; five minutes without counts as a failed
   start) go back to the old one. An interrupted upload leaves the running firmware in place.
@@ -407,7 +409,7 @@ Every failure should leave the lights in a known, sensible state, never dark by 
 | Config corrupt or invalid | Boots with safe defaults plus its own access point, and keeps the last good config for restore |
 
 - **Network:** unicast sACN on the production SSID/VLAN (2.4 GHz for the dev boards), with a DHCP reservation for each node.
-- **Watchdog:** *(built differently)* a software check restarts the node if its main loop stops for 20 seconds; the power-up look, if one is chosen, covers the restart.
+- **Watchdog:** *(built differently)* a software check restarts the node if its main loop stops for 20 seconds; a node on its own comes back to the show it had, and the power-up look covers a power cut.
 - **Fallback:** keep the BR Mesh app until own-key pairing is proven and the system has run a full event. After that it isn't needed.
 
 ## Development practices
