@@ -33,8 +33,9 @@
 //            (pull one from the feed, see ota_pull.h).
 // Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
 //            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
-// With an admin password set, every POST needs it (basic auth, user "admin") or the API token
-// (?token=... or "Authorization: Bearer ...").
+// With an admin password set, every POST needs it (basic auth, user "admin"). The API token
+// (?token=... or "Authorization: Bearer ...") is enough for the routes that run the show, and
+// only those. Every route, with who may call it: docs/api.md.
 #pragma once
 
 #include <functional>

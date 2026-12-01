@@ -3,14 +3,16 @@
 # AetherNode
 
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
-speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights. Full spec: `SPEC.md`.
+speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.17.0 InDev. A standalone wireless node with a control page (Live with a console-style programmer, looks, cue lists,
-schedule, Show mode, a list of the other nodes and one-click updates for all of them, pulled from an update feed), sACN/Art-Net/OSC
-input, Bluetooth output to BR Mesh bulbs and Aputure (Sidus Mesh) lights, and clusters of nodes that
-share their lights and show. Next: one node running the show for the whole cluster, and the Aputure
-lights' built-in effects. Setup and use: `docs/standalone-setup.md`. Release notes: `CHANGELOG.md` (written in
-`changelog.json`).
+**Status:** 0.19.27 InDev. A standalone wireless node with a control page (Live with a console-style
+programmer, looks, cue lists, schedule, Show mode, a list of the other nodes and one-click updates
+for all of them, pulled from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
+bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
+their lights and show, with one node (the leader) running the show for all of them. InDev means
+not yet released for production use. Setup and use: `docs/standalone-setup.md`. Scripting a node:
+`docs/api.md`. Release notes: `CHANGELOG.md` (written in `changelog.json`). `SPEC.md` is the
+original build plan: it marks what was built and what was not.
 
 ## Flashing
 
@@ -30,7 +32,7 @@ No PlatformIO needed to put AetherNode on a board:
   on every member** on the leader does them all). Or upload
   `aethernode-<version>-<board>-ota.bin` on its **Setup > System > Firmware** page, or
   `curl -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
-  (add `-u admin:<password>` once it has an admin password).
+  (the node needs an admin password for this; with none it only takes firmware over its own access point).
 
 A USB install erases the node's settings (Wi-Fi, passwords, lights, mesh key): download a backup
 first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restore a backup or type

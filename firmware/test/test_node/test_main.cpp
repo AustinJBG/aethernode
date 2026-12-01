@@ -174,9 +174,13 @@ void test_reset_network_keeps_lights_and_key() {
   c.wifiPass = "secret-pass";
   c.apPass = "changed-pass";
   c.adminPass = "admin123";
+  c.apiToken = "old-one";
+  c.clusterName = "stage";
   c.hasMeshKey = true;
   addLight(c, 1);
   resetNetwork(c);
+  TEST_ASSERT_TRUE(c.apiToken.empty());     // a new one is made at the next start
+  TEST_ASSERT_TRUE(c.clusterName.empty());  // and the node is out of its cluster
   TEST_ASSERT_EQUAL_STRING("", c.wifiSsid.c_str());
   TEST_ASSERT_EQUAL_STRING("aethernode", c.apPass.c_str());
   TEST_ASSERT_EQUAL_STRING("", c.adminPass.c_str());

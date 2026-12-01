@@ -98,7 +98,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, taken: null,
+  status: leader, down: false, viaLeader: false, taken: null, posts: [],
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -106,6 +106,7 @@ const res = (status, body, headers = {}) => ({ ok: status >= 200 && status < 300
 g.fetch = async (u, o = {}) => {
   if (node.down) throw new Error('down');
   const post = o.method === 'POST', b = o.body ? JSON.parse(o.body) : null;
+  if (post) node.posts.push(u);
   if (u.startsWith('/api/show')) {
     if (!post) return res(200, JSON.parse(JSON.stringify(node.show)), { 'X-Show-Version': String(node.rev) });
     const m = /base=(\d+)/.exec(u);
@@ -263,6 +264,57 @@ clearNotes();
 run('recordCue()');
 await wait(900);
 check('records a cue from a member', notes().includes('Recorded cue'), notes());
+
+// -- one tap is not enough for what can't be undone (Clear all sits beside Blackout)
+const posted = start => node.posts.some(u => u.startsWith(start));
+node.posts.length = 0;
+clearNotes();
+run('__ask.push(false);clearLocal()');
+await wait(20);
+check('Clear all asks first, and does nothing on Cancel', notes().includes('ASK Clear all?') && !posted('/api/release'), notes());
+run('__ask.push(true);clearLocal()');
+await wait(20);
+check('and clears on yes', posted('/api/release'));
+node.posts.length = 0;
+run('__ask.push(false);restartNode()');
+await wait(20);
+run('__ask.push(false);clearAdmin()');
+await wait(20);
+check('Restart and Remove password ask first too',
+  notes().includes('ASK Restart this node?') && notes().includes('ASK Remove the admin password?') && !posted('/api/reboot') && !posted('/api/config'), notes());
+
+// -- a light that was removed is not selected any more, and Clear sel names only lights that exist
+{
+  const have = leader.lights.map(l => l.id), gone = Math.max(...have) + 40;
+  run('st=' + JSON.stringify(leader) + ';sel=new Set([' + have[0] + ',' + gone + ']);');
+  node.posts.length = 0;
+  run('clearProg(true)');
+  await wait(20);
+  const sent = node.posts.find(u => u.startsWith('/api/programmer/clear')) || '';
+  check('Clear sel leaves out a light that is no longer there', /lights=\d+$/.test(sent) && sent.endsWith('lights=' + have[0]), sent);
+  run('cardIds="";renderCards()');
+  check('and the list of lights drops it from the selection', run('[...sel].join()') === String(have[0]), run('[...sel].join()'));
+}
+
+// -- Space is GO on the Cues tab, whatever button was clicked last
+{
+  const q0 = g.document.querySelector, a0 = g.document.activeElement;
+  g.document.querySelector = q => (q === 'dialog[open]' ? null : q0(q));
+  const cues = g.document.getElementById('t-cues'), c0 = cues.classList;
+  cues.classList = { contains: () => true, toggle() {}, add() {}, remove() {} };
+  const space = (el, tabbed) => { g.document.activeElement = el; return run('tabbed=' + tabbed + ';spaceIsGo({code:"Space"})'); };
+  check('Space is GO after a click on a button (it used to press that button again)', space({ tagName: 'BUTTON' }, false) === true);
+  check('and with nothing focused, or a fader that was dragged', space({ tagName: 'BODY' }, false) === true && space({ tagName: 'INPUT', type: 'range' }, false) === true);
+  check('a field being typed in keeps Space', space({ tagName: 'INPUT', type: 'text' }, false) === false && space({ tagName: 'SELECT' }, false) === false);
+  check('so does a button reached with Tab', space({ tagName: 'BUTTON' }, true) === false && space({ tagName: 'BODY' }, true) === true);
+  check('and other keys are left alone', run('tabbed=false;spaceIsGo({code:"Enter"})') === false);
+  g.document.querySelector = () => ({});  // a dialog is open
+  check('an open dialog keeps Space for its own buttons', space({ tagName: 'BUTTON' }, false) === false);
+  cues.classList = c0;
+  g.document.querySelector = q0;
+  g.document.activeElement = a0;
+  run('tabbed=false');
+}
 
 // -- the node goes away
 node.down = true;

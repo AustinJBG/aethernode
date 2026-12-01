@@ -70,8 +70,8 @@
         button while you click Install.</li>
     </ol>
     <p class="warn">Installing over USB starts the node fresh: its Wi-Fi, passwords, lights and mesh
-      key are erased. To keep them, download a backup first (Setup &gt; Firmware), or update over
-      Wi-Fi instead (below).</p>
+      key are erased. To keep them, download a backup first (Setup &gt; System &gt; Backup and
+      restore), or update over Wi-Fi instead (below).</p>
     <div class="install">
       <esp-web-install-button id="btn" manifest="firmware/esp32dev/manifest.json">
         <button slot="activate">Install</button>
@@ -92,17 +92,22 @@
         <b>Access point password: ...</b>. Read it before you unplug the board in step 1: in the
         installer, open <b>Logs &amp; Console</b> and reset the board. Write it on the node's label.</li>
       <li>The setup page opens by itself (or browse to <b>http://192.168.4.1</b>). Under
-        <b>Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
+        <b>Setup &gt; Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
         <b>Save and restart</b>. Then find it at <b>http://aethernode-xxxx.local</b>.</li>
     </ol>
+    <p class="muted">These images carry no mesh key. Aputure lights don't need one. Before pairing
+      BR Mesh bulbs, restore a backup from a node that has the key (Setup &gt; System &gt; Backup
+      and restore), or type <code>newkey</code> in the installer's Logs &amp; Console to make one.</p>
     <p class="muted">The WT32-ETH01 also joins a wired network by itself: plug in Ethernet. Set an
       admin password under Setup &gt; Security before the node goes on a shared network.</p>
   </section>
 
   <section>
     <h2>Updating a node that's already running</h2>
-    <p>No USB needed, and it keeps everything on the node. Download the update file for its board,
-      then on the node's page go to <b>Setup &gt; Firmware</b>, choose the file and tap
+    <p>No USB needed, and it keeps everything on the node. On the node's page go to
+      <b>Setup &gt; System</b> and tap <b>Check for updates</b>, then <b>Install</b> (in a cluster,
+      <b>Install on every member</b>): the node downloads the firmware itself. Or download the
+      update file for its board, choose it under <b>Firmware</b> on the same page and tap
       <b>Update</b> (or <b>Update all nodes</b>). From a terminal:</p>
     <p><code>curl -u admin:&lt;admin-password&gt; -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
     <p class="muted">The node needs an admin password for this. With none set it only takes
@@ -112,6 +117,8 @@
       <a id="fota" href="firmware/esp32dev/aethernode-esp32dev-ota.bin" download>Wi-Fi update file</a> ·
       <a id="ffull" href="firmware/esp32dev/aethernode-esp32dev.bin" download>full USB image</a>
       (for <code>flash.ps1</code> / <code>flash.py</code>, flashed at 0x0).</p>
+    <p class="muted">AetherNode is MIT licensed (<a href="LICENSE.txt">licence</a>). The images
+      include third-party software: <a href="THIRD_PARTY.md">notices</a>.</p>
   </section>
 </main>
 <script>

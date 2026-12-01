@@ -77,6 +77,10 @@ jobs:
           mv site/release release
           cp installer/index.html docs/logo.svg scripts/flash.py scripts/flash.ps1 site/
           cp scripts/flash.py scripts/flash.ps1 release/
+          # the licence and the third-party notices go wherever the binaries go
+          cp LICENSE site/LICENSE.txt
+          cp THIRD_PARTY.md site/
+          cp LICENSE THIRD_PARTY.md release/
 
       # The update feed, from the same build: latest.json and the update files side by side
       - name: Update feed

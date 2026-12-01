@@ -6,11 +6,11 @@
 <title>AetherNode</title>
 <style>
 /* ---- themes: a background (data-base) and an accent (data-accent) on <html>, saved in this browser ---- */
-:root{color-scheme:dark;--bg:#0c0d10;--p1:#14161a;--p2:#1a1d22;--p3:#22262c;--line:#262a31;--line2:#343a43;--ink:#e8eaed;--mute:#9298a2;--faint:#666c76;
+:root{color-scheme:dark;--bg:#0c0d10;--p1:#14161a;--p2:#1a1d22;--p3:#22262c;--line:#262a31;--line2:#343a43;--ink:#e8eaed;--mute:#9298a2;--faint:#8b919b;
 --ok:#3ecf8e;--info:#5b8def;--warn:#ff8a3d;--bad:#ff5d5d;--track:linear-gradient(90deg,#2b2f36,#cfd3da);--shadow:0 12px 40px #000b;--r:12px;
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--acc:#5b8cff;--acc-ink:#fff}
 [data-base=black]{--bg:#000;--p1:#0b0c0e;--p2:#121418;--p3:#1a1d22;--line:#1e2126;--line2:#2b3038}
-[data-base=light]{color-scheme:light;--bg:#eef0f3;--p1:#fff;--p2:#f5f6f8;--p3:#e9ecf0;--line:#e0e3e8;--line2:#cdd2da;--ink:#15181d;--mute:#576070;--faint:#8a909b;
+[data-base=light]{color-scheme:light;--bg:#eef0f3;--p1:#fff;--p2:#f5f6f8;--p3:#e9ecf0;--line:#e0e3e8;--line2:#cdd2da;--ink:#15181d;--mute:#576070;--faint:#6b7280;
 --ok:#11a36a;--info:#3b6fe0;--warn:#e0690f;--bad:#dc3b3b;--track:linear-gradient(90deg,#d4d8de,#4a515d);--shadow:0 12px 40px #0002}
 [data-accent=blue]{--acc:#5b8cff;--acc-ink:#fff}[data-accent=cyan]{--acc:#22c3e6;--acc-ink:#03222a}[data-accent=teal]{--acc:#2dd4a7;--acc-ink:#032a1f}
 [data-accent=violet]{--acc:#9d7cff;--acc-ink:#fff}[data-accent=pink]{--acc:#f472b6;--acc-ink:#2d0618}[data-accent=red]{--acc:#ff5f5f;--acc-ink:#2a0505}
@@ -68,6 +68,9 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line2);background:var(--p2);border-radius:8px;padding:0 14px;height:38px;cursor:pointer;font-weight:500;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
 .btn:hover:not(:disabled){background:var(--p3);border-color:color-mix(in srgb,var(--line2),var(--ink) 18%)}.btn:disabled{opacity:.4;cursor:default}
 .btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+/* a touch screen: nothing smaller than a fingertip, and room between Edit and Delete */
+@media(pointer:coarse){.btn{height:44px}.btn.sm{height:40px;min-width:40px;padding:0 12px;font-size:13px}.seg{height:40px}.sw button,.accs button{width:40px;height:40px}.enc .pm .btn{width:40px}
+input[type=checkbox]{width:24px;height:24px}td .btn.sm.bad{margin-left:12px}}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}.btn.pri:hover:not(:disabled){background:color-mix(in srgb,var(--acc),#fff 14%);border-color:color-mix(in srgb,var(--acc),#fff 14%)}
 .btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.bad:hover:not(:disabled){background:color-mix(in srgb,var(--bad) 12%,var(--p2))}
 .btn.lit{background:var(--bad);border-color:var(--bad);color:#1a0505}
@@ -94,18 +97,18 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}.enc.ct input[type=range]{--t:linear-gradient(90deg,#3a2a1a,#ff9a3c 12%,#fff1d6 45%,#cfe2ff)}.enc.gm input[type=range]{--t:linear-gradient(90deg,#c23bd4,#555 50%,#3fd46a)}
 .enc.gm input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
 .live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
-.rail{position:sticky;top:76px}
-@media(max-width:900px){.live{grid-template-columns:1fr}.rail{position:static}}
+.rail,.run-side{position:sticky;top:calc(var(--hdr,60px) + 16px);max-height:calc(100vh - var(--hdr,60px) - 32px);max-height:calc(100dvh - var(--hdr,60px) - 32px);overflow-y:auto;scrollbar-width:thin}
+@media(max-width:900px){.live{grid-template-columns:1fr}.rail,.run-side{position:static;max-height:none;overflow:visible}}
 /* Show mode: run the show, nothing to edit */
 nav{position:relative}nav .navrun{display:none;position:absolute;top:3px;bottom:3px;left:3px;align-items:center;padding:0 14px;border-radius:7px;background:var(--p3);color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc);font-weight:500;white-space:nowrap}
 /* Show mode keeps the tab bar's size, so the header doesn't move: the tabs hide in place */
 body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run .tab{display:none!important}body.run #t-run{display:block!important}
-.run{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}.run-side{display:grid;gap:16px;position:sticky;top:76px}
+.run{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}.run-side{display:grid;gap:16px}
 .run-main{display:grid;gap:16px}.run-lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
 .rl-n{display:grid;grid-template-columns:44px 1fr;gap:4px 10px;margin:2px 0 14px;align-items:baseline}.rl-n b{font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl-n span:last-child{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .run-looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.run-looks .btn{height:64px;font-size:16px;font-weight:600;white-space:normal;line-height:1.2}
-@media(max-width:900px){.run{grid-template-columns:minmax(0,1fr)}.run-side{position:static}}.run>*,.run-side>*,.run-main>*{min-width:0}
+@media(max-width:900px){.run{grid-template-columns:minmax(0,1fr)}}.run>*,.run-side>*,.run-main>*{min-width:0}
 @media(max-width:520px){.run-looks{grid-template-columns:1fr 1fr}}
 .gm{display:flex;align-items:baseline;gap:6px;margin-left:auto}.gm b{font:600 22px var(--mono)}
 .sel-n{font:600 12px var(--mono);color:var(--acc)}
@@ -121,7 +124,8 @@ body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run
 .fx{position:relative;background:var(--p1);border:1px solid var(--line);border-radius:var(--r);padding:11px 12px;cursor:pointer;user-select:none;transition:border-color .12s,box-shadow .12s,transform .06s}
 .fx:hover{border-color:var(--line2)}.fx:active{transform:scale(.985)}
 .fx.inprog .fx-id{color:var(--warn)}.editbar{border-color:var(--warn);margin-bottom:8px}
-.fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}
+.fx.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 0 22px -8px var(--acc)}.fx.sel .fx-id::after{content:" \2713"}
+.fx:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .fx.parked{background:repeating-linear-gradient(135deg,var(--p1) 0 10px,color-mix(in srgb,var(--warn) 7%,var(--p1)) 10px 20px)}
 .fx-h{display:flex;align-items:center;justify-content:space-between;gap:6px}.fx-id{font:700 13px var(--mono);color:var(--mute)}.fx.sel .fx-id{color:var(--acc)}
 .st{font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:4px;color:var(--faint);border:1px solid var(--line2)}
@@ -150,7 +154,8 @@ tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inse
 /* ---- toast and dialogs ---- */
 #lostBar{position:sticky;top:0;z-index:60;background:var(--bad);color:#fff;padding:9px 16px;text-align:center;font-weight:600}
 body.lost main{opacity:.4;filter:grayscale(.6);pointer-events:none}
-#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9}
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(560px,92vw);padding:11px 16px;border-radius:10px;background:var(--p3);border:1px solid var(--line2);box-shadow:var(--shadow);display:none;z-index:9;cursor:pointer}
+#msg.bad{border-color:var(--bad);color:var(--bad)}
 dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:var(--shadow)}
 dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}dialog[open]{animation:pop .16s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
 dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
@@ -314,10 +319,11 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <label class="f" style="margin-top:16px">Restore from a file</label><input type="file" id="rsFile" accept=".json"><div class="acts"><button class="btn" onclick="restore()">Restore</button></div>
 <p class="tips">A backup holds settings, lights, looks and cues, with the mesh key encrypted by the password, so a spare node can take over without re-pairing. Restoring needs the same password and restarts the node.</p></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>System</h2></div>
-<div class="row"><button class="btn" onclick="api('/api/reboot',{}).then(()=>note('Restarting...'))">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
-<p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p></div>
+<div class="row"><button class="btn" onclick="restartNode()">Restart</button><span class="grow"></span><button class="btn bad" onclick="factoryReset()">Factory reset</button></div>
+<p class="tips">Factory reset erases everything on the node: network, lights, looks, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p>
+<p class="tips">AetherNode is MIT licensed and includes third-party software: the notices are in <b>THIRD_PARTY.md</b> at github.com/AustinJBG/aethernode and beside every release.</p></div>
 </div></div>
-</main><div id="msg"></div>
+</main><div id="msg" role="status" aria-live="polite" title="Tap to dismiss" onclick="this.style.display='none'"></div>
 <dialog id="ask" class="ask"><form method="dialog" class="in"><h2 id="askT"></h2><p id="askX"></p><input id="askI" type="text" autocomplete="off">
 <div class="row"><button type="button" class="btn" onclick="$('ask').close()">Cancel</button><button value="ok" id="askOk" class="btn pri">OK</button></div></form></dialog>
 <dialog id="log"><div class="in"><div class="row"><h2 style="margin:0;font-size:18px" class="grow">What's new</h2><button class="btn sm" id="clAll">Expand all</button><button class="btn sm" onclick="$('log').close()">Close</button></div>
@@ -326,17 +332,26 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 const $=id=>document.getElementById(id),Q=s=>document.querySelectorAll(s);
 let cfg=null,show=null,st=null,lastEdit=0,lastPost=0,cuesDirty=false,mode=localStorage.mode||'enc',units=localStorage.units||'pct';
 let sel=new Set(JSON.parse(localStorage.sel||'[]'));
-function note(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',3500)}
+// bad: something that didn't happen. It reads as an error, is announced at once and stays longer.
+function note(t,bad){const m=$('msg');m.setAttribute('role',bad?'alert':'status');m.className=bad?'bad':'';m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',bad?9000:3500)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 // A large request is only read by the node from a browser that is logged in, so the login is checked (and asked for) first
 async function loginFor(u){const r=await fetch('/api/auth'+(u.startsWith('/api/restore')?'':'?level=admin'),{cache:'no-store'}).catch(()=>null);if(!r||r.ok||r.status==404)return;
  const j=await r.json().catch(()=>({})),e=new Error(j.error||'Log in as admin first');e.status=r.status;throw e}
-async function api(u,b,quiet){const body=JSON.stringify(b||{});if(body.length>2500){try{await loginFor(u)}catch(e){if(!quiet)note(e.message);throw e}}
+async function api(u,b,quiet){const body=JSON.stringify(b||{});if(body.length>2500){try{await loginFor(u)}catch(e){if(!quiet)note(e.message,true);throw e}}
  const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body});
- const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status));const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status),true);const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
-function openTab(t){Q('nav button,.tab').forEach(x=>x.classList.remove('on'));document.querySelector('nav [data-t='+t+']').classList.add('on');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
+function openTab(t){Q('nav button,.tab').forEach(x=>{x.classList.remove('on');x.removeAttribute('aria-current')});const nb=document.querySelector('nav [data-t='+t+']');nb.classList.add('on');nb.setAttribute('aria-current','page');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
 Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));
+// Names for the fields that have only a label beside them, a fader's caption or a column heading: the
+// tables and faders are drawn again as the show changes, so this runs now and then
+function nameFields(){Q('label.f').forEach(l=>{let c=l.nextElementSibling;if(c&&!c.matches('input,select'))c=c.querySelector('input,select');if(c&&!c.hasAttribute('aria-label'))c.setAttribute('aria-label',l.textContent.trim())});
+ Q('.enc').forEach(e=>{const l=e.querySelector('.l');if(l)e.querySelectorAll('input').forEach(i=>{if(!i.hasAttribute('aria-label'))i.setAttribute('aria-label',l.textContent.trim())})});
+ Q('td input,td select').forEach(i=>{if(i.hasAttribute('aria-label')||i.closest('label'))return;const td=i.closest('td'),tb=td.closest('table'),h=tb&&tb.querySelectorAll('th')[td.cellIndex];if(h&&h.textContent.trim())i.setAttribute('aria-label',h.textContent.trim())})}
+setTimeout(nameFields,1500);setInterval(nameFields,4000);
+// The side rails stick below the header, whatever height it has wrapped to
+if(typeof ResizeObserver!='undefined'){const hd=document.querySelector('header');new ResizeObserver(()=>document.documentElement.style.setProperty('--hdr',hd.offsetHeight+'px')).observe(hd)}
 function setupSec(x){if(!document.querySelector('#setupNav [data-s="'+x+'"]'))x='nodes';Q('#setupNav button').forEach(b=>b.classList.toggle('on',b.dataset.s==x));Q('#t-setup .pn[data-sec]').forEach(p=>p.style.display=p.dataset.sec==x?'':'none');localStorage.setupSec=x}
 Q('#setupNav button').forEach(b=>b.onclick=()=>setupSec(b.dataset.s));setupSec(localStorage.setupSec||'nodes');if(localStorage.tab&&$('t-'+localStorage.tab))openTab(localStorage.tab);
 // One request in flight per control; only the newest value waits behind it, so values can't land
@@ -412,7 +427,7 @@ function setSel(b,fade){const ids=[...sel].filter(lightById);if(!ids.length)retu
  for(const i of parked)push('P'+i,()=>api('/api/park/'+i,b))}
 function parkSel(){const ids=[...sel].filter(lightById);if(!ids.length)return note('Select a light first');const all=ids.every(i=>lightById(i).parked);
  Promise.all(ids.map(i=>api((all?'/api/unpark/':'/api/park/')+i))).then(tick)}
-function selChanged(){localStorage.sel=JSON.stringify([...sel]);renderGroups();Q('.fx').forEach(c=>c.classList.toggle('sel',sel.has(+c.dataset.id)));loadProg(true)}
+function selChanged(){localStorage.sel=JSON.stringify([...sel]);renderGroups();Q('.fx').forEach(c=>{const on=sel.has(+c.dataset.id);c.classList.toggle('sel',on);c.setAttribute('aria-pressed',on)});loadProg(true)}
 // ---- groups: tap to select its lights (Shift or Ctrl adds them); the edit buttons act on the last one tapped ----
 let curGroup=0;
 const groups=()=>(cfg&&cfg.groups)||[];
@@ -463,9 +478,11 @@ const STN={console:'console',local:'local',park:'parked',identify:'identify'};
 function stTag(l){const k=l.control=='identify'?'identify':l.parked?'park':(l.control=='sacn'||l.control=='artnet')?'console':l.control=='local'?'local':'';
  return '<span class="st '+k+'" title="'+(k=='console'?esc(l.source):k?'':'Nothing controls it: it holds its last look')+'">'+(STN[k]||'idle')+'</span>'}
 function renderCards(){const ids=st.lights.map(l=>l.id).join();$('noLights').style.display=st.lights.length?'none':'';
- if(ids!=cardIds){cardIds=ids;$('cards').innerHTML=st.lights.map(l=>'<div class="fx" data-id="'+l.id+'"><div class="fx-h"><span class="fx-id">'+l.id+'</span><span class="t"></span></div><div class="fx-n"></div><div class="fx-v"></div><div class="fx-c"></div>'+
+ if(ids!=cardIds){cardIds=ids;for(const i of [...sel])if(!lightById(i))sel.delete(i);  // a light that was removed is no longer selected (its number may be given to a new one)
+  $('cards').innerHTML=st.lights.map(l=>'<div class="fx" data-id="'+l.id+'" tabindex="0" role="button" aria-pressed="false"><div class="fx-h"><span class="fx-id">'+l.id+'</span><span class="t"></span></div><div class="fx-n"></div><div class="fx-v"></div><div class="fx-c"></div>'+
   '<div class="fx-f"><span class="inf"></span><button class="btn sm ghost" data-a="id" title="Flash it full white for 5 s">ID</button></div></div>').join('');
-  Q('.fx').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}sel.has(id)?sel.delete(id):sel.add(id);selChanged()});selChanged()}
+  Q('.fx').forEach(c=>c.onclick=e=>{const id=+c.dataset.id;if(e.target.dataset.a=='id'){api('/api/identify/'+id);return}sel.has(id)?sel.delete(id):sel.add(id);selChanged()});
+  Q('.fx').forEach(c=>c.onkeydown=e=>{if(e.target==c&&(e.key==' '||e.key=='Enter')){e.preventDefault();c.click()}});selChanged()}
  for(const l of st.lights){const c=document.querySelector('.fx[data-id="'+l.id+'"]');if(!c)continue;
   c.querySelector('.fx-n').textContent=l.name||('Light '+l.id);c.querySelector('.t').innerHTML=(l.prog?'<span class="chip warn" title="In the programmer">P</span> ':'')+stTag(l);c.classList.toggle('parked',!!l.parked);c.classList.toggle('inprog',!!l.prog);
   const v=l.out?l.out[0]:0;c.querySelector('.fx-v').innerHTML=(units=='dmx'?v:pct(v))+(units=='dmx'?'':'<small>%</small>');
@@ -494,9 +511,12 @@ const lightNames=ids=>{const g=groups().find(x=>sameSet(x.lights,ids));return g?
 function renderFx(){fxTargets();const f=st.effects||[];$('fxStopAll').style.display=f.length||(viaLeader()&&st.leaderExtras===false)?'':'none';
  $('fxList').innerHTML=f.map(x=>'<div><b>'+x.type+'</b><span class="mute grow">'+esc(x.lightsCut?'its lights':lightNames(x.lights))+' · '+x.period+' s · '+Math.round(x.size/2.55)+'%</span><button class="btn sm" onclick="fxStop('+x.id+')">Stop</button></div>').join('')}
 function blackout(){api('/api/blackout',{on:!st.blackout}).then(tick)}
-function clearLocal(){api('/api/release').then(()=>{note('Everything local cleared');tick()})}
+async function clearLocal(){if(!await ask('Clear all?','Stops every effect and lets go of the programmer, the looks, the cue lists and the parked lights. The lights go back to the console if it is sending, or hold what they show.',{ok:'Clear all',danger:true}))return;
+ api('/api/release').then(()=>{note('Everything local cleared');tick()})}
+async function restartNode(){if(!await ask('Restart this node?','Its lights hold what they show for a few seconds while it starts again. In a cluster another node takes the lead meanwhile.',{ok:'Restart'}))return;
+ api('/api/reboot',{}).then(()=>note('Restarting...'))}
 // ---- programmer: clear, edit a look, update ----
-function clearProg(onlySel){const ids=[...sel];if(onlySel&&!ids.length)return note('Select lights first');
+function clearProg(onlySel){const ids=[...sel].filter(lightById);if(onlySel&&!ids.length)return note('Select lights first');
  api('/api/programmer/clear?fade='+pFade()+(onlySel?'&lights='+ids.join(','):'')).then(()=>{note(onlySel?'Cleared '+ids.length+' light'+(ids.length==1?'':'s'):'Programmer cleared');tick()})}
 async function editLook(id){const pr=st.programmer||{};if(pr.count&&!pr.editing&&!await ask('Edit "'+sceneName(id)+'"?','The programmer is cleared first and the look goes into it, live.',{ok:'Edit'}))return;
  await api('/api/scene/'+id+'/edit?fade='+pFade());openTab('live');note('Editing "'+sceneName(id)+'": change the lights, then Update');tick()}
@@ -596,12 +616,12 @@ async function postShow(mine,tries){if(showClash&&!mine)return showConflict('',f
  catch(e){if(e.status!=409){note(e.message||'Not saved');return false}return showConflict(e.message,mine,tries||0)}}
 async function showConflict(why,mine,tries){
  // the cluster is still passing a change on: nothing is lost, it just is not the moment
- if(/leader is still|newest show yet/.test(why||'')){note('Not saved yet: '+why+'.');return false}
- if(!cuesDirty){const got=await loadShow().then(()=>true,()=>false);note('Not saved: '+(why||'the show was changed somewhere else')+'. '+(got?'The newest show is loaded: make the change again.':'The node could not send the newest show just now: try again in a moment.'));return false}
+ if(/leader is still|newest show yet/.test(why||'')){note('Not saved yet: '+why+'.',true);return false}
+ if(!cuesDirty){const got=await loadShow().then(()=>true,()=>false);note('Not saved: '+(why||'the show was changed somewhere else')+'. '+(got?'The newest show is loaded: make the change again.':'The node could not send the newest show just now: try again in a moment.'),true);return false}
  let f,rev;try{[f,rev]=await fetchShow()}catch(e){note(e.message);return false}
  const keepMine=()=>{f.lists=show.lists;f.schedule=show.schedule;show=f;showRev=showSeen=rev;showClash=false;renderScenes()};
  // Nobody touched the cue lists or the schedule (a look was recorded elsewhere, say), or you have already chosen yours: your edits go on top of the newest show without asking
- if(lsKey(f)==cleanLS||mine){if(tries>=3){note('Not saved: the show keeps changing. Try again in a moment.');return false}keepMine();return postShow(mine,tries+1)}
+ if(lsKey(f)==cleanLS||mine){if(tries>=3){note('Not saved: the show keeps changing. Try again in a moment.',true);return false}keepMine();return postShow(mine,tries+1)}
  if(await ask('The cue lists were changed somewhere else','Someone changed the cue lists or the schedule from another page or controller while you were editing here. Load theirs? Your unsaved cue and schedule changes are lost.',{ok:'Load theirs'})){dirty(false);takeShow(f,rev);renderScenes();renderCues();renderLists();renderRun();return false}
  if(!await ask('Save your cues over theirs?','Your cue lists and schedule replace the ones saved from elsewhere. The looks stay as they are now.',{ok:'Save mine',danger:true}))return false;
  keepMine();return postShow(true,tries+1)}
@@ -696,7 +716,21 @@ let listsKey='';
 function renderCueNow(){if(!show)return;const k=JSON.stringify((st.playback.lists||[]).map(l=>[l.id,l.cue]));if(k!=listsKey){listsKey=k;renderLists()}
  const pb=Object.assign({},listNow(),{fading:st.playback.fading}),c=pb.cue,lab=i=>{const x=show&&CL().cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
  $('cueCur').textContent=c?lab(c):'-';$('cueNext').textContent=c<pb.cues?lab(c+1):pb.cues?'end of list':'-';$('cueState').textContent=pb.waiting?'delay':pb.fading?'fading':c?'complete':pb.cues?'ready':'no cues';markCue()}
-document.addEventListener('keydown',e=>{if(e.code=='Space'&&$('t-cues').classList.contains('on')&&!document.body.classList.contains('run')&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();cueGo()}});
+// Space is GO on the Cues tab and in Show mode. A button that was clicked keeps the keyboard, and
+// used to take the key: BACK again after a click on BACK, a blackout after releasing one. Only a
+// field being typed in, an open dialog, or a control reached with Tab keeps Space for itself.
+function spaceIsGo(e){if(e.code!='Space'||document.querySelector('dialog[open]'))return false;
+ const run=document.body.classList.contains('run');if(!run&&!$('t-cues').classList.contains('on'))return false;
+ const a=document.activeElement,t=a&&a.tagName||'';if(t=='TEXTAREA'||t=='SELECT'||(t=='INPUT'&&!/^(range|checkbox|radio|button|file|color)$/.test(a.type)))return false;
+ if(tabbed&&t&&t!='BODY')return false;
+ return true}
+// (reached with Tab: Tab was pressed since the last click or touch. Browsers differ on when a
+// clicked button starts to show a focus ring, so that isn't asked.)
+let tabbed=false;document.addEventListener('keydown',e=>{if(e.key=='Tab')tabbed=true},true);document.addEventListener('pointerdown',()=>{tabbed=false},true);
+document.addEventListener('keydown',e=>{if(!spaceIsGo(e))return;e.preventDefault();if(e.repeat)return;
+ if(document.body.classList.contains('run')){const l=show&&show.lists.find(x=>x.cues.length);if(l)runGo(l.id)}else cueGo()},true);
+// (a button acts when the key comes up: that is stopped as well)
+document.addEventListener('keyup',e=>{if(spaceIsGo(e))e.preventDefault()},true);
 // ---- lights tab ----
 let lightsKey='';
 let apLast=null;
@@ -805,7 +839,8 @@ function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
 function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
-function clearAdmin(){api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
+async function clearAdmin(){if(!await ask('Remove the admin password?','Anyone who can reach this node on the network can then control it without logging in. In a cluster the password is removed from every node.',{ok:'Remove password',danger:true}))return;
+ api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
 async function showToken(){const r=await fetch('/api/token'),j=await r.json().catch(()=>({}));if(!r.ok)return note(j.error||'Log in as admin to see it');
  $('token').value=j.token;$('apShow').textContent=j.apPass?'Access-point password: '+j.apPass:''}
 async function newToken(){if(await ask('Make a new API token?','Companion buttons using the old one stop working.',{ok:'Make new token',danger:true}))api('/api/token/new').then(j=>$('token').value=j.token)}
@@ -981,7 +1016,7 @@ function renderRun(){if(!document.body.classList.contains('run')||!show||!st)ret
   lab=i=>{const x=l.cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
   e.querySelector('[data-n]').textContent=c?lab(c):'-';e.querySelector('[data-x]').textContent=c<n?lab(c+1):n?'end of list':'-';
   const sEl=e.querySelector('[data-s]'),busy=p.waiting||(id==1&&st.playback.fading);sEl.textContent=p.waiting?'delay':id==1&&st.playback.fading?'fading':c?c+' of '+n:'ready';sEl.className='chip'+(busy?' warn':c?' ok':'')})}
-document.addEventListener('keydown',e=>{if(e.code=='Space'&&document.body.classList.contains('run')&&!$('ask').open&&!/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();const l=show&&show.lists.find(x=>x.cues.length);if(l)runGo(l.id)}});
+
 // ---- poll ----
 // The node sends its status at least every 2 s. When nothing has come for 7 s and it does not
 // answer either, the page says so and greys out. It used to go on showing the last levels and

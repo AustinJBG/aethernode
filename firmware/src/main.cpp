@@ -243,7 +243,10 @@ static void setPairingMode(bool on) {
 }
 
 static uint32_t pairingSecondsLeft() {
-  return g_pairingMode ? (g_pairingUntil - millis()) / 1000 : 0;
+  // (read in the pass where the 5 minutes ran out, the difference used to wrap to 4,294,967 s)
+  if (!g_pairingMode) return 0;
+  const int32_t left = static_cast<int32_t>(g_pairingUntil - millis());
+  return left > 0 ? static_cast<uint32_t>(left + 999) / 1000 : 0;
 }
 
 // ---- network --------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 // Builds CHANGELOG.md from changelog.json (the one place to write AetherNode's release notes),
-// and checks the newest release matches the firmware version in version.h.
+// checks the newest release matches the firmware version in version.h, and keeps the version in
+// README's Status line in step with it (the front page said 0.17.0 two minor versions on).
 // Run: node scripts/changelog-md.mjs   (add --check to only verify, for CI)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -26,6 +27,13 @@ export function renderChangelog(log) {
   return out.join('\n');
 }
 
+// README's "**Status:** 0.19.27 InDev." with the version given; null if the line isn't there
+export function readmeWithStatus(readme, fw) {
+  const line = /\*\*Status:\*\* \d+\.\d+\.\d+(?: [A-Za-z]+)?\./;
+  if (!line.test(readme)) return null;
+  return readme.replace(line, `**Status:** ${fw.version}${fw.stage ? ' ' + fw.stage : ''}.`);
+}
+
 export function firmwareVersion(headerText) {
   const v = /#define AETHER_FW_VERSION "([^"]+)"/.exec(headerText)?.[1];
   const s = /#define AETHER_FW_STAGE "([^"]*)"/.exec(headerText)?.[1];
@@ -41,7 +49,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   const md = renderChangelog(log);
+  const readme = readFileSync(new URL('README.md', root), 'utf8');
+  const readmeNow = readmeWithStatus(readme, fw);
+  if (readmeNow === null) {
+    console.error('README.md has no "**Status:** <version> <stage>." line to keep in step');
+    process.exit(1);
+  }
   if (process.argv.includes('--check')) {
+    if (readmeNow !== readme) {
+      console.error(`README.md's Status line doesn't say ${fw.version} ${fw.stage}: run node scripts/changelog-md.mjs`);
+      process.exit(1);
+    }
     let current = '';
     try {
       current = readFileSync(new URL('CHANGELOG.md', root), 'utf8');
@@ -53,6 +71,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log('changelog OK');
   } else {
     writeFileSync(new URL('CHANGELOG.md', root), md);
+    if (readmeNow !== readme) writeFileSync(new URL('README.md', root), readmeNow);
     console.log('CHANGELOG.md written');
   }
 }

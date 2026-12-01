@@ -34,10 +34,10 @@ GitHub release, install Python and esptool (`py -m pip install "esptool>=4.7,<5"
 (Windows: Device Manager > Ports), then:
 
 ```powershell
-.\flash.ps1 .\aethernode-0.17.0-esp32dev.bin COM5
+.\flash.ps1 .\aethernode-<version>-esp32dev.bin COM5
 ```
 
-or `python flash.py aethernode-0.17.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
+or `python flash.py aethernode-<version>-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
 (`--erase`) wipes the whole flash first, looks and cues included. Both refuse the `-ota` file.
 
 **Over Wi-Fi:** easiest is **Setup > System > Updates > Check for updates**, then **Install**:
@@ -46,7 +46,7 @@ choose the `-ota.bin` file and tap **Update** (or **Update all nodes**, section 
 terminal or script:
 
 ```powershell
-curl.exe -u admin:<admin-password> -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
+curl.exe -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update
 ```
 
 The node must have an admin password for this (section 5): with none set, firmware is only taken
@@ -55,12 +55,14 @@ sent as a form (`-F`, as above): the node refuses anything else at that address,
 upload from someone not logged in before reading it, so curl may report the refusal or a reset
 connection.
 
-Add `-u admin:<password>` once the node has an admin password. A file built for the other board
-is the wrong one: pick the file for the node's board.
+The node needs an admin password for this: with none set it only takes firmware over its own
+access point (`http://192.168.4.1/api/update`, no `-u`). A file built for the other board is the
+wrong one: pick the file for the node's board.
 
 **Mesh key.** Release images carry no mesh key. Aputure lights don't need one; for BR Mesh bulbs,
 restore a backup from a node that has the key, or type `newkey` on the USB console (115200 baud)
-to make one.
+to make one. The key is saved on the board at once. On a node that already has lights paired,
+`key` and `newkey` ask for the word `confirm`, because the bulbs stop answering to the old key.
 
 ## 1. First power-up
 
@@ -329,7 +331,8 @@ Looks and cues are stored on the board and survive a restart.
   the node and restarts it: a spare node takes over without re-pairing any bulb.
 - **Factory reset** erases everything, mesh key included, after you type RESET. Bulbs paired to
   that key would need resetting and pairing again, so download a backup first.
-- A **watchdog** restarts the node by itself if it ever freezes for 10 seconds.
+- A **watchdog** restarts the node by itself if its main loop stops for 20 seconds. The status
+  then shows why it restarted ("Stuck").
 - **If the node can't read what it stored.** The status on the Setup tab shows a red **Storage** line. Settings
   that this firmware can't read (after going back to older firmware, say) are kept, not replaced:
   the node runs on defaults with its own access point until you install the firmware that wrote
@@ -344,7 +347,9 @@ Looks and cues are stored on the board and survive a restart.
   short (accented letters and symbols take 2 to 4 bytes each).
 
 **Who can do what.** The **API token** runs the show: lights, looks, cues, masters, effects and
-Locate. Everything else needs the **admin password** once one is set: settings, the show file,
+Locate. That includes recording a look, updating or deleting one and choosing the power-up look,
+so the token can change the stored looks. Everything else needs the **admin password** once one
+is set: settings, replacing the whole show file,
 pairing, the light tests, restart, and above all firmware, backup and restore, factory reset, the
 cluster and the token itself. In a cluster the admin password and the token are the cluster's:
 set either on one member and every member has it, and a node that joins takes them. Remove the
@@ -367,9 +372,11 @@ was sent the way those pages send it, which a form on someone else's page can't 
 that, a node's page from before 0.19.23 can't send firmware to a node on 0.19.23 or later: update
 from the newer node's page.
 
-Requests from a web page on another site are refused whatever the login (a page you happen to have
-open can't drive the node through your browser). Companion, scripts and the node's own pages are
-unaffected.
+Requests that control or change the node are refused from a web page on another site, whatever
+the login (a page you happen to have open can't drive the node through your browser). Companion,
+scripts and the node's own pages are unaffected. Reading is not covered by this: the status, the
+settings without their secrets, the show and the live status on port 81 can be read by anything
+on the network, password or not.
 
 **More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
 firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to
@@ -481,6 +488,9 @@ same firmware version: 0.15.0 doesn't talk to older nodes over the cluster link.
 
 ## 6. Companion
 
+Every route, its parameters, who may call it, the OSC addresses and the limits (64 looks, 100
+cues, 8 cue lists, 32 schedule events, 3 live pages) are in [`api.md`](api.md). The common ones:
+
 Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 
 | Button | URL |
@@ -493,7 +503,7 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Master to 80% | `.../api/master?value=0.8` |
 | Group 1 submaster to half | `.../api/group/1/master?value=0.5` |
 | Chase on group 2 | `.../api/effect?type=chase&target=g2&period=2&size=0.5&spread=1` (types: `breathe`, `chase`, `rainbow`, `flicker`, `strobe`) |
-| Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
+| Stop effects | `.../api/effect/all/stop` (or the id the start returned; a cluster member returns none, so read it from the status) |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
 | Clear the programmer | `.../api/programmer/clear?fade=1` (`&lights=1,2,g3` for some) |
@@ -524,7 +534,7 @@ port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can 
 | `/light/<target>/rgb <r> <g> <b> [fade s]` | set the colour |
 
 `<target>` is the same as in the URLs: `4`, `1,2,5`, `g2` or `all`. A level is a float 0-1 or an
-integer 0-255. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
+integer 0-255: the integer 1 is 1 out of 255, not full, so send floats when in doubt. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
 network you don't trust, turn it off.
 
 ## 7. Onyx
@@ -541,7 +551,7 @@ network you don't trust, turn it off.
 | --- | --- |
 | Press | Pairing mode on or off |
 | Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now. It stays up until the node is restarted; the node stays on the Wi-Fi too, or goes on looking for it |
-| Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. Lights and the mesh key are kept |
+| Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. The node leaves its cluster and makes a new API token (update Companion). Lights and the mesh key are kept |
 
 Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loader instead.
 

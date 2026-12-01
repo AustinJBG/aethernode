@@ -1,6 +1,53 @@
 {
   "releases": [
     {
+      "version": "0.19.27",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Clear all, Restart and Remove password ask first",
+          "detail": "Clear all sits beside Blackout, and one tap on it stopped every effect and let go of the programmer, looks, cue lists and parks. It now asks, as do Restart and Remove password."
+        },
+        {
+          "type": "fixed",
+          "title": "Space is GO whatever was clicked last",
+          "detail": "On the Cues tab and in Show mode, Space pressed after clicking a button pressed that button again: BACK twice, or a blackout after releasing one. Space is now GO unless a field is being typed in, a dialog is open, or a button was reached with Tab."
+        },
+        {
+          "type": "changed",
+          "title": "Easier to read and to touch",
+          "detail": "The faint text (addresses, column headings, tips) is brighter on the dark themes and darker on the light one. On a touch screen the small buttons, colour swatches and tick boxes are finger-sized, with a gap before Delete. The side panels on Live and in Show mode scroll by themselves when they are taller than the screen, so Effects and Park can be reached."
+        },
+        {
+          "type": "added",
+          "title": "Keyboard and screen reader use",
+          "detail": "A light's tile can be reached with Tab and selected with Space or Enter, says whether it is selected, and shows a tick when it is. Fields and faders have names a screen reader can say, the open tab is marked, and messages are announced. A message about something that failed is red and stays 9 seconds; tap it to dismiss."
+        },
+        {
+          "type": "fixed",
+          "title": "A removed light is no longer selected",
+          "detail": "A light removed from the node stayed in the page's selection: Clear sel failed with no such light until you tapped None, and a new bulb given that number was already selected."
+        },
+        {
+          "type": "changed",
+          "title": "The console's key and newkey ask for confirm when lights are paired",
+          "detail": "Both replace the mesh key and the board saves it at once, though the help said RAM only. On a node with lights paired they now need the word confirm, because every bulb would have to be reset and paired again. The help and the messages say what happens."
+        },
+        {
+          "type": "fixed",
+          "title": "Small things",
+          "detail": "The pairing countdown could show 4,294,967 seconds for a moment as the 5 minutes ran out. A network reset with the BOOT button (hold 10 seconds) now also makes a new API token, so the old one stops working along with the old passwords."
+        },
+        {
+          "type": "added",
+          "title": "docs/api.md, and docs that match the node",
+          "detail": "A reference for scripting a node: every HTTP route with its parameters and who may call it, the live connection, the OSC addresses and the limits. SPEC.md now marks what was built and what was not, and its API table points to the reference. The README's status is current and its version is checked by CI. The guide gives the watchdog's real time (20 seconds) and what a BOOT reset does. The installer's menu names match the page. THIRD_PARTY.md lists what is inside the firmware images, and the licence and notices are published beside every release."
+        }
+      ]
+    },
+    {
       "version": "0.19.26",
       "stage": "InDev",
       "date": "2026-12-01",

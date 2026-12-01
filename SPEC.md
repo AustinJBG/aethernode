@@ -2,6 +2,88 @@
 
 Nov 27, 2026 · AG
 
+## Status: what was built
+
+*Checked against firmware 0.19.27 InDev, 1 December 2026.*
+
+This is the plan the project started from, kept for its reasoning. It was written before most of
+the firmware existed, and the build went another way in places. **Don't plan a rig from this
+file.** How a node behaves is in `docs/standalone-setup.md`; how to script one is in `docs/api.md`.
+Where they disagree with this file, they are right. Below this section the text is as first
+written, apart from a few lines marked *(not built)* or *(built differently)*.
+
+**Not built**
+
+- **The controller app** (the whole "Controller app spec" section, and phases 6 to 8). `app/` is
+  empty. The show logic runs on the node instead: looks, up to 8 cue lists, a schedule and effects.
+  Whatever this plan gives the app (finding nodes, patching across nodes, relaying sACN) is absent
+  unless listed as built on the node.
+- **USB as a way to control lights**: the ENTTEC framing, "USB mode", "USB is always on", a laptop
+  on USB running a cluster. The USB port is a text console at 115200 baud and the port used to
+  flash the board.
+- **Relay between nodes.** Cluster frames go one hop, so every member has to hear the leader
+  directly.
+- **One owner per light, enforced.** Nothing stops two standalone nodes, or two clusters, from
+  driving the same bulb. A node only checks its own list for duplicates and overlapping addresses.
+- **A sequence counter owned by the leader, and every member sending every command.** One node
+  sends to each light: the leader, unless the light's "Sent by" names another node.
+- **A list of allowed OSC senders.** OSC has no password and no sender check.
+- **Settings for** HTP on the dimmer, the source timeout (fixed at 2.5 s), the crossfade between
+  sources (fixed at 1 s), the Art-Net priority (fixed at 100), what to do when the signal is lost
+  (the lights hold), a dimmer curve and minimum level per fixture, and the fixed colour of the
+  1-channel personality (always white). Some of the logic is in the core with no setting that
+  reaches it.
+- A gamma curve, emitter declarations and a strobe channel, Onyx fixture profiles, the relay
+  driver for power-cycling a branch, and the fallback address when DHCP fails.
+- Temperature in the status, and rates per second (totals are shown).
+- From "Development practices": `docs/hardware-test.md`, clang-format, Prettier and ESLint, Vitest
+  and Playwright, a runnable simulator, an API version number, and migration of older settings
+  (older settings load because missing fields keep their defaults).
+
+**Built differently**
+
+- **Two drivers**, not one: BR Mesh bulbs and Aputure (Sidus Mesh) lights, with 7 and 9-channel
+  personalities for Aputure.
+- **BOOT button:** a press turns pairing mode on or off, a 3-second hold starts the access point,
+  a 10-second hold resets the network settings and passwords (not a factory reset: that is on the
+  page). Holding it at power-up starts the ESP32's loader. The WT32-ETH01 has no button and no LED.
+- **Node names** are `aethernode-` and the last four hex digits of the board's address.
+- **Cluster:** the leader alone merges the inputs and runs the show, and the members pass sACN,
+  Art-Net, page, HTTP and OSC control to it. The link runs on the channel the Wi-Fi is on and
+  follows it; there is no channel to set. When a member dies the leader takes over sending to its
+  lights. A cluster has a name, a key and a priority per node; the universe is each node's own.
+- **sACN multicast** is joined only on Ethernet with the option on. Unicast always works.
+- **The page** has the tabs Live, Looks, Cues, Lights and Setup (Nodes, Network, Output, Security,
+  System). Live is a programmer (select lights, then set them with shared faders), not a fader per
+  fixture. The live connection is a WebSocket on port 81, for up to 3 pages; more pages poll.
+- **Pairing:** the node listens for new bulbs only while pairing mode is on (5 minutes). A mesh
+  key is made with `newkey` on the USB console or comes from a backup; the page has no control
+  for it.
+- **Status and settings (with the secrets left out) can always be read without a login.** It is
+  not an option.
+- **Refresh:** a value is sent again 0.12 s and 1 s after its last send. Nothing is refreshed on
+  a timer after that.
+- **Watchdog:** a software check of the main loop, 20 seconds, not a hardware watchdog. A node
+  that is on the Wi-Fi but can't send for a minute also restarts.
+- **Update rollback:** new firmware runs on trial, and three starts without one healthy minute go
+  back to the old one. An interrupted upload leaves the running firmware in place.
+- **Identify** flashes for 5 seconds unless told longer.
+- **Tunables:** only the send time is a stored setting. The gap and the per-light interval are set
+  from the USB console and last until a restart.
+- **Access-point fallback:** the time is in the settings (`apFallbackS`) but the page has no field
+  for it, and a node that had been on the Wi-Fi waits 3 minutes.
+- **Power-up look:** kept with the show, and used only if one is chosen.
+- **Process:** release notes are written in `changelog.json` and `CHANGELOG.md` is generated. CI
+  runs on pushes to main and on pull requests. The page is tested by a Node script against a
+  stand-in node, not in a browser. The operator guide is `docs/standalone-setup.md`, which is long.
+
+**Built, and not in this plan:** the Aputure driver and its lights' built-in effects, effects run
+by the node, several cue lists, the schedule, Show mode, adopting new nodes over the cluster link,
+the cluster's shared access point, the update feed with one-click updates, and encrypted backups.
+
+**Built but not yet proven on hardware:** the WT32-ETH01 (Ethernet) board's behaviours. The code
+is there and compiles in CI.
+
 ## Overview
 
 **AetherNode — sACN/Art-Net lighting node for wireless and wired fixtures.** Ethernet in, through the air out.
@@ -45,7 +127,7 @@ Build and test on the WROOM-32 boards already on hand. For the permanent install
 - **Power:** USB 5 V on the DevKit; the WT32-ETH01 takes 5 V or 3.3 V from a small supply inside the box.
 - **Enclosure:** Plastic IP65 box (metal blocks Bluetooth), cable gland for power and Ethernet, mounted high and out of direct sun.
 - **Placement:** Central to the lights. Add a second node if one can't reach the far group (about 100 ft away).
-- **Front-panel basics:** the board's BOOT button forces access-point mode when held at power-up, and does a factory reset when held for 10 s. The on-board LED shows network and data state.
+- **Front-panel basics:** *(built differently)* the board's BOOT button turns pairing mode on or off with a press, starts the access point when held 3 s, and resets the network settings and passwords when held 10 s. The on-board LED shows network and data state.
 - **Labelling:** each node is labelled with its name (`aethernode-1`…) and its own access-point password (each board makes one at first boot).
 - **Spare:** keep one flashed, configured spare per event. A backup config restores it in a minute.
 - **Power quality:** use a known-good 5 V supply. Brownout detection is on, so a sagging supply restarts the node into its power-up look instead of leaving it in a strange state.
@@ -227,18 +309,13 @@ A node can run a small event on its own. Scenes and fades are stored on the boar
 
 **API for Companion, OSC and scripts**
 
-| Action | HTTP | OSC |
-| --- | --- | --- |
-| Recall a scene with a fade | `POST /api/scene/{id}/go?fade=2` | `/aethernode/scene/{id} [fade]` |
-| Cue list GO / BACK | `POST /api/cue/go`, `/api/cue/back` | `/aethernode/cue/go`, `/aethernode/cue/back` |
-| Set a fixture or group | `POST /api/fixture/{id}` (dim, r, g, b, w, fade) | `/aethernode/fixture/{id}/dim [value] [fade]` |
-| Grand master, blackout | `POST /api/master`, `/api/blackout` | `/aethernode/master [0–1]`, `/aethernode/blackout [0/1]` |
-| Park, release | `POST /api/park/{id}`, `/api/release` | `/aethernode/park/{id}`, `/aethernode/release` |
-| Identify a light | `POST /api/identify/{id}` | `/aethernode/identify/{id}` |
-| Status | `GET /api/status` | — |
+*(Built differently.)* The table that stood here gave addresses that were never built: the OSC
+addresses have no `/aethernode` prefix, and several HTTP paths differ. The real routes, their
+parameters and who may call them are in `docs/api.md`.
 
-- HTTP calls carry the API token. OSC listens on a configurable UDP port and accepts only listed sender IPs.
-- A WebSocket at `/ws` pushes live state to the web app and the controller app.
+- HTTP calls that change something carry the API token or the admin login. OSC listens on a
+  configurable UDP port; it has no password and no list of allowed senders *(not built)*.
+- The page's live state comes over a WebSocket on port 81, not `/ws`, for up to 3 pages at once.
 - Companion uses its generic HTTP and OSC modules at first. A dedicated Companion module, with live feedback on button colours, comes later.
 
 **Built-in web app**
@@ -325,7 +402,7 @@ Every failure should leave the lights in a known, sensible state, never dark by 
 | Config corrupt or invalid | Boots with safe defaults plus its own access point, and keeps the last good config for restore |
 
 - **Network:** unicast sACN on the production SSID/VLAN (2.4 GHz for the dev boards), with a DHCP reservation for each node.
-- **Watchdog:** a hardware watchdog restarts the node if the firmware hangs; the power-up look covers the restart.
+- **Watchdog:** *(built differently)* a software check restarts the node if its main loop stops for 20 seconds; the power-up look, if one is chosen, covers the restart.
 - **Fallback:** keep the BR Mesh app until own-key pairing is proven and the system has run a full event. After that it isn't needed.
 
 ## Development practices
@@ -371,7 +448,7 @@ The core logic is tested on the PC with no hardware, every commit is built autom
 
 **Docs in the repo**
 
-- `README.md` (what it is, quick start), `docs/operator-guide.md` (one page for show day), `docs/api.md` (HTTP, OSC and USB reference), `docs/protocol-notes.md` (what we learned about FastCon timing).
+- `README.md` (what it is, quick start), `docs/operator-guide.md` (one page for show day), `docs/api.md` (HTTP and OSC reference; there is no USB control), `docs/protocol-notes.md` (what we learned about FastCon timing).
 
 ## Licence
 

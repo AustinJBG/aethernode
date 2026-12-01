@@ -1,6 +1,8 @@
 // Channel map, console parsing and throughput test runner.
 #include <unity.h>
 
+#include <cstring>
+
 #include "../fakes.h"
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
@@ -127,6 +129,44 @@ void test_console_needs_key_and_never_prints_it() {
   TEST_ASSERT_EQUAL(2, r.adv.started.size());
 }
 
+// "key" and "newkey" replace the key the paired bulbs answer to, and the board stores it at once:
+// with lights paired they need the word confirm. (The help called both "RAM only".)
+void test_console_key_in_use_needs_confirm() {
+  ConsoleRig r;
+  uint8_t was[4];
+  auto key = [&](uint8_t out[4]) { memcpy(out, r.drv.encoder().meshKey(), 4); };
+  auto same = [&] {
+    uint8_t now[4];
+    key(now);
+    return memcmp(now, was, 4) == 0;
+  };
+  r.con.handleLine("key 1234abcd");  // no key yet: taken
+  TEST_ASSERT_TRUE(r.drv.hasMeshKey());
+  r.con.handleLine("key 0a0b0c0d");  // no lights paired: replaced freely
+  key(was);
+  TEST_ASSERT_EQUAL_HEX8(0x0a, was[0]);
+  r.con.setLightIds({1, 2, 3});
+  r.log.text.clear();
+  r.con.handleLine("key 11223344");
+  TEST_ASSERT_TRUE(same());
+  TEST_ASSERT_TRUE(r.log.text.find("3 lights are paired") != std::string::npos);
+  r.con.handleLine("newkey");
+  TEST_ASSERT_TRUE(same());
+  r.con.handleLine("key 11223344 yes");  // any other word is not the word
+  TEST_ASSERT_TRUE(same());
+  r.con.handleLine("key 11223344 confirm");
+  TEST_ASSERT_FALSE(same());
+  key(was);
+  TEST_ASSERT_EQUAL_HEX8(0x11, was[0]);
+  r.con.handleLine("newkey confirm");
+  TEST_ASSERT_FALSE(same());
+  // and the help no longer says the key stays in RAM
+  r.log.text.clear();
+  r.con.printHelp();
+  TEST_ASSERT_TRUE(r.log.text.find("RAM only, never printed") == std::string::npos);
+  TEST_ASSERT_TRUE(r.log.text.find("saved on the board") != std::string::npos);
+}
+
 void test_console_tune() {
   ConsoleRig r;
   r.con.handleLine("tune dur 35");
@@ -194,6 +234,7 @@ int main(int, char **) {
   RUN_TEST(test_parse_mesh_key);
   RUN_TEST(test_parse_targets);
   RUN_TEST(test_console_needs_key_and_never_prints_it);
+  RUN_TEST(test_console_key_in_use_needs_confirm);
   RUN_TEST(test_console_tune);
   RUN_TEST(test_burst_runs_and_reports);
   RUN_TEST(test_ramp_drops_stale_values);

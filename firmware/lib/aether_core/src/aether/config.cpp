@@ -702,6 +702,9 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.staticIp.clear(), cfg.staticMask.clear(), cfg.staticGateway.clear(), cfg.staticDns.clear();  // (a wrong one is how a node gets lost)
   cfg.clusterName.clear();
   std::fill(cfg.clusterKey, cfg.clusterKey + 16, 0);
+  // The API token goes with the passwords (the node makes a new one when it starts): whoever had
+  // the old one could otherwise go on using it after a new admin password was set
+  cfg.apiToken.clear();
 }
 
 }  // namespace aether
