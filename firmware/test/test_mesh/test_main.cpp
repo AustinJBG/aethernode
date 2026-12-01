@@ -167,7 +167,7 @@ void test_message_1_encodes_and_decodes() {  // Mesh Profile 8.3.1
   const std::vector<uint8_t> tp = hex("034b50057e400000010000");
   uint8_t pdu[29];
   const size_t len = netEncode(t, true, 0, 1, 0x1201, 0xfffd, tp.data(), tp.size(), pdu);
-  TEST_ASSERT_EQUAL(29, len);
+  TEST_ASSERT_EQUAL(28, len);  // 9 header and destination, 11 transport, 8 MIC
   EXPECT_HEX("68eca487516765b5e5bfdacbaf6cb7fb6bff871f035444ce83a670df", pdu, len);
 
   Exact in(std::vector<uint8_t>(pdu, pdu + len));
