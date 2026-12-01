@@ -125,6 +125,77 @@ static void test_second_address_for_one_id() {
   TEST_ASSERT_FALSE(t.nodes()[0].clash);
 }
 
+// A-48: a full table used to refuse every newcomer, so 32 made-up nodes kept real ones out
+static void test_full_table_drops_the_stalest() {
+  peers::Table t;
+  char id[32];
+  for (int i = 0; i < 32; i++) {
+    snprintf(id, sizeof(id), "aethernode-%04x", i);
+    const std::string hb = peers::heartbeat(node(id, id));
+    TEST_ASSERT_TRUE(t.onPacket(hb.data(), hb.size(), "10.0.0.1", 1000 + 10 * i, "me"));
+  }
+  const std::string real = peers::heartbeat(node("aethernode-ab12", "stage left"));
+  TEST_ASSERT_TRUE(t.onPacket(real.data(), real.size(), "10.0.20.31", 2000, "me"));
+  TEST_ASSERT_EQUAL(peers::kMaxPeers, t.nodes().size());
+  bool realIn = false, firstIn = false;
+  for (const peers::Info &n : t.nodes()) realIn |= n.id == "aethernode-ab12", firstIn |= n.id == "aethernode-0000";
+  TEST_ASSERT_TRUE(realIn);
+  TEST_ASSERT_FALSE(firstIn);  // heard longest ago
+}
+
+// Stand-in for the firmware's HMAC: a hash keyed by one byte
+static peers::Mac fakeMac(uint8_t key) {
+  return [key](const char *t, size_t n, uint8_t out[8]) {
+    uint64_t h = 1469598103934665603ull ^ key;
+    for (size_t i = 0; i < n; i++) h = (h ^ static_cast<uint8_t>(t[i])) * 1099511628211ull;
+    for (int i = 0; i < 8; i++) out[i] = static_cast<uint8_t>(h >> (8 * i));
+  };
+}
+
+// A-48: in a cluster heartbeats are signed with its key. A row signed by our cluster can't be
+// taken over by an unsigned heartbeat, nor pushed out of a full table.
+static void test_signed_heartbeats() {
+  peers::Info me = node("aethernode-ab12", "stage left");
+  me.cluster = "Main stage";
+  const std::string hb = peers::heartbeat(me, fakeMac(7));
+  peers::Info back;
+  TEST_ASSERT_TRUE(peers::parse(hb.data(), hb.size(), back));  // (still read by firmware that doesn't sign)
+  TEST_ASSERT_EQUAL_STRING("stage left", back.name.c_str());
+  TEST_ASSERT_TRUE(peers::signedBy(hb.data(), hb.size(), fakeMac(7)));
+  TEST_ASSERT_FALSE(peers::signedBy(hb.data(), hb.size(), fakeMac(8)));  // another cluster's key
+  std::string changed = hb;
+  changed[changed.find("stage left")] = 'S';
+  TEST_ASSERT_FALSE(peers::signedBy(changed.data(), changed.size(), fakeMac(7)));
+  const std::string plain = peers::heartbeat(me);
+  TEST_ASSERT_FALSE(peers::signedBy(plain.data(), plain.size(), fakeMac(7)));
+
+  peers::Table t;
+  t.setCluster("Main stage", fakeMac(7));
+  TEST_ASSERT_TRUE(t.onPacket(hb.data(), hb.size(), "10.0.20.31", 1000, "me"));
+  TEST_ASSERT_TRUE(t.nodes()[0].sameCluster);
+  // the same ID, unsigned, from the same address (a forged source) or another: refused, marked
+  TEST_ASSERT_FALSE(t.onPacket(plain.data(), plain.size(), "10.0.20.31", 2000, "me"));
+  TEST_ASSERT_FALSE(t.onPacket(plain.data(), plain.size(), "10.0.20.99", 3000, "me"));
+  TEST_ASSERT_EQUAL_STRING("10.0.20.31", t.nodes()[0].ip.c_str());
+  TEST_ASSERT_TRUE(t.nodes()[0].clash);
+  // a flood of made-up nodes doesn't push it out
+  char id[32];
+  for (int i = 0; i < 40; i++) {
+    snprintf(id, sizeof(id), "aethernode-%04x", i);
+    const std::string f = peers::heartbeat(node(id, id));
+    t.onPacket(f.data(), f.size(), "10.0.0.1", 4000 + i, "me");
+  }
+  bool in = false;
+  for (const peers::Info &n : t.nodes()) in |= n.id == "aethernode-ab12";
+  TEST_ASSERT_TRUE(in);
+  // the signed node at a new address is taken at once (an unsigned row there was no proof)
+  peers::Table u;
+  u.setCluster("Main stage", fakeMac(7));
+  TEST_ASSERT_TRUE(u.onPacket(plain.data(), plain.size(), "10.0.20.99", 1000, "me"));
+  TEST_ASSERT_TRUE(u.onPacket(hb.data(), hb.size(), "10.0.20.31", 2000, "me"));
+  TEST_ASSERT_EQUAL_STRING("10.0.20.31", u.nodes()[0].ip.c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_heartbeat_round_trip);
@@ -133,5 +204,7 @@ int main() {
   RUN_TEST(test_table_is_bounded);
   RUN_TEST(test_heartbeat_text_is_cleaned);
   RUN_TEST(test_second_address_for_one_id);
+  RUN_TEST(test_full_table_drops_the_stalest);
+  RUN_TEST(test_signed_heartbeats);
   return UNITY_END();
 }

@@ -116,6 +116,9 @@ node has a Wi-Fi network set). Pulling the cable brings the access point back to
 Set an **admin password** under **Security** now, while you're on the node's access point, before
 it goes on a shared network. Without one, anyone on the network can change its settings, and the
 first password can only be set over the node's own access point (section 5).
+It needs at least 8 characters. Five wrong tries from one device hold that device off for 30
+seconds. The node speaks plain HTTP: the password and the API token cross the network as readable
+text, so keep the nodes on a network only your crew uses.
 
 The WT32-ETH01 build joins a wired network on its own (DHCP, or the fixed address above): plug in
 Ethernet and find it at http://aethernode-xxxx.local. Once the cable has an address the node's own
@@ -519,7 +522,9 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
 Each look's number is shown under its name in the Looks tab. Once an admin
-password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
+password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**,
+or better, where the sender lets you set headers, send `Authorization: Bearer <token>` instead (a
+token in a URL ends up in logs).
 
 ### OSC
 

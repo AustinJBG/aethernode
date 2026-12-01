@@ -100,5 +100,15 @@ inline Act gateAct(Gate g, uint32_t elapsedMs) {
 // requests only: no upload, nothing over the window. `have`: how much has been collected.
 Gate heldGate(const Head &h, size_t have, int &status, size_t window = kWindow);
 
+// A request for /api/... that reached the node by a name from the public DNS (A-50). A site on
+// the internet can point its own name at a node's address after its page has loaded ("DNS
+// rebinding"): the browser then treats the node as that site, and a page there could read the
+// node's answers. Changes were already refused (access::originAllowed); a read sends no Origin,
+// so it is refused by its Host: an address, a bare name or a local name (access::localHost) is
+// needed. Other paths stay open whatever the Host: a phone's captive-portal check on the access
+// point asks for a public name and must reach the redirect to the setup page. Both gates refuse
+// it, with 421.
+bool publicHostApi(const Head &h);
+
 }  // namespace web_guard
 }  // namespace aether

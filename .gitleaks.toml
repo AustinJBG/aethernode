@@ -1,0 +1,33 @@
+# gitleaks (the secrets job in .github/workflows/firmware.yml): its own rules, plus the keys this
+# project uses, which its generic rules can't recognise (T-22). The mesh key is only 8 hex digits,
+# too short for the generic key rule; the Sidus and cluster keys are 32 hex digits after a name.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aethernode-mesh-key"
+description = "Aputure mesh key (8 hex digits) in a config, backup or doc"
+regex = '''(?i)["']?meshKey["']?\s*[:=]\s*["']?([0-9a-f]{8})\b'''
+secretGroup = 1
+keywords = ["meshkey"]
+
+[[rules]]
+id = "aethernode-mesh-key-bytes"
+description = "Aputure mesh key as the generated header writes it"
+regex = '''AETHER_MESH_KEY_BYTES\s*\{\s*(0x[0-9a-fA-F]{2}\s*,\s*){3}0x[0-9a-fA-F]{2}\s*\}'''
+keywords = ["aether_mesh_key_bytes"]
+
+[[rules]]
+id = "aethernode-sidus-cluster-key"
+description = "Sidus network, app or device key, or a cluster key (32 hex digits)"
+regex = '''(?i)["']?(?:sidusNetKey|sidusAppKey|netKey|appKey|devKey|deviceKey|clusterKey)["']?\s*[:=]\s*["']?([0-9a-f]{32})\b'''
+secretGroup = 1
+keywords = ["netkey", "appkey", "devkey", "devicekey", "clusterkey"]
+
+# Made-up keys the tests and the example config use
+[allowlist]
+description = "test vectors and the example config"
+paths = [
+  '''firmware/test/.*''',
+  '''config/lights\.example\.json''',
+]

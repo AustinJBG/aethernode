@@ -74,6 +74,8 @@ void Core::setActive(bool on) {
   active_ = on;
   members_.clear();
   seen_.clear();
+  peers_.clear();
+  if (on) session_ = crypto_.random32() | 1;  // a new one each time (never 0: "none")
   rxCount_ = rxHave_ = 0;
   rxVersion_ = Version();
   passesLeft_ = 0;
@@ -180,6 +182,64 @@ constexpr size_t kHelloHead = 30;
 // Firmware before that ignores them: the mark can't be read as a count of battery lights.
 constexpr size_t kLeadBytes = 6;
 constexpr uint8_t kLeadMark = 0xE1;
+constexpr uint8_t kLeadSessions = 4;  // flags bit 2 (0.22.2): I send Session frames, take my frames only once I echo yours
+
+// Where a Hello's lead block starts (after the name, the health and the battery lights), or 0 if it
+// has none (firmware before 0.19.16). The caller has checked n >= kHelloHead + b[29].
+static size_t leadAt(const uint8_t *b, size_t n) {
+  size_t at = kHelloHead + b[29];
+  if (n >= at + kHealthBytes) {
+    at += kHealthBytes;
+    if (n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at]) at += 1 + 4u * b[at];
+  }
+  return n == at + kLeadBytes && b[at] == kLeadMark ? at : 0;
+}
+
+// Session: format (1), this run's session (4), how many follow (1), the sessions heard (4 each)
+constexpr uint8_t kSessionFormat = 1;
+constexpr size_t kSessionHead = 6;
+constexpr size_t kMaxEcho = 2 * kMaxMembers;
+
+void Core::sendSession() {
+  if (!active_ || legacy_ || !session_) return;
+  uint8_t b[kSessionHead + 4 * kMaxEcho];
+  b[0] = kSessionFormat;
+  put32(b + 1, session_);
+  size_t k = 0;
+  const uint32_t now = clock_.millis();
+  for (const Peer &p : peers_)
+    if (k < kMaxEcho && now - p.heardMs < kPeerSessionMs) put32(b + kSessionHead + 4 * k++, p.session);
+  b[5] = static_cast<uint8_t>(k);
+  sendFrame(Type::Session, b, kSessionHead + 4 * k);
+}
+
+// Learns the sender's session and says whether it echoes ours
+bool Core::handleSession(uint64_t from, uint32_t c, const uint8_t *b, size_t n) {
+  if (legacy_ || n < kSessionHead || b[0] != kSessionFormat) return false;
+  const uint32_t s = get32(b + 1);
+  const size_t k = std::min<size_t>(b[5], (n - kSessionHead) / 4);
+  bool echoed = false;
+  for (size_t i = 0; i < k; i++) echoed |= get32(b + kSessionHead + 4 * i) == session_;
+  // Only its newest frame says its session: an old one played back can't take its place
+  const uint32_t now = clock_.millis();
+  auto p = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &x) { return x.id == from; });
+  bool fresh = false;
+  if (p == peers_.end()) {
+    if (peers_.size() >= kMaxEcho)
+      peers_.erase(std::min_element(peers_.begin(), peers_.end(), [&](const Peer &x, const Peer &y) {
+        return now - x.heardMs > now - y.heardMs;  // the one heard longest ago
+      }));
+    peers_.push_back({from, s, c, now});
+    fresh = true;
+  } else if (c > p->counter) {
+    fresh = p->session != s;
+    p->session = s, p->counter = c, p->heardMs = now;
+  }
+  // A session we didn't know (a node starting, or restarted): echo it now, so that node can take
+  // our frames at once rather than at our next Hello
+  if (fresh && s) sendSession();
+  return echoed && s;
+}
 
 void Core::sendHello() {
   uint8_t b[kHelloHead + 32 + kHealthBytes + 1 + 4 * kMaxBatteries + kLeadBytes];
@@ -215,10 +275,12 @@ void Core::sendHello() {
   }
   if (!legacy_) {
     b[n++] = kLeadMark;
-    b[n++] = static_cast<uint8_t>((leading_ ? 1 : 0) | (alone_ ? 2 : 0));
+    b[n++] = static_cast<uint8_t>((leading_ ? 1 : 0) | (alone_ ? 2 : 0) | kLeadSessions);
     put32(b + n, term_);
     n += 4;
   }
+  // The Session first: a node that has just started then takes this Hello at once
+  sendSession();
   sendFrame(Type::Hello, b, n);
 }
 
@@ -428,6 +490,7 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
     rejected_++;  // another cluster, or damaged
     return;
   }
+  const Type type = static_cast<Type>(f[3]);
   // Replays: each sender's counter only goes up
   auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen &s) { return s.id == from; });
   if (it != seen_.end()) {
@@ -437,11 +500,35 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
     }
     it->counter = c;
   } else {
-    if (seen_.size() >= 4 * kMaxMembers) seen_.erase(seen_.begin());
-    seen_.push_back({from, c});
+    // Not heard since this node's link came up: its counter proves nothing yet (a recording would
+    // pass). It's taken once it echoes our session (A-46), or at once if its Hello says it's from
+    // firmware that sends no Sessions.
+    bool ok = legacy_;
+    if (!ok && type == Type::Session) ok = handleSession(from, c, body, bn);
+    if (!ok && type == Type::Hello && bn >= kHelloHead && bn >= kHelloHead + body[29]) {
+      const size_t at = leadAt(body, bn);
+      ok = !at || !(body[at + 1] & kLeadSessions);
+    }
+    if (!ok) {
+      if (type != Type::Session) rejected_++;  // (a Session that doesn't echo us yet is normal)
+      return;
+    }
+    // (handleSession may have answered, and the answer brought this sender in already)
+    it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen &s) { return s.id == from; });
+    if (it == seen_.end()) {
+      if (seen_.size() >= 4 * kMaxMembers) seen_.erase(seen_.begin());
+      seen_.push_back({from, c});
+    } else if (c > it->counter) {
+      it->counter = c;
+    }
+    if (type == Type::Session) {
+      in_++;
+      return;  // already read
+    }
   }
   in_++;
-  switch (static_cast<Type>(f[3])) {
+  switch (type) {
+    case Type::Session: handleSession(from, c, body, bn); break;
     case Type::Hello: handleHello(from, body, bn, rssi); break;
     case Type::Chunk: handleChunk(body, bn); break;
     case Type::Request: handleRequest(from, body, bn); break;
@@ -546,12 +633,8 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
   }
   {
     // Who leads: the last 6 bytes, after the health and the battery lights
-    size_t at = kHelloHead + b[29];
-    if (n >= at + kHealthBytes) {
-      at += kHealthBytes;
-      if (n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at]) at += 1 + 4u * b[at];
-    }
-    m->ext = n == at + kLeadBytes && b[at] == kLeadMark;
+    const size_t at = leadAt(b, n);
+    m->ext = at != 0;
     m->lead = m->ext && (b[at + 1] & 1);
     m->alone = m->ext && (b[at + 1] & 2);
     m->term = m->ext ? get32(b + at + 2) : 0;

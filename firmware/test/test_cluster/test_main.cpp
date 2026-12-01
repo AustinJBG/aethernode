@@ -50,6 +50,11 @@ struct FakeCrypto : Crypto {
       if (in[m + i] != tagOf(nonce, out, m, i)) return false;
     return true;
   }
+  // Different on every call, across every node (two nodes with one sequence would share sessions)
+  uint32_t random32() override {
+    static uint32_t n = 0;
+    return 0x9E3779B9u * ++n;
+  }
 };
 
 // A node that started later: its clock is behind the others'
@@ -254,6 +259,69 @@ static void test_other_cluster_and_replays() {
   a.core.setActive(false);
   run(clock, air, 1500);
   TEST_ASSERT_EQUAL(0, a.core.members().size());
+}
+
+// A-46: a node that restarts has no record of the others' frame counters. A recording of a
+// member's frames, played back then with that member away, made it a member again and ran its
+// Control frames; a recording of the leader's re-sent old levels. Neither passes now.
+static void test_recorded_frames_are_refused_after_a_restart() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 3000);
+  TEST_ASSERT_TRUE(a.core.isLeader());  // the lowest ID
+  TEST_ASSERT_TRUE(a.id() == b.core.leader());
+  int controls = 0, outputs = 0;
+  a.core.onControl = [&](uint64_t, const std::string &) { return controls++, 200; };
+  b.core.onOutput = [&](bool, bool, const LightValue *, size_t) { outputs++; };
+  TEST_ASSERT_TRUE(b.core.sendControl("/api/blackout?on=1\n"));
+  LightValue v[1];
+  v[0].lightId = 1, v[0].v.dim = 255;
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, 1));
+  run(clock, air, 2000);
+  TEST_ASSERT_EQUAL(1, controls);
+  TEST_ASSERT_EQUAL(1, outputs);
+  const std::vector<std::vector<uint8_t>> fromA = a.sent, fromB = b.sent;
+
+  // b is switched off and a restarts: b's frames, played back to a, are all refused
+  air.away.insert(&b);
+  a.core.setActive(false);
+  a.core.setActive(true);
+  run(clock, air, 500);
+  uint32_t before = a.core.rejected();
+  for (const auto &f : fromB) a.core.onFrame(b.mac, f.data(), f.size(), -40);
+  TEST_ASSERT_EQUAL(1, controls);
+  TEST_ASSERT_EQUAL(0, a.core.members().size());
+  TEST_ASSERT_TRUE(a.core.rejected() > before);
+  // b comes back: it hears a's new session, echoes it, and is taken again
+  air.away.erase(&b);
+  run(clock, air, 6000);
+  TEST_ASSERT_EQUAL(1, a.core.members().size());
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  TEST_ASSERT_TRUE(b.core.sendControl("/api/blackout?on=0\n"));
+  run(clock, air, 1000);
+  TEST_ASSERT_EQUAL(2, controls);
+
+  // the other way: a is away and b restarts. The leader's recorded frames don't make it the
+  // leader again at b, nor set b's lights
+  air.away.insert(&a);
+  b.core.setActive(false);
+  b.core.setActive(true);
+  run(clock, air, 500);
+  before = b.core.rejected();
+  for (const auto &f : fromA) b.core.onFrame(a.mac, f.data(), f.size(), -40);
+  TEST_ASSERT_EQUAL(1, outputs);
+  TEST_ASSERT_EQUAL(0, b.core.members().size());
+  TEST_ASSERT_FALSE(a.id() == b.core.leader());
+  TEST_ASSERT_TRUE(b.core.rejected() > before);
+  air.away.erase(&a);
+  run(clock, air, 6000);
+  TEST_ASSERT_TRUE(a.id() == b.core.leader());
+  TEST_ASSERT_TRUE(a.core.sendOutput(false, v, 1));
+  run(clock, air, 500);
+  TEST_ASSERT_EQUAL(2, outputs);
 }
 
 static void test_sidus_clash() {
@@ -1384,6 +1452,7 @@ int main() {
   RUN_TEST(test_late_joiner_asks);
   RUN_TEST(test_lossy_link);
   RUN_TEST(test_other_cluster_and_replays);
+  RUN_TEST(test_recorded_frames_are_refused_after_a_restart);
   RUN_TEST(test_sidus_clash);
   RUN_TEST(test_frames_fit);
   RUN_TEST(test_health_in_hello);

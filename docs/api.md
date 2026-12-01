@@ -50,7 +50,8 @@ Things to know:
   `curl -u admin:<admin-password> ...`. A request that needs it and has none gets `401` with
   `WWW-Authenticate: Basic realm="AetherNode"`.
 - **API token:** either `Authorization: Bearer <api-token>`, or `token=<api-token>` in the query
-  string or a form body. A `token` key inside a JSON body is not read. The token only opens
+  string or a form body. Use the header where the sender allows it: a token in a URL ends up in
+  logs and browser history. A `token` key inside a JSON body is not read. The token only opens
   Control routes. The node makes a token at first boot; `GET /api/token` shows it and
   `POST /api/token/new` replaces it (both Risky).
 - **The token can change looks.** Recording a look, updating or deleting one and setting the
@@ -61,6 +62,13 @@ Things to know:
 - **Hand-over settings on a node with no password.** `POST /api/config` is Admin, but a request
   that changes the admin password, the API token, the access-point password, the cluster fields
   or the update feed is treated as Risky: `423` unless it came over the node's own access point.
+- **Wrong logins.** An address that gets the admin password or the token wrong 5 times, each within
+  30 s of the last, gets `429` on everything that needs a login for 30 s, without it being
+  checked. A login that works clears its count. A new admin password needs at least 8 characters
+  (`400`); one set before 0.22.2 keeps working.
+- **Plain HTTP.** The node has no HTTPS: the admin password and the token cross the network as
+  readable text, so anyone who can capture traffic on that network can read them. Keep the nodes
+  on a network only your crew uses.
 - **OSC has no login at all.** See [OSC](#osc).
 
 ### Requests from web pages (the `Origin` header)
@@ -81,6 +89,18 @@ route (`access.h`, `originAllowed`); open `GET`s are not checked.
 
 Cross-node routes also answer with CORS headers (`Access-Control-Allow-Origin` and so on) when the
 `Origin` is a private address or a `.local` name. So do `GET /api/status` and `GET /api/nodes`.
+
+### The name a request uses (the `Host` header)
+
+A request for `/api/...` must reach the node by an IPv4 address, a name with no dot, or a name
+ending in one of the local endings above (`.local`, `.lan` and so on). One whose `Host` is any
+other name gets `421`, `{"error":"refused: reach the node by its address or a local name"}`. A site
+on the internet can point its own name at a node's address once its page has loaded ("DNS
+rebinding"); the browser then counts the node as that site, and its page could read the node's
+answers, the open reads included. A request with no `Host` (HTTP/1.0) is let through, and so is any
+path outside `/api/` (a phone's captive-portal check on the access point names a public site). The
+page is sent with `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, so
+no other site can show it in a frame (0.22.2).
 
 ## Sending values
 
@@ -135,7 +155,9 @@ of these codes:
 | `409` | Can't be done in the present state: no next cue, the show is full, 8 effects running, already in a cluster, no mesh key yet, an update already running. On `POST /api/show`, the show changed since it was loaded (see that route) |
 | `413` | The request is too large. Head plus body over 4096 bytes is only read on `/api/show`, `/api/config` and `/api/restore`, up to each one's limit. On a cluster member: the command is too long to pass to the leader |
 | `415` | A form upload (`multipart/...`) sent anywhere but `/api/update`, or anything that isn't a form upload sent to `/api/update` |
+| `421` | Reached the node by a name that isn't local (see [the `Host` header](#the-name-a-request-uses-the-host-header)) |
 | `423` | Locked: a Risky action on a node with no admin password, not over its own access point |
+| `429` | Too many wrong logins from this address: wait 30 seconds (see [Who may call what](#who-may-call-what)) |
 | `431` | The request's header didn't end within 4096 bytes |
 | `503` | Not enough free memory just now (try again), or a cluster member that is still joining or has no leader |
 | `507` | Restore: read correctly but couldn't be saved to storage |

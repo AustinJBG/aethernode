@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/md.h>
 #include <time.h>
 
 #include <cstring>
@@ -503,6 +504,22 @@ static peers::Info selfInfo() {
   return i;
 }
 
+// A heartbeat's signature in a cluster (peers.h): HMAC-SHA256 with the cluster key, the first 8 bytes
+static void heartbeatMac(const char *text, size_t n, uint8_t out[8]) {
+  static const char kDomain[] = "aethernode heartbeat\n";  // (the key also seals the cluster link: kept apart)
+  uint8_t full[32] = {0};
+  mbedtls_md_context_t c;
+  mbedtls_md_init(&c);
+  if (mbedtls_md_setup(&c, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1) == 0 &&
+      mbedtls_md_hmac_starts(&c, g_cfg.clusterKey, sizeof(g_cfg.clusterKey)) == 0) {
+    mbedtls_md_hmac_update(&c, reinterpret_cast<const uint8_t *>(kDomain), sizeof(kDomain) - 1);
+    mbedtls_md_hmac_update(&c, reinterpret_cast<const uint8_t *>(text), n);
+    mbedtls_md_hmac_finish(&c, full);
+  }
+  mbedtls_md_free(&c);
+  memcpy(out, full, 8);
+}
+
 // Says we're here every few seconds, and listens for the others
 static void peersLoop(uint32_t now) {
   if (!g_peerOpen) return;
@@ -512,7 +529,8 @@ static void peersLoop(uint32_t now) {
   if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
     const uint32_t prevBeat = lastBeat;
     lastBeat = now ? now : 1;
-    const std::string hb = peers::heartbeat(selfInfo());
+    g_peers.setCluster(g_cfg.clusterName, heartbeatMac);
+    const std::string hb = peers::heartbeat(selfInfo(), g_cfg.clusterName.empty() ? peers::Mac() : peers::Mac(heartbeatMac));
     // The heartbeat is also the check that the node can still send: if none has gone out for
     // kNetStuckS while it's on the Wi-Fi, it can't recover by itself (see diag::netStuck)
     static uint32_t lastSent = 0;

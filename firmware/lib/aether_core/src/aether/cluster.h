@@ -7,6 +7,14 @@
 // type, so a frame can't be replayed or passed off as another kind. Nodes of another cluster
 // can't open our frames and we ignore theirs.
 //
+// A restart (0.22.2, A-46): a node keeps no record of the others' counters, so a recording of a
+// member's frames, played back to a node that had just restarted while that member was away, used
+// to pass, and re-ran what it carried (a blackout, old levels). Each node now starts every time its
+// link comes up with a random session number, and says it in a Session frame, sent just before each
+// Hello with the sessions of the others it hears. A sender's frames are taken only once a Session
+// of its echoes this node's current session: a recording made before can't. A Hello whose lead
+// flags don't say "I send Sessions" is from firmware older than that and is taken as it was.
+//
 // Shared data (the settings every member holds, plus the show) travels as one blob with a
 // version: (counter, origin node). An edit on any member makes a new version above every one
 // it has seen and broadcasts it; the others take any version newer than theirs. The newest
@@ -117,7 +125,11 @@ class ChannelFinder {
   uint8_t ch_ = 0, hops_ = 0;
 };
 
-enum class Type : uint8_t { Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8 };
+enum class Type : uint8_t {
+  Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8,
+  Session = 9  // (0.22.2) older firmware ignores it
+};
+constexpr uint32_t kPeerSessionMs = 2 * kMemberTimeoutMs;  // a session not heard for this long isn't echoed
 constexpr size_t kMaxLists = 8;
 constexpr size_t kOutputHead = 2;  // flags, count
 constexpr size_t kOutputEntry = 8;  // light ID, dim, r, g, b, w, ct, gm
@@ -204,6 +216,8 @@ class Crypto {
   virtual ~Crypto() = default;
   virtual bool seal(const uint8_t nonce[13], const uint8_t *in, size_t n, uint8_t *out) = 0;
   virtual bool open(const uint8_t nonce[13], const uint8_t *in, size_t n, uint8_t *out) = 0;  // n includes the tag
+  // A random number (the session number each time the link comes up)
+  virtual uint32_t random32() = 0;
 };
 
 // Broadcast to every node in range on the cluster's channel
@@ -304,6 +318,8 @@ class Core {
   // Off: sends and takes nothing (not in a cluster, or the link is down)
   void setActive(bool on);
   bool active() const { return active_; }
+  // This run's session number (see the top of the file)
+  uint32_t session() const { return session_; }
 
   // The shared data we hold and its version (at boot, from storage)
   void setShared(const Version &v, const std::string &blob);
@@ -435,7 +451,16 @@ class Core {
     uint64_t id;
     uint32_t counter;
   };
-  std::vector<Seen> seen_;  // last frame counter per sender
+  std::vector<Seen> seen_;  // last frame counter per sender: a sender in here has shown it hears this session
+  // The others' sessions, from their newest Session frame, to echo back
+  struct Peer {
+    uint64_t id;
+    uint32_t session, counter, heardMs;
+  };
+  std::vector<Peer> peers_;
+  uint32_t session_ = 0;
+  void sendSession();
+  bool handleSession(uint64_t from, uint32_t c, const uint8_t *b, size_t n);
 
   Version version_;
   std::string blob_;

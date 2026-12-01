@@ -155,10 +155,15 @@ std::vector<std::pair<std::string, std::string>> headers(const char *p, size_t h
   return out;
 }
 
+bool publicHostApi(const Head &h) {
+  return !h.host.empty() && h.path.compare(0, 5, "/api/") == 0 && !access::localHost(h.host);
+}
+
 Gate heldGate(const Head &h, size_t have, int &status, size_t window) {
   status = 0;
   if (!h.complete) return have >= window ? (status = 431, Gate::Refuse) : Gate::WaitHead;
   if (h.bad) return status = 400, Gate::Refuse;
+  if (publicHostApi(h)) return status = 421, Gate::Refuse;
   if (h.form) return status = 415, Gate::Refuse;
   if (h.hasLength && h.headLen + h.length > window) return status = 413, Gate::Refuse;
   if (h.hasLength && have < h.headLen + h.length) return Gate::WaitBody;
@@ -172,6 +177,7 @@ Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, i
   // either way it is never handed to the server unfinished.
   if (!h.complete) return Gate::WaitHead;
   if (h.bad) return status = 400, Gate::Refuse;
+  if (publicHostApi(h)) return status = 421, Gate::Refuse;
   if (h.form) {
     if (!lim.form) return status = lim.denied ? lim.denied : 415, Gate::Refuse;
     return Gate::Parse;  // the firmware, from someone allowed to send it: read as it comes (web.cpp cuts off one that stalls)

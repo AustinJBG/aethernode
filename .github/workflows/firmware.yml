@@ -104,6 +104,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The local config and the generated header hold the mesh key: never committed (T-22)
+      - name: No local config or generated header is tracked
+        run: |
+          bad=$(git ls-files | grep -E '\.local\.json$|\.gen\.h$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::these can hold keys and must not be committed (git rm --cached them):"
+            echo "$bad"
+            exit 1
+          fi
+      # Its own rules plus this project's keys (.gitleaks.toml)
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

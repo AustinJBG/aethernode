@@ -96,6 +96,29 @@ static void test_gate_get_is_parsed_once_its_header_is_in() {
   TEST_ASSERT_TRUE(gate(get.substr(0, get.size() - 1), get.size() - 1) == Gate::WaitHead);
 }
 
+// A-50: a read through a name from the public DNS (DNS rebinding) is refused; the node's address,
+// a bare name and a local name are not, and nor is a captive-portal check outside /api/
+static void test_gate_refuses_a_public_name_for_the_api() {
+  const auto req = [](const char *path, const char *host) {
+    return std::string("GET ") + path + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n";
+  };
+  int st = 0;
+  const std::string evil = req("/api/token", "rebind.example.com");
+  TEST_ASSERT_TRUE(gate(evil, evil.size(), Limits(), &st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(421, st);
+  st = 0;
+  TEST_ASSERT_TRUE(heldGate(readHead(evil.data(), evil.size()), evil.size(), st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(421, st);
+  for (const char *ok : {"10.0.20.207", "10.0.20.207:80", "aethernode-1a2b", "aethernode-1a2b.local", "stage.lan"}) {
+    const std::string r = req("/api/status", ok);
+    TEST_ASSERT_TRUE_MESSAGE(gate(r, r.size()) == Gate::Parse, ok);
+  }
+  const std::string portal = req("/generate_204", "connectivitycheck.gstatic.com");
+  TEST_ASSERT_TRUE(gate(portal, portal.size()) == Gate::Parse);
+  const std::string noHost = "GET /api/status HTTP/1.0\r\n\r\n";  // (HTTP/1.0 sends none)
+  TEST_ASSERT_TRUE(gate(noHost, noHost.size()) == Gate::Parse);
+}
+
 // The case that froze shows: the header arrived, the body didn't (the tablet went out of range).
 // The server would wait 5 s for it with the lights stopped; now it isn't handed the request.
 static void test_gate_waits_for_a_small_body() {
@@ -333,6 +356,7 @@ int main() {
   RUN_TEST(test_ws_header_name_any_case_and_bare_newlines);
   RUN_TEST(test_ws_bad_requests);
   RUN_TEST(test_gate_get_is_parsed_once_its_header_is_in);
+  RUN_TEST(test_gate_refuses_a_public_name_for_the_api);
   RUN_TEST(test_gate_waits_for_a_small_body);
   RUN_TEST(test_gate_post_with_no_body_is_parsed);
   RUN_TEST(test_gate_form_upload_only_where_it_is_allowed);

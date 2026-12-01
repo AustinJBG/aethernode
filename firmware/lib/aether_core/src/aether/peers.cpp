@@ -5,11 +5,32 @@
 #include <ArduinoJson.h>
 
 #include <algorithm>
+#include <cstring>
 
 namespace aether {
 namespace peers {
 
-std::string heartbeat(const Info &s) {
+namespace {
+const char kSigField[] = ",\"sig\":\"";            // then 16 hex digits and "}
+constexpr size_t kSigTail = sizeof(kSigField) - 1 + 16 + 2;
+const char kHex[] = "0123456789abcdef";
+}  // namespace
+
+bool signedBy(const char *buf, size_t len, const Mac &mac) {
+  if (!mac || len < kSigTail + 2 || memcmp(buf + len - kSigTail, kSigField, sizeof(kSigField) - 1) != 0 ||
+      memcmp(buf + len - 2, "\"}", 2) != 0)
+    return false;
+  std::string text(buf, len - kSigTail);
+  text += '}';
+  uint8_t m[8];
+  mac(text.data(), text.size(), m);
+  const char *s = buf + len - 18;
+  uint8_t diff = 0;  // every digit compared, whatever the first wrong one (no timing to learn from)
+  for (int i = 0; i < 8; i++) diff |= (s[2 * i] ^ kHex[m[i] >> 4]) | (s[2 * i + 1] ^ kHex[m[i] & 15]);
+  return diff == 0;
+}
+
+std::string heartbeat(const Info &s, const Mac &mac) {
   JsonDocument d;
   d["aethernode"] = 1;  // marks a heartbeat (and its format)
   d["id"] = s.id;
@@ -27,6 +48,14 @@ std::string heartbeat(const Info &s) {
   if (s.crashes) d["crashes"] = s.crashes;
   std::string out;
   serializeJson(d, out);
+  if (mac && out.size() >= 2 && out.back() == '}') {
+    uint8_t m[8];
+    mac(out.data(), out.size(), m);
+    out.pop_back();
+    out += kSigField;
+    for (uint8_t b : m) out += kHex[b >> 4], out += kHex[b & 15];
+    out += "\"}";
+  }
   return out;
 }
 
@@ -64,13 +93,27 @@ bool Table::onPacket(const char *buf, size_t len, const std::string &srcIp, uint
   if (!parse(buf, len, i) || i.id == selfId) return false;
   i.ip = srcIp;
   i.lastSeenMs = now;
+  i.sameCluster = !cluster_.empty() && i.cluster == cluster_ && signedBy(buf, len, mac_);
   for (Info &n : nodes_)
     if (n.id == i.id) {
+      const bool live = now - n.lastSeenMs < 2 * kIntervalMs;
+      if (n.sameCluster && !i.sameCluster && live) {
+        // A member of our cluster, signed, and this isn't: not the node (or the node has just
+        // left the cluster, and is taken once its signed beats stop)
+        n.otherMs = now ? now : 1;
+        n.clash = true;
+        return false;
+      }
+      if (i.sameCluster && !n.sameCluster) {
+        // Signed by our cluster: it's the node, wherever it is; the address we had may not have been
+        n = i;
+        return true;
+      }
       if (n.ip != srcIp) {
         // Another address is using this ID. If the one we know has gone quiet, the node has moved
         // (a new DHCP lease) and the new address is taken. While the known one may still be
         // there, the newcomer is noted and left out.
-        if (now - n.lastSeenMs < 2 * kIntervalMs) {
+        if (live) {
           n.otherMs = now ? now : 1;
           return false;
         }
@@ -83,7 +126,14 @@ bool Table::onPacket(const char *buf, size_t len, const std::string &srcIp, uint
       n = i;
       return true;
     }
-  if (nodes_.size() >= kMaxPeers) return false;
+  if (nodes_.size() >= kMaxPeers) {
+    // Full: the unsigned row heard longest ago makes room (our cluster's members stay)
+    auto out = nodes_.end();
+    for (auto it = nodes_.begin(); it != nodes_.end(); ++it)
+      if (!it->sameCluster && (out == nodes_.end() || now - it->lastSeenMs > now - out->lastSeenMs)) out = it;
+    if (out == nodes_.end()) return false;
+    nodes_.erase(out);
+  }
   nodes_.push_back(i);
   std::sort(nodes_.begin(), nodes_.end(), [](const Info &a, const Info &b) { return a.name < b.name; });
   return true;

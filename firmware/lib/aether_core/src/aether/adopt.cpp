@@ -149,6 +149,15 @@ void NewNode::onFrame(const uint8_t *f, size_t n, int rssi) {
       heardName_ = access::hostText(nm);  // (unsigned: only what a node name can hold)
       lastHereMs_ = clock_.millis();
       if (ch >= 1 && ch <= kMaxChannel && ch != channel_) {
+        // It names another channel than the one it came on (heard from the channel next door, or
+        // made up: a Here isn't signed, and one moving the radio dragged the setup access point,
+        // and the phone on it, away). Not while anyone is on the access point, and only once a
+        // second Here names the same channel (A-48).
+        const uint32_t now = clock_.millis();
+        const bool again = ch == pendingCh_ && now - pendingAtMs_ < kAnchorMs;
+        pendingCh_ = ch, pendingAtMs_ = now;
+        if (!hopAllowed_ || !again) break;
+        pendingCh_ = 0;
         channel_ = ch;
         if (setChannel) setChannel(ch);
       }
@@ -265,16 +274,29 @@ void Scout::onFrame(const uint8_t *f, size_t n, int rssi) {
         lastAnswerMs_ = x.lastSeenMs ? x.lastSeenMs : 1;
         sendHere();
       }
+      const uint32_t stamp = x.lastSeenMs ? x.lastSeenMs : 1;
       auto it = std::find_if(found_.begin(), found_.end(), [&](const Found &o) { return o.id == x.id; });
       if (it != found_.end()) {
-        if (memcmp(it->pub, x.pub, kPub)) it->code = checkCode(crypto_, x.pub);  // it restarted: a new key
-        x.code = it->code;
+        if (memcmp(it->pub, x.pub, kPub)) {
+          // Another key for this ID. The first one heard is kept (A-44): a beacon is unsigned, and
+          // one that replaced the key got the Wi-Fi password and cluster key sealed to it. A node
+          // that really restarted has a new key too: its old one goes quiet, the entry is dropped
+          // after kForgetMs, and the new key is taken then.
+          it->clashMs = stamp;
+          break;
+        }
+        x.code = it->code, x.clashMs = it->clashMs;
         *it = x;
       } else {
         if (found_.size() >= 16) return;
         x.code = checkCode(crypto_, x.pub);
         found_.push_back(x);
+        it = found_.end() - 1;
       }
+      // Two nodes showing one name or one check code: one is made up to pass for the other (a key
+      // giving a chosen six-digit code takes about a million tries to find)
+      for (Found &o : found_)
+        if (o.id != it->id && (o.name == it->name || o.code == it->code)) o.clashMs = it->clashMs = stamp;
       break;
     }
     case Type::Adopted: {
@@ -291,9 +313,14 @@ void Scout::onFrame(const uint8_t *f, size_t n, int rssi) {
   }
 }
 
+bool Scout::clashed(uint64_t id) const {
+  auto it = std::find_if(found_.begin(), found_.end(), [&](const Found &o) { return o.id == id; });
+  return it != found_.end() && it->clash(clock_.millis());
+}
+
 bool Scout::adopt(uint64_t id, const Creds &c) {
   auto it = std::find_if(found_.begin(), found_.end(), [&](const Found &o) { return o.id == id; });
-  if (!on_ || it == found_.end()) return false;
+  if (!on_ || it == found_.end() || it->clash(clock_.millis())) return false;
   uint8_t plain[kMaxFrame];
   size_t pn = 0;
   if (!packCreds(c, plain, sizeof(plain), pn)) return false;

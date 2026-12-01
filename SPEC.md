@@ -246,6 +246,7 @@ Nodes can form a **cluster** and behave as one device: one patch, one look, and 
 **The cluster link (ESP-NOW)**
 
 - Nodes talk directly over ESP-NOW: peer to peer, with no access point or router, encrypted with the cluster key.
+- **No replays:** each frame carries the sender's counter, which only goes up (it is stored, so a restart doesn't reuse one). A node that has just started knows nobody's counter yet, so it takes another node's frames only once that node echoes the random session number it started with: a recording made before can't (0.22.2).
 - What it carries: the merged look (only the fixtures that changed), cue and scene state, the leader's sequence counter, heartbeats, and config sync (patch, groups, scenes), so every member holds a full copy.
 - **Any node is a way in.** Input arriving at any member, whether network, USB, or its own web app over its own access point, is passed to the rest of the cluster over the link.
 - **Relay:** a node beyond Wi-Fi range gets its data from its neighbours, hopping node to node with a configurable hop limit.

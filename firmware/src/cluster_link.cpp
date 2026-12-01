@@ -49,6 +49,7 @@ class CcmCrypto : public cluster::Crypto {
     const size_t m = n - cluster::kTag;
     return mbedtls_ccm_auth_decrypt(&ctx_, m, nonce, 13, nullptr, 0, in, out, in + m, cluster::kTag) == 0;
   }
+  uint32_t random32() override { return esp_random(); }
 
  private:
   mbedtls_ccm_context ctx_;
@@ -987,6 +988,12 @@ bool adoptNode(uint64_t id, std::string &err) {
   }
   if (cr.ssid.empty() && cr.cluster.empty()) return err = "this node has no Wi-Fi network or cluster to share", false;
   cr.channel = wifiChannel();
+  if (g_scout->clashed(id)) {
+    memset(cr.key, 0, 16);
+    return err = "two devices are answering as that node, or showing its name or check code: nothing was sent. "
+                 "Wait until only one is heard (15 s), or find the other",
+           false;
+  }
   const bool ok = g_scout->adopt(id, cr);
   memset(cr.key, 0, 16);
   if (!ok) return err = "that node isn't heard any more", false;

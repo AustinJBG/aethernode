@@ -65,5 +65,35 @@ std::string plainText(const std::string &s, size_t max = 32);
 constexpr const char *kOldDefaultApPass = "aethernode";
 std::string randomApPass(uint32_t (*rnd)());
 
+// A new admin password (POST /api/config) has at least 8 characters (A-119). One stored before
+// this rule keeps working, and clearing it is its own matter (a Risky change).
+constexpr size_t kMinAdminPass = 8;
+inline bool adminPassOk(const std::string &before, const std::string &after) {
+  return after == before || after.empty() || after.size() >= kMinAdminPass;
+}
+
+// Wrong logins (A-119): several guesses a second used to run for ever, each taking main-loop time.
+// An address that gets the admin password or the API token wrong kMaxFails times, each within
+// kHoldMs of the last, is held off for kHoldMs: its requests that need a login are answered 429
+// without being checked. A login that works clears its count. When all kSlots are taken by held
+// addresses (many guessing at once), any other address is held too, until a slot frees.
+class LoginGuard {
+ public:
+  static constexpr uint8_t kMaxFails = 5;
+  static constexpr uint32_t kHoldMs = 30000;
+  static constexpr size_t kSlots = 16;
+  bool held(uint32_t ip, uint32_t now) const;
+  void failed(uint32_t ip, uint32_t now);
+  void passed(uint32_t ip);
+
+ private:
+  struct Slot {
+    uint32_t ip = 0, lastMs = 0;
+    uint8_t fails = 0;
+  };
+  Slot slots_[kSlots];
+  static bool live(const Slot &s, uint32_t now) { return s.fails && now - s.lastMs < kHoldMs; }
+};
+
 }  // namespace access
 }  // namespace aether

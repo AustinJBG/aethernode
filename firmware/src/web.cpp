@@ -41,6 +41,10 @@ namespace {
 // What a request may bring, from its path and who sent it (defined with the access rules, below)
 web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client);
 
+// Wrong logins, per address (A-119)
+access::LoginGuard g_logins;
+constexpr const char *kHeldMsg = "too many wrong logins from this address: wait 30 seconds";
+
 // The stock server behind a gate (see web_guard.h): a request is only handed to it once nothing
 // in it can make the server wait. Left alone it waits inside handleClient() for the rest of a
 // request, and the lights wait with it: a tablet that walked out of range mid-request froze the
@@ -77,6 +81,10 @@ class GatedServer : public WebServer {
           const web_guard::Head h = web_guard::readHead(peek, static_cast<size_t>(n));
           g = web_guard::requestGate(h, static_cast<size_t>(n), static_cast<size_t>(avail),
                                      h.complete && !h.bad ? limitsFor(h, _currentClient) : web_guard::Limits(), status);
+          // A large request refused here for a wrong admin login is a guess like any other (A-119;
+          // counted here, once: the gate is asked again each time more of a body arrives)
+          if (g == web_guard::Gate::Refuse && status == 401 && h.authorization.compare(0, 6, "Basic ") == 0)
+            g_logins.failed(_currentClient.remoteIP(), now);
         }
         if (g == web_guard::Gate::Refuse) return refuse(status, avail);
         if (g == web_guard::Gate::WaitHead && n > 0 && avail > n) {
@@ -178,6 +186,8 @@ class GatedServer : public WebServer {
       case 415: reason = "Unsupported Media Type", msg = "only /api/update takes a form upload, and it takes nothing else (curl -F firmware=@file)"; break;
       case 423: reason = "Locked", msg = "locked until an admin password is set: on a node with none this only works over its own access point"; break;
       case 431: reason = "Request Header Fields Too Large", msg = "the request's header is too large"; break;
+      case 421: reason = "Misdirected Request", msg = "refused: reach the node by its address or a local name"; break;
+      case 429: reason = "Too Many Requests", msg = kHeldMsg; break;
     }
     char out[420];
     const int len = snprintf(out, sizeof(out),
@@ -281,6 +291,7 @@ void sendJson(int code, const JsonDocument &d) {
   String out;
   serializeJson(d, out);
   g_server.sendHeader("Cache-Control", "no-store");
+  g_server.sendHeader("X-Content-Type-Options", "nosniff");  // (a name or label in it is never read as a page)
   g_server.send(code, "application/json", out);
 }
 
@@ -304,11 +315,14 @@ using access::Level;
 bool tokenOk() {
   const NodeConfig &c = *g_ctx.cfg;
   if (c.apiToken.empty()) return false;
-  return reqArg("token") == c.apiToken.c_str() || g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str());
+  // (compared in constant time, like the admin login: no timing to learn the token from)
+  return reqArg("token").equalsConstantTime(c.apiToken.c_str()) ||
+         g_server.header("Authorization").equalsConstantTime(String("Bearer ") + c.apiToken.c_str());
 }
 
 // The verdict on this request, without answering it. badOrigin: it came from another site's page.
-access::Verdict verdict(Level need, bool crossNode, bool &badOrigin) {
+// wrongLogin: it carried an admin login or a token, and neither was right.
+access::Verdict verdict(Level need, bool crossNode, bool &badOrigin, bool *wrongLogin = nullptr) {
   const NodeConfig &c = *g_ctx.cfg;
   access::How how;
   how.reads = g_server.method() == HTTP_GET || g_server.method() == HTTP_OPTIONS || g_server.method() == HTTP_HEAD;
@@ -319,6 +333,12 @@ access::Verdict verdict(Level need, bool crossNode, bool &badOrigin) {
   w.passwordSet = !c.adminPass.empty();
   w.adminOk = w.passwordSet && g_server.authenticate("admin", c.adminPass.c_str());
   w.tokenOk = tokenOk();
+  if (wrongLogin) {
+    const String auth = g_server.header("Authorization");
+    const bool basic = w.passwordSet && auth.startsWith("Basic ");
+    const bool token = g_server.hasArg("token") || auth.startsWith("Bearer ");
+    *wrongLogin = (basic || token) && !w.adminOk && !w.tokenOk;
+  }
   // The node's own access point: whoever is on it has its password (or is standing next to it)
   w.ownAp = g_ctx.net->apOn() && g_server.client().localIP() == WiFi.softAPIP();
   return access::decide(need, w);
@@ -337,8 +357,12 @@ bool allow(Level need, bool crossNode = false) {
     g_control->code = 403;
     return false;
   }
-  bool badOrigin = false;
-  const access::Verdict v = verdict(need, crossNode, badOrigin);
+  const uint32_t from = g_server.client().remoteIP();
+  if (g_logins.held(from, millis())) return sendError(429, kHeldMsg), false;
+  bool badOrigin = false, wrong = false;
+  const access::Verdict v = verdict(need, crossNode, badOrigin, &wrong);
+  if (wrong) g_logins.failed(from, millis());
+  else if (g_server.hasHeader("Authorization") || g_server.hasArg("token")) g_logins.passed(from);
   if (badOrigin) return sendError(403, "refused: this request came from a page on another site"), false;
   if (v == access::Verdict::Allow) return true;
   if (v == access::Verdict::Locked) return sendError(423, kLockedMsg), false;
@@ -367,6 +391,11 @@ web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client) {
   for (const Big &b : kBig) {
     if (h.path != b.path) continue;
     lim.formOnly = b.form;
+    const uint32_t from = client.remoteIP();
+    if (g_logins.held(from, millis())) {
+      lim.denied = 429;
+      break;
+    }
     const NodeConfig &c = *g_ctx.cfg;
     access::Who w;
     w.passwordSet = !c.adminPass.empty();
@@ -880,6 +909,8 @@ void handlePostConfig() {
   NodeConfig next = *g_ctx.cfg;
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
+  if (!access::adminPassOk(g_ctx.cfg->adminPass, next.adminPass))
+    return sendError(400, "admin password: at least 8 characters");
   if (handsOverNode(*g_ctx.cfg, next)) {
     // The lock on a node with no password covers these too: it used to be that anyone on the
     // network could set the first password (and so take the firmware, the keys and the cluster),
@@ -1273,6 +1304,7 @@ void handleAdoptList() {
     o["code"] = f.code;
     if (f.rssi) o["rssi"] = f.rssi;
     o["ageS"] = (now - f.lastSeenMs) / 1000;
+    if (f.clash(now)) o["clash"] = true;
   }
   const adopt::Scout::Job &j = s.job();
   if (j.id) {
@@ -2059,6 +2091,10 @@ void Web::begin(const WebContext &ctx) {
   diag::everySecond(uploadWatch);
 
   g_server.on("/", HTTP_GET, [] {
+    // No other site may show the page in a frame (one could lay a lure over Blackout, A-50)
+    g_server.sendHeader("X-Frame-Options", "DENY");
+    g_server.sendHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    g_server.sendHeader("X-Content-Type-Options", "nosniff");
     g_server.sendHeader("Content-Encoding", "gzip");
     g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
   });

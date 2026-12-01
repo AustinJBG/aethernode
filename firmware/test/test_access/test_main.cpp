@@ -219,6 +219,49 @@ static void test_settings_that_hand_the_node_over() {
   TEST_ASSERT_TRUE(access::decide(access::Level::Risky, admin) == access::Verdict::Allow);
 }
 
+// A-119: five wrong logins from one address hold it off for 30 s; others carry on
+static void test_login_guard() {
+  LoginGuard g;
+  const uint32_t a = 0x0A001405, b = 0x0A001406;
+  for (uint32_t t0 : {1000u, 0xFFFFF000u}) {  // also with millis() about to wrap
+    LoginGuard h;
+    uint32_t t = t0;
+    for (int i = 0; i < 4; i++, t += 500) {
+      TEST_ASSERT_FALSE(h.held(a, t));
+      h.failed(a, t);
+    }
+    TEST_ASSERT_FALSE(h.held(a, t));
+    h.failed(a, t);  // the fifth
+    TEST_ASSERT_TRUE(h.held(a, t));
+    TEST_ASSERT_TRUE(h.held(a, t + LoginGuard::kHoldMs - 1));
+    TEST_ASSERT_FALSE(h.held(b, t));  // another address isn't
+    TEST_ASSERT_FALSE(h.held(a, t + LoginGuard::kHoldMs));  // and after 30 s: free again
+    h.failed(a, t + LoginGuard::kHoldMs);
+    TEST_ASSERT_FALSE(h.held(a, t + LoginGuard::kHoldMs));  // counting from one
+  }
+  // slow guesses add up: each within 30 s of the last
+  uint32_t t = 1000;
+  for (int i = 0; i < 5; i++, t += 25000) g.failed(a, t);
+  TEST_ASSERT_TRUE(g.held(a, t - 25000));
+  // a login that works clears the count
+  LoginGuard p;
+  for (int i = 0; i < 4; i++) p.failed(b, 1000);
+  p.passed(b);
+  p.failed(b, 1000);
+  TEST_ASSERT_FALSE(p.held(b, 1000));
+  // many addresses guessing: when every slot is held, a new address is held too
+  LoginGuard m;
+  for (uint32_t ip = 1; ip <= LoginGuard::kSlots; ip++)
+    for (int i = 0; i < 5; i++) m.failed(ip, 1000);
+  TEST_ASSERT_TRUE(m.held(0x0A0014FF, 1000));
+  TEST_ASSERT_FALSE(m.held(0x0A0014FF, 1000 + LoginGuard::kHoldMs));
+  // a new admin password: 8 characters or more; one already set keeps working
+  TEST_ASSERT_FALSE(adminPassOk("", "short"));
+  TEST_ASSERT_TRUE(adminPassOk("", "long-enough"));
+  TEST_ASSERT_TRUE(adminPassOk("old", "old"));
+  TEST_ASSERT_TRUE(adminPassOk("old", ""));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_no_password);
@@ -230,5 +273,6 @@ int main() {
   RUN_TEST(test_random_ap_password);
   RUN_TEST(test_adoptable);
   RUN_TEST(test_settings_that_hand_the_node_over);
+  RUN_TEST(test_login_guard);
   return UNITY_END();
 }

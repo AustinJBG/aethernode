@@ -38,6 +38,21 @@ const pageBlocks = blocks(path.join(web, 'index.html'));
 const ota = fs.readFileSync(path.join(web, 'ota.js'), 'utf8');
 check('web/index.html has its scripts', pageBlocks.length >= 2, pageBlocks.length + ' blocks');
 pageBlocks.forEach((b, i) => check('web/index.html script ' + (i + 1) + ' parses', parses('index.html#' + (i + 1), b)));
+
+// T-04: an inline handler (onclick="...") built in script runs what is joined into it as script.
+// esc() makes text safe in HTML, not in script inside an attribute, so a name joined in there is
+// one quote away from running. Only an index (i, j, k) or an id (x.id, c.scene) may be joined into
+// one; text goes in a data- attribute (escaped with esc()) that the handler reads.
+{
+  const safe = /^(?:[ijk]|[a-z]\w*\.(?:id|scene))$/;
+  const bad = [];
+  for (const code of pageBlocks.concat([ota]))
+    for (const m of code.matchAll(/\bon[a-z]+=\\?"((?:[^"\\]|\\.)*)\\?"/g)) {
+      for (const e of m[1].matchAll(/'\s*\+\s*(.+?)\s*\+\s*'/g)) if (!safe.test(e[1])) bad.push(e[1]);
+      if (/\$\{/.test(m[1])) bad.push(m[1]);
+    }
+  check('inline handlers join in nothing but indexes and ids', bad.length == 0, bad.slice(0, 4).join(' | '));
+}
 check('web/ota.js parses', parses('ota.js', ota));
 blocks(path.join(repo, 'installer', 'index.html')).forEach((b, i) => check('installer/index.html script ' + (i + 1) + ' parses', parses('installer#' + (i + 1), b)));
 if (failed) process.exit(1);
@@ -157,6 +172,7 @@ g.fetch = async (u, o = {}) => {
   if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
   if (u === '/api/status') return res(200, node.status);
   if (u === '/api/nodes') return res(200, node.nodes);
+  if (u === '/api/adopt') return res(200, node.adopt || { on: true, nearby: [] });
   if (u.endsWith('/api/ota') && node.otaSeq.length) {  // an install being followed, one answer per look
     const a = node.otaSeq.shift();
     if (a === 'down') throw new Error('restarting');
@@ -440,6 +456,19 @@ check('Restart and Remove password ask first too',
   g.document.querySelector = q0;
   g.document.activeElement = a0;
   run('tabbed=false');
+}
+
+// -- A-44: a new node another device is passing itself off as can't be adopted from the page
+{
+  node.adopt = { on: true, nearby: [
+    { id: '1c8f572e6e7c', name: 'aethernode-6e7c', board: 'esp32dev', fw: '0.22.2 InDev', code: '123456' },
+    { id: '1c8f572e9999', name: 'aethernode-6e7c', board: 'esp32dev', fw: '0.22.2 InDev', code: '123456', clash: true } ] };
+  run('loadAdopt()');
+  await wait(30);
+  const h = String(els.adoptBox.innerHTML);
+  check('a new node is offered for adopting', (h.match(/data-act="adopt"/g) || []).length == 1, h.slice(0, 300));
+  check('one marked as two answering has no Adopt button, and says why', h.includes('Two answering'));
+  node.adopt = null;
 }
 
 // -- the node goes away

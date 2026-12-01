@@ -297,6 +297,100 @@ static void test_creds_limits() {
   TEST_ASSERT_TRUE(back.ssid.empty());
 }
 
+// A Here frame from a node claiming to be on `channel`, captured from a scout
+static std::vector<uint8_t> hereNaming(uint8_t channel) {
+  FakeClock clock;
+  FakeCrypto crypto;
+  Air air;
+  Port p;
+  air.add(p, [](const uint8_t *, size_t) {});
+  Scout s{p, crypto, clock};
+  s.setSelf(0x20500d4eaa99ULL, "aethernode-aa99", "x", channel);
+  s.setOn(true);
+  s.tick();
+  for (const auto &f : air.q)
+    if (f.f[3] == static_cast<uint8_t>(Type::Here)) return f.f;
+  TEST_FAIL_MESSAGE("no Here");
+  return {};
+}
+
+// A-48: a Here is unsigned. One naming another channel than the one it came on used to move the
+// radio at once, taking the setup access point (and the phone on it) away.
+static void test_a_here_naming_another_channel() {
+  const std::vector<uint8_t> here = hereNaming(11);
+  {
+    Rig r(6);
+    r.fresh.setHopAllowed(false);  // someone is on its access point
+    for (int i = 0; i < 3; i++) r.fresh.onFrame(here.data(), here.size(), -40);
+    TEST_ASSERT_EQUAL(1, r.pNew.channel);
+    TEST_ASSERT_FALSE(r.fresh.anchored());
+  }
+  {
+    Rig r(6);  // hopping allowed: one Here isn't enough, a second soon after is
+    r.fresh.onFrame(here.data(), here.size(), -40);
+    TEST_ASSERT_EQUAL(1, r.pNew.channel);
+    TEST_ASSERT_FALSE(r.fresh.anchored());
+    r.clock.t += 1000;
+    r.fresh.onFrame(here.data(), here.size(), -40);
+    TEST_ASSERT_EQUAL(11, r.pNew.channel);
+    TEST_ASSERT_TRUE(r.fresh.anchored());
+  }
+}
+
+// A beacon as a new node sends it, with this ID, key and name
+static std::vector<uint8_t> beacon(uint64_t id, uint8_t keyByte, const char *name) {
+  FakeClock clock;
+  FakeCrypto crypto;
+  crypto.seed = keyByte;
+  Air air;
+  Port p;
+  air.add(p, [](const uint8_t *, size_t) {});
+  NewNode n{p, crypto, clock};
+  TEST_ASSERT_TRUE(n.begin(id, name, "esp32dev", "0.22.2 InDev"));
+  n.setOn(true);
+  n.tick();
+  for (const auto &s : air.q)
+    if (s.f[3] == static_cast<uint8_t>(Type::Beacon)) return s.f;
+  TEST_FAIL_MESSAGE("no beacon");
+  return {};
+}
+
+// A-44: a second key for a new node's ID used to replace the first, so whoever sent it got the
+// credentials. The first key is kept and the node can't be adopted while the other is heard; nor
+// can two nodes showing one name.
+static void test_a_second_key_for_one_id() {
+  Rig r(6);
+  r.run(13 * kDwellMs + 2000);
+  TEST_ASSERT_EQUAL(1u, r.scout.nearby().size());
+  const Found first = r.scout.nearby()[0];
+  TEST_ASSERT_FALSE(r.scout.clashed(first.id));
+  const std::vector<uint8_t> forged = beacon(first.id, 200, "aethernode-6e7c");
+  r.scout.onFrame(forged.data(), forged.size(), -40);
+  TEST_ASSERT_EQUAL(1u, r.scout.nearby().size());
+  TEST_ASSERT_EQUAL_MEMORY(first.pub, r.scout.nearby()[0].pub, kPub);  // the first key kept
+  TEST_ASSERT_EQUAL_STRING(first.code.c_str(), r.scout.nearby()[0].code.c_str());
+  TEST_ASSERT_TRUE(r.scout.clashed(first.id));
+  TEST_ASSERT_FALSE(r.scout.adopt(first.id, sample()));
+  TEST_ASSERT_EQUAL(0u, r.got.size());
+  // the other one stops: after kForgetMs the node can be adopted
+  r.run(kForgetMs + 1000);
+  TEST_ASSERT_FALSE(r.scout.clashed(first.id));
+  TEST_ASSERT_TRUE(r.scout.adopt(first.id, sample()));
+  r.run(2000);
+  TEST_ASSERT_EQUAL(1u, r.got.size());
+
+  // another ID with the same name: both marked
+  Rig s(6);
+  s.run(13 * kDwellMs + 2000);
+  const uint64_t real = s.scout.nearby()[0].id;
+  const std::vector<uint8_t> twin = beacon(0x1c8f572e9999ULL, 201, "aethernode-6e7c");
+  s.scout.onFrame(twin.data(), twin.size(), -40);
+  TEST_ASSERT_EQUAL(2u, s.scout.nearby().size());
+  TEST_ASSERT_TRUE(s.scout.clashed(real));
+  TEST_ASSERT_TRUE(s.scout.clashed(0x1c8f572e9999ULL));
+  TEST_ASSERT_FALSE(s.scout.adopt(0x1c8f572e9999ULL, sample()));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_finds_the_channel);
@@ -308,5 +402,7 @@ int main() {
   RUN_TEST(test_wrong_key_and_others);
   RUN_TEST(test_no_answer);
   RUN_TEST(test_creds_limits);
+  RUN_TEST(test_a_here_naming_another_channel);
+  RUN_TEST(test_a_second_key_for_one_id);
   return UNITY_END();
 }

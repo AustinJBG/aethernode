@@ -115,6 +115,8 @@ class NewNode {
   bool ready_ = false, on_ = false, hopAllowed_ = true;
   uint8_t channel_ = 1;
   bool anchored_ = false;
+  uint8_t pendingCh_ = 0;  // another channel a Here named, waiting for a second one (A-48)
+  uint32_t pendingAtMs_ = 0;
   uint32_t lastHereMs_ = 0, lastBeaconMs_ = 0, lastHopMs_ = 0;
   std::string heardName_;
   bool adopted_ = false;
@@ -130,6 +132,11 @@ struct Found {
   uint8_t pub[kPub] = {0};
   int rssi = 0;
   uint32_t lastSeenMs = 0;
+  // When a beacon with this ID and another key, or another node showing this name or check code,
+  // was last heard (0: never). One of them is made up to get the credentials: not adopted while
+  // it lasts (A-44).
+  uint32_t clashMs = 0;
+  bool clash(uint32_t now) const { return clashMs && now - clashMs < kForgetMs; }
 };
 
 class Scout {
@@ -142,6 +149,8 @@ class Scout {
   void onFrame(const uint8_t *f, size_t n, int rssi);
 
   const std::vector<Found> &nearby() const { return found_; }
+  // Whether that node's entry is marked (see Found::clashMs): adopt() then refuses it
+  bool clashed(uint64_t id) const;
   // Send these to a new node we hear. False if it isn't heard, or the credentials don't fit.
   bool adopt(uint64_t id, const Creds &c);
   enum class State : uint8_t { None, Sending, Done, NoAnswer };

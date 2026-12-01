@@ -1,10 +1,5 @@
-// Backup and restore (SPEC "System"): one JSON file with the node's settings, lights, scenes and
-// cues, so a spare node can take over. The secrets (mesh key, Wi-Fi, access-point and admin
-// passwords, API token) go in encrypted with a password the user chooses: AES-256-GCM, key from
-// PBKDF2-HMAC-SHA256 (10 000 rounds, random salt).
-//
-// {"aethernode":"backup","format":1,"firmware":"0.3.0 InDev","name":"...","config":{...no secrets...},
-//  "show":{...},"secrets":{"salt":"hex","iv":"hex","tag":"hex","data":"hex"}}
+// Backup and restore (SPEC "System"): the file and what goes in it are aether/backup_file.h; this
+// is the node's side, with the encryption from mbedtls.
 #pragma once
 
 #include <string>

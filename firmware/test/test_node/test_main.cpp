@@ -2,6 +2,8 @@
 // Art-Net into light commands.
 #include <unity.h>
 
+#include <ArduinoJson.h>
+
 #include <cstring>
 #include <map>
 #include <string>
@@ -9,6 +11,7 @@
 
 #include "../fakes.h"
 #include "aether/artnet.h"
+#include "aether/backup_file.h"
 #include "aether/button.h"
 #include "aether/config.h"
 #include "aether/node_core.h"
@@ -1002,6 +1005,154 @@ static void test_a_called_off_sleep_stays_off() {
   TEST_ASSERT_EQUAL(1, drv.sleeps.size());
 }
 
+// Stand-in for AES-GCM: XOR with a stream from the password, salt and IV; the tag over the
+// password and the text, so a wrong password or a changed byte is caught
+struct FakeBackupCipher : backup::Cipher {
+  uint8_t next = 1;
+  void random(uint8_t *out, size_t n) override {
+    for (size_t i = 0; i < n; i++) out[i] = next = static_cast<uint8_t>(next * 73 + 41);
+  }
+  static uint8_t stream(const std::string &pw, const uint8_t salt[16], const uint8_t iv[12], size_t i) {
+    uint32_t h = 2166136261u;
+    for (char c : pw) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+    for (int k = 0; k < 16; k++) h = (h ^ salt[k]) * 16777619u;
+    for (int k = 0; k < 12; k++) h = (h ^ iv[k]) * 16777619u;
+    h = (h ^ static_cast<uint32_t>(i)) * 16777619u;
+    return static_cast<uint8_t>(h >> 9);
+  }
+  static void tagOf(const std::string &pw, const uint8_t *plain, size_t n, uint8_t tag[16]) {
+    uint32_t h = 7;
+    for (char c : pw) h = h * 31 + static_cast<uint8_t>(c);
+    for (size_t i = 0; i < n; i++) h = h * 31 + plain[i];
+    for (int k = 0; k < 16; k++) tag[k] = static_cast<uint8_t>((h = h * 31 + k) >> 7);
+  }
+  bool seal(const std::string &pw, const uint8_t salt[16], const uint8_t iv[12], const uint8_t *in, size_t n, uint8_t *out,
+            uint8_t tag[16]) override {
+    for (size_t i = 0; i < n; i++) out[i] = in[i] ^ stream(pw, salt, iv, i);
+    tagOf(pw, in, n, tag);
+    return true;
+  }
+  bool open(const std::string &pw, const uint8_t salt[16], const uint8_t iv[12], const uint8_t *in, size_t n,
+            const uint8_t tag[16], uint8_t *out) override {
+    for (size_t i = 0; i < n; i++) out[i] = in[i] ^ stream(pw, salt, iv, i);
+    uint8_t t[16];
+    tagOf(pw, out, n, t);
+    return memcmp(t, tag, 16) == 0;
+  }
+};
+
+// Every field name in a JSON text whose name says it's secret (outside "secrets")
+static void secretNamesIn(JsonVariantConst v, std::vector<std::string> &found) {
+  if (v.is<JsonObjectConst>()) {
+    for (JsonPairConst kv : v.as<JsonObjectConst>()) {
+      if (backup::secretName(kv.key().c_str())) found.push_back(kv.key().c_str());
+      secretNamesIn(kv.value(), found);
+    }
+  } else if (v.is<JsonArrayConst>()) {
+    for (JsonVariantConst e : v.as<JsonArrayConst>()) secretNamesIn(e, found);
+  }
+}
+
+// T-04: a backup's readable part held the cluster key, the Sidus keys and each Aputure light's key
+// in the clear (a list of six names decided what was secret). Now no field named ...Key, ...Pass
+// or ...Token is readable, and a restore puts every one back.
+void test_backup_keeps_every_secret_out_of_the_readable_part() {
+  NodeConfig c;
+  c.hasSidusKeys = true;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1,"name":"A"},)"
+                                           R"({"id":3,"address":11,"name":"C","type":"aputure","meshAddr":4,"elements":1,)"
+                                           R"("devKey":"0f0e0d0c0b0a09080706050403020100"}]})",
+                                           c, err),
+                           err.c_str());
+  c.wifiSsid = "Venue";
+  c.wifiPass = "wifi-secret-1";
+  c.apPass = "ap-secret-22";
+  c.adminPass = "admin-secret-3";
+  c.apiToken = "token-secret-4";
+  c.clusterApPass = "cluster-ap-secret-5";
+  c.hasMeshKey = true;
+  for (int i = 0; i < 4; i++) c.meshKey[i] = static_cast<uint8_t>(0xA1 + i);
+  c.clusterName = "Main stage";
+  for (int i = 0; i < 16; i++) {
+    c.clusterKey[i] = static_cast<uint8_t>(0x10 + i);
+    c.sidusNetKey[i] = static_cast<uint8_t>(0x30 + i);
+    c.sidusAppKey[i] = static_cast<uint8_t>(0x50 + i);
+  }
+  Show show;
+  FakeBackupCipher cipher;
+  const std::string file = backup::make(c, show, "backup-pw", cipher);
+  TEST_ASSERT_FALSE(file.empty());
+
+  // The readable part: no secret field, and none of the secrets' text anywhere in the file
+  JsonDocument d;
+  TEST_ASSERT_TRUE(deserializeJson(d, file) == DeserializationError::Ok);
+  std::vector<std::string> found;
+  secretNamesIn(d["config"], found);
+  secretNamesIn(d["show"], found);
+  TEST_ASSERT_EQUAL_MESSAGE(0, found.size(), found.empty() ? "" : found[0].c_str());
+  for (const char *s : {"wifi-secret-1", "ap-secret-22", "admin-secret-3", "token-secret-4", "cluster-ap-secret-5",
+                        "a1a2a3a4", "101112131415161718191a1b1c1d1e1f", "303132333435363738393a3b3c3d3e3f",
+                        "505152535455565758595a5b5c5d5e5f", "0f0e0d0c0b0a09080706050403020100"})
+    TEST_ASSERT_TRUE_MESSAGE(file.find(s) == std::string::npos, s);
+  TEST_ASSERT_EQUAL_STRING("Venue", d["config"]["wifiSsid"] | "");  // (the rest stays readable)
+  TEST_ASSERT_EQUAL(2, d["config"]["fixtures"].size());
+
+  // A restore puts every one back
+  NodeConfig r;
+  Show rs;
+  TEST_ASSERT_TRUE_MESSAGE(backup::read(file, "backup-pw", r, rs, err, cipher), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("wifi-secret-1", r.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("ap-secret-22", r.apPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("admin-secret-3", r.adminPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("token-secret-4", r.apiToken.c_str());
+  TEST_ASSERT_EQUAL_STRING("cluster-ap-secret-5", r.clusterApPass.c_str());
+  TEST_ASSERT_TRUE(r.hasMeshKey);
+  TEST_ASSERT_EQUAL_MEMORY(c.meshKey, r.meshKey, 4);
+  TEST_ASSERT_EQUAL_STRING("Main stage", r.clusterName.c_str());
+  TEST_ASSERT_EQUAL_MEMORY(c.clusterKey, r.clusterKey, 16);
+  TEST_ASSERT_TRUE(r.hasSidusKeys);
+  TEST_ASSERT_EQUAL_MEMORY(c.sidusNetKey, r.sidusNetKey, 16);
+  TEST_ASSERT_EQUAL_MEMORY(c.sidusAppKey, r.sidusAppKey, 16);
+  TEST_ASSERT_EQUAL(2, r.fixtures.size());
+  TEST_ASSERT_TRUE(r.fixtures[1].aputure);
+  TEST_ASSERT_EQUAL_MEMORY(c.fixtures[1].devKey, r.fixtures[1].devKey, 16);
+  // a wrong password: nothing changes
+  NodeConfig w;
+  TEST_ASSERT_FALSE(backup::read(file, "not-it", w, rs, err, cipher));
+  TEST_ASSERT_EQUAL_STRING("wrong backup password", err.c_str());
+  TEST_ASSERT_TRUE(w.wifiPass.empty());
+
+  // A backup from before 0.22.2: its secrets flat at the top, the others readable. Still restores.
+  JsonDocument old;
+  deserializeJson(old, configToJson(c, true));
+  JsonDocument oldSec;
+  for (const char *k : {"wifiPass", "apPass", "adminPass", "apiToken", "meshKey", "clusterApPass"}) {
+    oldSec[k] = old[k];
+    old.remove(k);
+  }
+  std::string secText, cfgText;
+  serializeJson(oldSec, secText);
+  serializeJson(old, cfgText);
+  uint8_t salt[16] = {1}, iv[12] = {2}, tag[16];
+  std::vector<uint8_t> enc(secText.size());
+  cipher.seal("backup-pw", salt, iv, reinterpret_cast<const uint8_t *>(secText.data()), secText.size(), enc.data(), tag);
+  auto hex = [](const uint8_t *b, size_t n) {
+    std::string s;
+    for (size_t i = 0; i < n; i++) s += "0123456789abcdef"[b[i] >> 4], s += "0123456789abcdef"[b[i] & 15];
+    return s;
+  };
+  const std::string oldFile = std::string(R"({"aethernode":"backup","format":1,"name":"x","config":)") + cfgText +
+                              R"(,"show":)" + showToJson(show) + R"(,"secrets":{"salt":")" + hex(salt, 16) + R"(","iv":")" +
+                              hex(iv, 12) + R"(","tag":")" + hex(tag, 16) + R"(","data":")" + hex(enc.data(), enc.size()) +
+                              R"("}})";
+  NodeConfig o;
+  TEST_ASSERT_TRUE_MESSAGE(backup::read(oldFile, "backup-pw", o, rs, err, cipher), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("wifi-secret-1", o.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_MEMORY(c.clusterKey, o.clusterKey, 16);
+  TEST_ASSERT_EQUAL_MEMORY(c.fixtures[1].devKey, o.fixtures[1].devKey, 16);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
@@ -1038,5 +1189,6 @@ int main(int, char **) {
   RUN_TEST(test_flash_ends_after_a_settings_change);
   RUN_TEST(test_blackout_reaches_held_lights_after_a_settings_change);
   RUN_TEST(test_a_called_off_sleep_stays_off);
+  RUN_TEST(test_backup_keeps_every_secret_out_of_the_readable_part);
   return UNITY_END();
 }

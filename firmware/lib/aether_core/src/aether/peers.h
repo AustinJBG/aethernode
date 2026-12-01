@@ -3,10 +3,18 @@
 // Every node broadcasts a small heartbeat (JSON over UDP, port kPort) every few seconds with what
 // the Nodes list shows: names, firmware, board, signal, uptime, lights. Each node keeps the ones
 // it hears in a PeerTable and forgets a node that goes quiet. Nothing in it is secret.
+//
+// Anyone on the network can send a heartbeat. A node in a cluster signs its own (0.22.2, A-48):
+// the last field is "sig", 16 hex digits, the first 8 bytes of an HMAC-SHA256 with the cluster key
+// over the text before it (with its "}" put back). A row signed by our own cluster is kept ahead of
+// the rest: an unsigned heartbeat can't take it over while it's live, and when the table is full the
+// row heard longest ago among the unsigned ones makes room (a flood of made-up nodes used to keep
+// real ones out of the list).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -39,15 +47,23 @@ struct Info {
   // one of them may not be the node). The first address is kept; nothing secret is sent to it.
   bool clash = false;
   uint32_t otherMs = 0;  // when the other address was last heard (0 = never)
+  bool sameCluster = false;  // signed with our cluster's key
 };
 
-// The heartbeat for this node
-std::string heartbeat(const Info &self);
+// The first 8 bytes of the MAC of `text` (the firmware's: HMAC-SHA256 with the cluster key)
+using Mac = std::function<void(const char *text, size_t n, uint8_t out[8])>;
+
+// The heartbeat for this node, signed if `mac` is given
+std::string heartbeat(const Info &self, const Mac &mac = nullptr);
+// Whether a heartbeat carries a good signature by `mac`
+bool signedBy(const char *buf, size_t len, const Mac &mac);
 // Parses a heartbeat. False if it isn't one.
 bool parse(const char *buf, size_t len, Info &out);
 
 class Table {
  public:
+  // The cluster this node is in and its MAC (no name: none). Heartbeats naming it are checked.
+  void setCluster(const std::string &name, Mac mac) { cluster_ = name, mac_ = name.empty() ? nullptr : std::move(mac); }
   // A packet from `srcIp`. Ignores anything that isn't a heartbeat, and our own (selfId).
   bool onPacket(const char *buf, size_t len, const std::string &srcIp, uint32_t now, const std::string &selfId);
   void expire(uint32_t now);
@@ -55,6 +71,8 @@ class Table {
 
  private:
   std::vector<Info> nodes_;
+  std::string cluster_;
+  Mac mac_;
 };
 
 }  // namespace peers

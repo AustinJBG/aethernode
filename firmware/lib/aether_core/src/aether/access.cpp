@@ -114,5 +114,37 @@ std::string randomApPass(uint32_t (*rnd)()) {
   return p;
 }
 
+bool LoginGuard::held(uint32_t ip, uint32_t now) const {
+  bool allHeld = true;
+  for (const Slot &s : slots_) {
+    if (live(s, now) && s.ip == ip) return s.fails >= kMaxFails;
+    allHeld = allHeld && live(s, now) && s.fails >= kMaxFails;
+  }
+  return allHeld;
+}
+
+void LoginGuard::failed(uint32_t ip, uint32_t now) {
+  Slot *use = nullptr;
+  for (Slot &s : slots_)
+    if (live(s, now) && s.ip == ip) use = &s;
+  if (!use) {
+    for (Slot &s : slots_)
+      if (!use && !live(s, now)) use = &s;  // a free one
+    if (!use)  // else the one heard from longest ago that isn't held
+      for (Slot &s : slots_)
+        if (s.fails < kMaxFails && (!use || now - s.lastMs > now - use->lastMs)) use = &s;
+    if (!use) return;  // every slot held: held() holds this address too
+    *use = Slot();
+    use->ip = ip;
+  }
+  if (use->fails < 255) use->fails++;
+  use->lastMs = now;
+}
+
+void LoginGuard::passed(uint32_t ip) {
+  for (Slot &s : slots_)
+    if (s.ip == ip) s = Slot();
+}
+
 }  // namespace access
 }  // namespace aether
