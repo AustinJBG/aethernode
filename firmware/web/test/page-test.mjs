@@ -98,7 +98,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, taken: null, posts: [],
+  status: leader, down: false, viaLeader: false, taken: null, posts: [], fixtureBodies: [], holdFixture: false,
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -136,6 +136,23 @@ g.fetch = async (u, o = {}) => {
     node.show.scenes.push({ id, name: b.name || 'Scene ' + id, fade: b.fade, lights: [] });
     node.rev++;
     return res(200, { ok: true, id });
+  }
+  {
+    // a look's name or fade, and nothing else
+    const m = /^\/api\/scene\/(\d+)\/set$/.exec(u);
+    if (m) {
+      const at = node.show.scenes.find(x => x.id == m[1]);
+      if (!at) return res(404, { error: 'no such look' });
+      if (b.name) at.name = b.name;
+      if (b.fade != null) at.fade = b.fade;
+      node.rev++;
+      return res(200, { ok: true });
+    }
+  }
+  if (u.startsWith('/api/fixture/')) {
+    node.fixtureBodies.push(b);
+    if (node.holdFixture) await new Promise(r => (node.release = r));  // a slow link: the answer waits
+    return res(200, { ok: true });
   }
   if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
   if (u === '/api/status') return res(200, node.status);
@@ -207,14 +224,96 @@ check('loads the show again when its revision changes', run('show.scenes.length=
 node.show.scenes.push({ id: 3, name: 'C', fade: 1, lights: [] });
 node.rev = 7;  // changed again, and this page hasn't heard yet
 clearNotes();
-run('sceneFade(1,9)');
+run('listRename()');  // (the name typed is "Cue")
 await wait(40);
-check('a save from an out-of-date copy changes nothing', node.show.scenes[0].fade == 2 && node.show.scenes.length == 3, notes());
+check('a save from an out-of-date copy changes nothing', node.show.lists[0].name == 'Main' && node.show.scenes.length == 3, notes());
 check('and the page loads the newest and says so', run('show.scenes.length==3&&showRev==7') && notes().includes('Not saved'));
 clearNotes();
-run('sceneFade(1,9)');
+run('listRename()');
 await wait(40);
-check('the same change on the newest show is saved', node.show.scenes[0].fade == 9 && run('showRev') == node.rev, notes());
+check('the same change on the newest show is saved', node.show.lists[0].name == 'Cue' && run('showRev') == node.rev, notes());
+
+// A-89: a look's fade and name go on their own, and leave unsaved cue edits unsaved
+{
+  run('CL().cues.push({scene:1,name:"trying",fade:-1,delay:0,follow:false,followWait:0});dirty(true)');
+  const before = JSON.stringify(node.show.lists);
+  node.posts.length = 0;
+  clearNotes();
+  run('sceneFade(1,9)');
+  await wait(40);
+  run('renameScene(1)');  // (the name typed is "Cue")
+  await wait(40);
+  check("a look's fade and name change only that look", node.show.scenes[0].fade == 9 && node.show.scenes[0].name == 'Cue' && !node.posts.some(u => u.startsWith('/api/show')), node.posts.join(' '));
+  check('and unsaved cue edits stay unsaved, and still on the page', JSON.stringify(node.show.lists) == before && run('cuesDirty===true&&CL().cues.some(c=>c.name=="trying")'), notes());
+  // A-90: a look deleted elsewhere takes its cues out of the unsaved lists too, as the node does
+  node.show.scenes.push({ id: 12, name: 'Soon gone', fade: 1, lights: [] });
+  node.rev++;
+  await run('loadShow()');
+  run('CL().cues.push({scene:12,name:"on 12",fade:-1,delay:0,follow:false,followWait:0})');
+  node.show.scenes = node.show.scenes.filter(x => x.id != 12);
+  node.rev++;
+  await run('loadShow()');
+  check('a cue on a look deleted elsewhere leaves the unsaved list', run('!CL().cues.some(c=>c.scene==12)&&CL().cues.some(c=>c.name=="trying")'));
+  // A-91: with the order changed here, a cue number on screen is not the node's: the jump waits for Save
+  run('addCue()');
+  node.posts.length = 0;
+  clearNotes();
+  run('cueJump(0)');
+  await wait(20);
+  check('a cue number is not sent while the order on screen is unsaved', !node.posts.some(u => /\/cue\/\d+\/go/.test(u)) && notes().includes('Save the cue list first'), notes());
+  run('__ask.length=0;saveShow()');
+  await wait(60);
+  run('cueJump(0)');
+  await wait(20);
+  check('and goes once it is saved', run('cuesDirty') === false && node.posts.some(u => u.endsWith('/cue/1/go')), node.posts.join(' '));
+  // back to an empty cue list for the checks below
+  node.show.lists[0].cues = [];
+  node.rev++;
+  await run('loadShow()');
+}
+
+// A-96: while a light's request waits on a slow link, two channels moved are both sent
+{
+  node.fixtureBodies.length = 0;
+  node.holdFixture = true;
+  run('push("Lt","/api/fixture/1",{dim:10})');
+  await wait(5);
+  run('push("Lt","/api/fixture/1",{dim:200});push("Lt","/api/fixture/1",{r:50,fade:0.1});push("Lt","/api/fixture/1",{r:60})');
+  node.holdFixture = false;
+  node.release();
+  await wait(20);
+  const last = node.fixtureBodies[node.fixtureBodies.length - 1] || {};
+  check('a waiting Intensity is not lost when Red moves', node.fixtureBodies.length == 2 && last.dim == 200 && last.r == 60 && last.fade == 0.1, JSON.stringify(node.fixtureBodies));
+  check('and the queue is empty after', run('!q.Lt'));
+}
+
+// A-97: the master follows the node while it still has the focus from a drag (a wheel tick then
+// stepped from a level long gone), and not while it's held down
+{
+  const a0 = g.document.activeElement, m = clone(node.status);
+  g.document.activeElement = els.master;
+  m.master = 0.2;
+  run('dragging=null');
+  await paint(m);
+  check('the master follows the node with the focus still on it', String(els.master.value) == '20', String(els.master.value));
+  run('dragging=$("master")');
+  m.master = 0.6;
+  await paint(m);
+  check('but not while it is held', String(els.master.value) == '20', String(els.master.value));
+  run('dragging=null');
+  g.document.activeElement = a0;
+  await paint(node.status);
+}
+
+// A-99: a status frame that changes nothing leaves the buttons alone
+{
+  run('html($("fxList"),"<button>Stop</button>")');
+  els.fxList.innerHTML = 'untouched';
+  run('html($("fxList"),"<button>Stop</button>")');
+  check('markup that has not changed is not written again', String(els.fxList.innerHTML) == 'untouched');
+  run('html($("fxList"),"<button>Stop 2</button>")');
+  check('and markup that has is', String(els.fxList.innerHTML) == '<button>Stop 2</button>');
+}
 
 run('CL().cues.push({scene:1,name:"mine",fade:-1,delay:0,follow:false,followWait:0});dirty(true)');
 node.show.lists[0].name = 'Theirs';

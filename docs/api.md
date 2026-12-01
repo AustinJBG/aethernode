@@ -273,6 +273,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | POST | `/api/scene/{id}/delete` | | Control | Yes |
 | POST | `/api/scene/{id}/edit` | `fade` | Control | Yes |
 | POST | `/api/scene/{id}/update` | | Control | Yes |
+| POST | `/api/scene/{id}/set` | `name`, `fade` (0-600 s) | Control | Yes |
 | POST | `/api/programmer/update` | | Control | Yes |
 | POST | `/api/programmer/cancel` | `fade` | Control | Yes |
 | POST | `/api/powerup` | `scene` (look id, 0 = none) | Control | Yes |
@@ -282,6 +283,9 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   `id` or `id=0`: a new look with the next free id. `new=1` with an `id`: only if that id is free,
   else `409 look <id> already exists`. `fade` is the look's stored fade. Answers
   `{"ok":true,"id":<n>}`. `409 the show is full` at 64 looks. A name over 32 bytes is cut short.
+- **Set** changes a look's name, its stored fade, or both, and nothing else in the show (the page
+  uses it, so unsaved cue edits stay unsaved). A blank name keeps the name; a name over 32 bytes is
+  cut short. `400` without either, or with a fade outside 0-600 s; `404 no such look`.
 - **Delete** also removes the cues and schedule events that use the look, and clears the power-up
   look if it was this one. `404 no such scene`.
 - **Edit** loads the look into the programmer, live. **Update** stores the programmer into look

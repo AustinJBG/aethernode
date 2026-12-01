@@ -472,6 +472,18 @@ bool Playback::deleteScene(uint16_t id) {
   return true;
 }
 
+bool Playback::setScene(uint16_t id, const std::string &nameIn, int32_t fadeMs) {
+  for (Scene &s : show_.scenes) {
+    if (s.id != id) continue;
+    std::string name = nameIn;
+    clipUtf8(name);
+    if (!name.empty()) s.name = name;
+    if (fadeMs >= 0) s.fadeMs = static_cast<uint32_t>(fadeMs > 600000 ? 600000 : fadeMs);
+    return true;
+  }
+  return false;
+}
+
 const std::vector<Cue> *Playback::cues(uint8_t list) const {
   const CueList *l = findList(show_, list);
   return l ? &l->cues : nullptr;

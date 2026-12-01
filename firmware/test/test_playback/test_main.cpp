@@ -392,6 +392,35 @@ void test_delete_scene_removes_its_cues() {
   TEST_ASSERT_FALSE(r.pb.deleteScene(1));
 }
 
+// A look's name and fade change on their own (A-89): the page used to save the whole show for
+// them, and with it the cue and schedule edits it hadn't saved yet
+void test_set_scene_changes_only_that_look() {
+  Rig r;
+  r.scene(1, 2000, fv(1, 0, 0, 0), fv(1, 0, 0, 0));
+  r.scene(2, 3000, fv(2, 0, 0, 0), fv(2, 0, 0, 0));
+  Cue a;
+  a.sceneId = 2, a.name = "two";
+  r.show.lists[0].cues = {a};
+  ScheduleEvent e;
+  e.act = ScheduleEvent::Do::Look, e.look = 1;
+  r.show.schedule = {e};
+  Show before = r.show;
+  TEST_ASSERT_TRUE(r.pb.setScene(1, "", 5500));
+  TEST_ASSERT_EQUAL(5500, r.show.scenes[0].fadeMs);
+  TEST_ASSERT_EQUAL_STRING("S1", r.show.scenes[0].name.c_str());  // "" keeps the name
+  TEST_ASSERT_TRUE(r.pb.setScene(1, "Wash", -1));
+  TEST_ASSERT_EQUAL_STRING("Wash", r.show.scenes[0].name.c_str());
+  TEST_ASSERT_EQUAL(5500, r.show.scenes[0].fadeMs);  // -1 keeps the fade
+  TEST_ASSERT_EQUAL(3000, r.show.scenes[1].fadeMs);
+  TEST_ASSERT_EQUAL_STRING("S2", r.show.scenes[1].name.c_str());
+  TEST_ASSERT_TRUE(r.pb.setScene(1, std::string(40, 'x'), -1));
+  TEST_ASSERT_EQUAL(32, r.show.scenes[0].name.size());
+  TEST_ASSERT_FALSE(r.pb.setScene(9, "Nope", 1000));
+  // everything but look 1 is as it was
+  before.scenes[0] = r.show.scenes[0];
+  TEST_ASSERT_EQUAL_STRING(showToJson(before).c_str(), showToJson(r.show).c_str());
+}
+
 void test_master_and_park() {
   Rig r;
   r.pb.setLight(1, fv(200, 255, 0, 0));
@@ -785,6 +814,7 @@ int main(int, char **) {
   RUN_TEST(test_schedule);
   RUN_TEST(test_record_captures_output);
   RUN_TEST(test_delete_scene_removes_its_cues);
+  RUN_TEST(test_set_scene_changes_only_that_look);
   RUN_TEST(test_master_and_park);
   RUN_TEST(test_programmer_over_looks_clear_edit_update);
   RUN_TEST(test_go_fires_one_shot_effects);

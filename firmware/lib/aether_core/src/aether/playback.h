@@ -187,6 +187,10 @@ class Playback {
   bool fading() const;
   // Removes a scene and any cue that uses it
   bool deleteScene(uint16_t id);
+  // A look's name and stored fade, and nothing else in the show: name "" keeps it (cut to 32
+  // bytes), fadeMs < 0 keeps it. False if there's no such look. (The page used to save the whole
+  // show for this, which saved its unsaved cue and schedule edits too.)
+  bool setScene(uint16_t id, const std::string &name, int32_t fadeMs);
 
  private:
   struct LightState {  // two per light in use: 32 bytes, the fade's length and the flags share a word

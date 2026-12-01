@@ -21,7 +21,8 @@
 //   POST /api/list/{id}/go, /back, /cue/{n}/go   cue list id (/api/cue/... is list 1, or ?list=)
 // OSC on UDP (default 8000): see aether/osc.h
 // Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
-//            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
+//            POST /api/scene/{id}/delete, POST /api/scene/{id}/set {"name","fade"},
+//            POST /api/powerup?scene=3 (0 = none)
 // Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
 //            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
 // Cluster:  POST /api/cluster/create {name}, GET /api/cluster/invite (admin, this page only),

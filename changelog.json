@@ -1,6 +1,48 @@
 {
   "releases": [
     {
+      "version": "0.22.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Rename a look or change its fade from the API",
+          "detail": "POST /api/scene/{id}/set with a name, a fade, or both changes that look and nothing else in the show. The page now uses it, and so can Companion or a script."
+        },
+        {
+          "type": "fixed",
+          "title": "Changing a look's fade or name no longer saves unsaved cue edits",
+          "detail": "The page saved the whole show to change a look's fade or name, so cue and schedule edits not yet saved went live on the node while the page still said Unsaved."
+        },
+        {
+          "type": "fixed",
+          "title": "Unsaved cues on a look deleted elsewhere no longer stop Save",
+          "detail": "If a look was deleted from another page or from Companion while cue edits were unsaved here, Save was refused. Its cues and schedule events now leave the unsaved list too, as they leave the saved one."
+        },
+        {
+          "type": "fixed",
+          "title": "A cue's number waits for Save after the order is changed",
+          "detail": "With cues moved, added or deleted and not yet saved, tapping a cue's number ran the cue with that number in the saved list, which could be another one. The page now says to save first, and marks no cue as the current one until the list is saved."
+        },
+        {
+          "type": "fixed",
+          "title": "Two faders moved at once both reach the light",
+          "detail": "On a slow Wi-Fi link, an Intensity change still waiting to be sent was replaced by a Red change made meanwhile: the light stayed at the earlier level and the fader jumped back. Every channel's newest value is now sent."
+        },
+        {
+          "type": "fixed",
+          "title": "The master and submasters follow the node after a drag",
+          "detail": "A fader that had been dragged kept its own level until something else was clicked. If Companion or another page moved the master meanwhile, one wheel tick took the rig from that level back to near the old one."
+        },
+        {
+          "type": "fixed",
+          "title": "Buttons in the status areas take the first click",
+          "detail": "Stop on a running effect, the chips at the top, the effect target list and the network panel were drawn again up to 4 times a second, which lost clicks and closed the list while it was open. They are now drawn again only when they change."
+        }
+      ]
+    },
+    {
       "version": "0.21.0",
       "stage": "InDev",
       "date": "2026-12-01",

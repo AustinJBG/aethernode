@@ -1868,6 +1868,25 @@ void handleSceneDelete() {
   sendOk();
 }
 
+// POST /api/scene/{id}/set {name, fade}: a look's name or stored fade, and nothing else
+void handleSceneSet() {
+  if (!authorised()) return;
+  Params p;
+  if (badBody(p)) return;
+  int32_t fadeMs = -1;
+  if (p.has("fade")) {
+    double s;
+    if (!p.get("fade", s) || !(s >= 0 && s <= 600)) return sendError(400, "fade must be 0-600 s");
+    fadeMs = static_cast<int32_t>(std::lround(s * 1000));
+  }
+  const std::string name = p.str("name");
+  if (fadeMs < 0 && name.empty()) return sendError(400, "give a name or a fade");
+  if (!g_ctx.playback->setScene(static_cast<uint16_t>(reqPath(0).toInt()), name, fadeMs))
+    return sendError(404, "no such look");
+  showChanged();
+  sendOk();
+}
+
 void handlePowerUp() {
   if (!authorised()) return;
   Params p;
@@ -1902,6 +1921,7 @@ const ControlRoute kControlRoutes[] = {
     {"/api/scene/{}/delete", handleSceneDelete},
     {"/api/scene/{}/edit", handleSceneEdit},
     {"/api/scene/{}/update", [] { handleSceneUpdate(static_cast<uint16_t>(reqPath(0).toInt())); }},
+    {"/api/scene/{}/set", handleSceneSet},
     {"/api/programmer/clear", handleProgClear},
     {"/api/programmer/update", [] { handleSceneUpdate(0); }},
     {"/api/programmer/cancel", handleProgCancel},
@@ -2011,7 +2031,8 @@ bool passToLeader() {
   {
     // the show changes there, and comes back as a new version of the cluster's show
     const String u = g_server.uri();
-    if (u.endsWith("/record") || u.endsWith("/update") || u.endsWith("/delete") || u == "/api/powerup") {
+    if (u.endsWith("/record") || u.endsWith("/update") || u.endsWith("/delete") || u == "/api/powerup" ||
+        (u.startsWith("/api/scene/") && u.endsWith("/set"))) {
       g_showAtLeaderMs = millis() | 1;
       g_showAtLeaderRev = *g_ctx.showVersion;
     }
