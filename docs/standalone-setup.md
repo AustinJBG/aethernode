@@ -450,9 +450,12 @@ within about half a minute.
 
 **With no router at all.** A cluster member that can't find its Wi-Fi network opens the cluster's
 own access point, **AetherNode <cluster name>**, on the cluster's channel, and every member opens
-the same one, so a phone stays connected whichever node it's near. The password comes from the
-cluster's key: the Cluster panel shows it (**Show its password**), and it's the same on
-every member. The cluster link carries on over ESP-NOW either way, so the show keeps running. When
+the same one, so a phone stays connected whichever node it's near. Its password is the same on
+every member: the Cluster panel (**Setup > Nodes**) shows it (**Show its password**), and so does
+the USB console at every start. It's made from the cluster's key until you **choose your own**
+there (8-63 characters; it needs the admin password): write it on the nodes' labels, because
+without it you can only get onto a node with the USB console or by clearing its network settings
+(hold **BOOT** for 10 seconds, which also takes it out of the cluster). The cluster link carries on over ESP-NOW either way, so the show keeps running. When
 the Wi-Fi comes back, each member joins it again.
 
 **The network panel.** The first chip in the top bar shows how this node is connected (Wi-Fi,

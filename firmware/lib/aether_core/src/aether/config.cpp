@@ -124,6 +124,31 @@ const char *personalityName(Personality p) {
   }
 }
 
+static void fixtureToJson(const FixtureConfig &f, JsonObject o, bool includeSecrets) {
+  o["id"] = f.lightId;
+  o["address"] = f.address;
+  o["personality"] = personalityName(f.personality);
+  o["name"] = f.name;
+  if (!f.bulb.empty()) o["bulb"] = f.bulb;
+  if (f.sentBy) {
+    char sb[16];
+    snprintf(sb, sizeof(sb), "%012llx", static_cast<unsigned long long>(f.sentBy));
+    o["sentBy"] = sb;
+  }
+  if (f.speed != 255) o["speed"] = f.speed;
+  o["white"] = f.whiteRgb ? "rgbonly" : "auto";
+  JsonArray t = o["rgbWhite"].to<JsonArray>();
+  for (uint8_t c : f.rgbWhite) t.add(c);
+  if (f.aputure) {
+    o["type"] = "aputure";
+    o["meshAddr"] = f.meshAddr;
+    o["elements"] = f.elements;
+    o["kelvin"] = f.kelvin;
+    o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+    if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
+  }
+}
+
 std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   JsonDocument d(jsonAllocator());
   d["schemaVersion"] = 1;
@@ -172,38 +197,16 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
     if (c.adminPassCleared) d["adminPassCleared"] = true;
     d["apiToken"] = c.apiToken;
     if (c.hasMeshKey) d["meshKey"] = hexKey(c.meshKey);
+    d["clusterApPass"] = c.clusterApPass;  // (always: "" tells the cluster it's the one from the key)
   } else {
     d["wifiPassSet"] = !c.wifiPass.empty();
     d["adminPassSet"] = !c.adminPass.empty();
     d["meshKeySet"] = c.hasMeshKey;
+    d["clusterApPassSet"] = !c.clusterApPass.empty();
     d["sidusKeysSet"] = c.hasSidusKeys;
   }
   JsonArray fx = d["fixtures"].to<JsonArray>();
-  for (const FixtureConfig &f : c.fixtures) {
-    JsonObject o = fx.add<JsonObject>();
-    o["id"] = f.lightId;
-    o["address"] = f.address;
-    o["personality"] = personalityName(f.personality);
-    o["name"] = f.name;
-    if (!f.bulb.empty()) o["bulb"] = f.bulb;
-    if (f.sentBy) {
-      char sb[16];
-      snprintf(sb, sizeof(sb), "%012llx", static_cast<unsigned long long>(f.sentBy));
-      o["sentBy"] = sb;
-    }
-    if (f.speed != 255) o["speed"] = f.speed;
-    o["white"] = f.whiteRgb ? "rgbonly" : "auto";
-    JsonArray t = o["rgbWhite"].to<JsonArray>();
-    for (uint8_t c : f.rgbWhite) t.add(c);
-    if (f.aputure) {
-      o["type"] = "aputure";
-      o["meshAddr"] = f.meshAddr;
-      o["elements"] = f.elements;
-      o["kelvin"] = f.kelvin;
-      o["colour"] = f.sidusRgb ? "rgb" : "hsi";
-      if (includeSecrets) o["devKey"] = toHex(f.devKey, 16);
-    }
-  }
+  for (const FixtureConfig &f : c.fixtures) fixtureToJson(f, fx.add<JsonObject>(), includeSecrets);
   JsonArray gs = d["groups"].to<JsonArray>();
   for (const GroupConfig &g : c.groups) {
     JsonObject o = gs.add<JsonObject>();
@@ -220,6 +223,8 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.wifiSsid.size() > 32) return err = "Wi-Fi name is longer than 32 characters", false;
   if (!c.wifiPass.empty() && !validWpa(c.wifiPass)) return err = "Wi-Fi password: 8-63 characters", false;
   if (!validWpa(c.apPass)) return err = "access point password: 8-63 characters", false;
+  if (!c.clusterApPass.empty() && !validWpa(c.clusterApPass))
+    return err = "cluster access point password: 8-63 characters", false;
   if (c.adminPass.size() > 64) return err = "admin password is longer than 64 characters", false;
   if (c.apiToken.size() > 64) return err = "API token is longer than 64 characters", false;
   if (c.tz.empty() || c.tz.size() > 63) return err = "time zone: 1-63 characters (a POSIX TZ string)", false;
@@ -279,6 +284,81 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
       return err = "light " + std::to_string(f.lightId) + ": listed twice or overlaps another light's channels", false;
   }
   return true;
+}
+
+// One light of a "fixtures" list: 1, or 0 to leave it out (an old DMX light), or -1 with err.
+// What pairing gave (the bulb code, an Aputure light's mesh details) is kept from cfg's light of
+// the same ID when the object leaves it out.
+static int parseFixture(JsonObjectConst fo, const NodeConfig &cfg, FixtureConfig &f, std::string &err) {
+  // 0.9.0-0.9.1 had DMX lights ("type": "dmx"); the node drives BR Mesh only now, so a
+  // backup or stored settings with them load without them
+  if (fo["type"].is<const char *>() && std::string(fo["type"].as<const char *>()) == "dmx") return 0;
+  f = FixtureConfig();
+  if (!fo["id"].is<long>()) return err = "fixture needs an id", -1;
+  std::string type = "mesh";
+  if (!readField<const char *>(fo, "type", type, err)) return -1;
+  if (type != "mesh" && type != "aputure") return err = "light type must be mesh or aputure", -1;
+  if (!readUint(fo, "id", f.lightId, 1, 255, err)) return -1;
+  if (!readUint(fo, "address", f.address, 1, 512, err)) return -1;
+  std::string pers = "5ch";
+  if (!readField<const char *>(fo, "personality", pers, err)) return -1;
+  if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch, 7ch or 9ch", -1;
+  if (!readField<const char *>(fo, "name", f.name, err)) return -1;
+  if (!readUint(fo, "speed", f.speed, 0, 255, err)) return -1;
+  if (f.speed > 100 && f.speed != 255) return err = "a light's speed must be 0-100 (or 255, its type's default)", -1;
+  // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
+  // without them keeps them
+  for (const FixtureConfig &old : cfg.fixtures)
+    if (old.lightId == f.lightId) {
+      f.bulb = old.bulb, f.whiteRgb = old.whiteRgb, f.sentBy = old.sentBy;
+      for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
+      if (old.aputure && type == "aputure") {
+        f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
+        f.sidusRgb = old.sidusRgb;
+        for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
+      }
+    }
+  f.aputure = type == "aputure";
+  if (f.aputure) {
+    if (!readUint(fo, "meshAddr", f.meshAddr, 1, 0x7FFF, err)) return -1;
+    if (!readUint(fo, "elements", f.elements, 1, 32, err)) return -1;
+    if (!readUint(fo, "kelvin", f.kelvin, 2000, 10000, err)) return -1;
+    std::string colour = f.sidusRgb ? "rgb" : "hsi";
+    if (!readField<const char *>(fo, "colour", colour, err)) return -1;
+    if (colour != "hsi" && colour != "rgb") return err = "an Aputure light's colour must be hsi or rgb", -1;
+    f.sidusRgb = colour == "rgb";
+    std::string dk;
+    if (!readField<const char *>(fo, "devKey", dk, err)) return -1;
+    if (!dk.empty() && !parseHex(dk, f.devKey, 16)) return err = "device key must be 32 hex characters", -1;
+    if (!f.meshAddr) return err = "light " + std::to_string(f.lightId) + ": an Aputure light needs its Sidus address", -1;
+  }
+  // "rgb" and "leds" are 0.2.0's first values: both become auto
+  std::string white = f.whiteRgb ? "rgbonly" : "auto";
+  if (!readField<const char *>(fo, "white", white, err)) return -1;
+  if (white != "auto" && white != "rgbonly" && white != "rgb" && white != "leds")
+    return err = "white must be auto or rgbonly", -1;
+  f.whiteRgb = white == "rgbonly";
+  JsonVariantConst tw = fo["rgbWhite"];
+  if (!tw.isNull()) {
+    JsonArrayConst ta = tw.as<JsonArrayConst>();
+    if (!tw.is<JsonArrayConst>() || ta.size() != 3) return err = "rgbWhite must be [r, g, b]", -1;
+    for (size_t k = 0; k < 3; k++) {
+      if (!ta[k].is<long>() || ta[k].as<long>() < 0 || ta[k].as<long>() > 255) return err = "rgbWhite values must be 0-255", -1;
+      f.rgbWhite[k] = static_cast<uint8_t>(ta[k].as<long>());
+    }
+  }
+  if (!readField<const char *>(fo, "bulb", f.bulb, err)) return -1;
+  {
+    std::string sb;
+    if (!readField<const char *>(fo, "sentBy", sb, err)) return -1;
+    if (sb.size() > 12) return err = "sentBy: a node ID (12 hex characters) or empty", -1;
+    char *end = nullptr;
+    // left out: kept (from the light as it was); "" = the leader
+    if (!fo["sentBy"].isNull()) f.sentBy = sb.empty() ? 0 : strtoull(sb.c_str(), &end, 16);
+    if (!sb.empty() && *end) return err = "sentBy: a node ID (12 hex characters) or empty", -1;
+  }
+  if (f.bulb.size() > 32) return err = "bulb code is too long", -1;
+  return 1;
 }
 
 bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err) {
@@ -362,6 +442,10 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!s.empty()) n.apiToken = s;
   if (o["clearAdminPass"].is<bool>() && o["clearAdminPass"].as<bool>()) n.adminPass.clear(), n.adminPassCleared = true;
   s.clear();
+  if (!readField<const char *>(o, "clusterApPass", s, err)) return false;
+  if (!s.empty()) n.clusterApPass = s;
+  if (o["clearClusterApPass"].is<bool>() && o["clearClusterApPass"].as<bool>()) n.clusterApPass.clear();
+  s.clear();
   if (!readField<const char *>(o, "meshKey", s, err)) return false;
   if (!s.empty()) {
     if (!parseHexKey(s, n.meshKey)) return err = "mesh key must be 8 hex characters", false;
@@ -374,76 +458,42 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
     n.fixtures.clear();
     for (JsonVariantConst e : fx.as<JsonArrayConst>()) {
       if (!e.is<JsonObjectConst>()) return err = "each fixture must be an object", false;
-      JsonObjectConst fo = e.as<JsonObjectConst>();
-      // 0.9.0-0.9.1 had DMX lights ("type": "dmx"); the node drives BR Mesh only now, so a
-      // backup or stored settings with them load without them
-      if (fo["type"].is<const char *>() && std::string(fo["type"].as<const char *>()) == "dmx") continue;
       FixtureConfig f;
-      if (!fo["id"].is<long>()) return err = "fixture needs an id", false;
-      std::string type = "mesh";
-      if (!readField<const char *>(fo, "type", type, err)) return false;
-      if (type != "mesh" && type != "aputure") return err = "light type must be mesh or aputure", false;
-      if (!readUint(fo, "id", f.lightId, 1, 255, err)) return false;
-      if (!readUint(fo, "address", f.address, 1, 512, err)) return false;
-      std::string pers = "5ch";
-      if (!readField<const char *>(fo, "personality", pers, err)) return false;
-      if (!parsePersonality(pers, f.personality)) return err = "personality must be 5ch, 4ch, 1ch, 7ch or 9ch", false;
-      if (!readField<const char *>(fo, "name", f.name, err)) return false;
-      if (!readUint(fo, "speed", f.speed, 0, 255, err)) return false;
-      if (f.speed > 100 && f.speed != 255) return err = "a light's speed must be 0-100 (or 255, its type's default)", false;
-      // The bulb code and an Aputure light's mesh details come from pairing: a list sent back
-      // without them keeps them
-      for (const FixtureConfig &old : cfg.fixtures)
-        if (old.lightId == f.lightId) {
-          f.bulb = old.bulb, f.whiteRgb = old.whiteRgb, f.sentBy = old.sentBy;
-          for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
-          if (old.aputure && type == "aputure") {
-            f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
-            f.sidusRgb = old.sidusRgb;
-            for (int k = 0; k < 16; k++) f.devKey[k] = old.devKey[k];
-          }
-        }
-      f.aputure = type == "aputure";
-      if (f.aputure) {
-        if (!readUint(fo, "meshAddr", f.meshAddr, 1, 0x7FFF, err)) return false;
-        if (!readUint(fo, "elements", f.elements, 1, 32, err)) return false;
-        if (!readUint(fo, "kelvin", f.kelvin, 2000, 10000, err)) return false;
-        std::string colour = f.sidusRgb ? "rgb" : "hsi";
-        if (!readField<const char *>(fo, "colour", colour, err)) return false;
-        if (colour != "hsi" && colour != "rgb") return err = "an Aputure light's colour must be hsi or rgb", false;
-        f.sidusRgb = colour == "rgb";
-        std::string dk;
-        if (!readField<const char *>(fo, "devKey", dk, err)) return false;
-        if (!dk.empty() && !parseHex(dk, f.devKey, 16)) return err = "device key must be 32 hex characters", false;
-        if (!f.meshAddr) return err = "light " + std::to_string(f.lightId) + ": an Aputure light needs its Sidus address", false;
-      }
-      // "rgb" and "leds" are 0.2.0's first values: both become auto
-      std::string white = f.whiteRgb ? "rgbonly" : "auto";
-      if (!readField<const char *>(fo, "white", white, err)) return false;
-      if (white != "auto" && white != "rgbonly" && white != "rgb" && white != "leds")
-        return err = "white must be auto or rgbonly", false;
-      f.whiteRgb = white == "rgbonly";
-      JsonVariantConst tw = fo["rgbWhite"];
-      if (!tw.isNull()) {
-        JsonArrayConst ta = tw.as<JsonArrayConst>();
-        if (!tw.is<JsonArrayConst>() || ta.size() != 3) return err = "rgbWhite must be [r, g, b]", false;
-        for (size_t k = 0; k < 3; k++) {
-          if (!ta[k].is<long>() || ta[k].as<long>() < 0 || ta[k].as<long>() > 255) return err = "rgbWhite values must be 0-255", false;
-          f.rgbWhite[k] = static_cast<uint8_t>(ta[k].as<long>());
-        }
-      }
-      if (!readField<const char *>(fo, "bulb", f.bulb, err)) return false;
-      {
-        std::string sb;
-        if (!readField<const char *>(fo, "sentBy", sb, err)) return false;
-        if (sb.size() > 12) return err = "sentBy: a node ID (12 hex characters) or empty", false;
-        char *end = nullptr;
-        // left out: kept (from the light as it was); "" = the leader
-        if (!fo["sentBy"].isNull()) f.sentBy = sb.empty() ? 0 : strtoull(sb.c_str(), &end, 16);
-        if (!sb.empty() && *end) return err = "sentBy: a node ID (12 hex characters) or empty", false;
-      }
-      if (f.bulb.size() > 32) return err = "bulb code is too long", false;
+      const int r = parseFixture(e.as<JsonObjectConst>(), cfg, f, err);
+      if (r < 0) return false;
+      if (r == 0) continue;
       n.fixtures.push_back(f);
+    }
+  }
+
+  // One light at a time (0.21.0): only the lights named change, from the settings as they are
+  // here. The page used to send its whole cached list for every edit, so a list read before
+  // bulbs were paired, or on a member not yet in step, deleted the lights it didn't have (A-95).
+  JsonVariantConst le = o["lightEdits"];
+  if (!le.isNull()) {
+    if (!le.is<JsonArrayConst>()) return err = "lightEdits must be a list", false;
+    for (JsonVariantConst e : le.as<JsonArrayConst>()) {
+      if (!e.is<JsonObjectConst>() || !e["id"].is<long>()) return err = "each light edit needs an id", false;
+      const long id = e["id"].as<long>();
+      auto it = std::find_if(n.fixtures.begin(), n.fixtures.end(), [&](const FixtureConfig &x) { return x.lightId == id; });
+      if (it == n.fixtures.end()) return err = "no light " + std::to_string(id), false;
+      JsonDocument one;
+      JsonObject m = one.to<JsonObject>();
+      fixtureToJson(*it, m, true);
+      for (JsonPairConst kv : e.as<JsonObjectConst>()) m[kv.key()] = kv.value();
+      if (one.overflowed()) return err = "not enough free memory just now: try again", false;
+      FixtureConfig edited;
+      if (parseFixture(m, n, edited, err) < 1) return false;
+      *it = edited;
+    }
+  }
+  JsonVariantConst rl = o["removeLights"];
+  if (!rl.isNull()) {
+    if (!rl.is<JsonArrayConst>()) return err = "removeLights must be a list of light IDs", false;
+    for (JsonVariantConst v : rl.as<JsonArrayConst>()) {
+      if (!v.is<long>()) return err = "removeLights must be a list of light IDs", false;
+      const long id = v.as<long>();
+      if (id >= 1 && id <= 255) removeLight(n, static_cast<uint8_t>(id));  // (one already gone is fine)
     }
   }
 
@@ -486,7 +536,7 @@ const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass",
                                       // (the admin password and API token are the cluster's: a member
                                       // with none of its own could rewrite everyone's lights and show)
                                       "forceAp", "apFallbackS", "staticIp", "staticMask", "staticGateway", "staticDns", "sidusAddr", "clusterName", "clusterKey",
-                                      "clusterChannel", "clusterPriority", "clearAdminPass",
+                                      "clusterChannel", "clusterPriority", "clearAdminPass", "clearClusterApPass",
                                       // inputs and sources: a member's own, so a change can't cut
                                       // another node off what it's listening to. (The time zone is
                                       // the cluster's: the leader runs the schedule, and with a zone
@@ -540,6 +590,12 @@ bool applySharedConfigJson(const std::string &json, NodeConfig &cfg, std::string
       n.adminPass = theirs;
       n.adminPassCleared = theirs.empty() && cleared;
     }
+  }
+  // The cluster's access-point password is taken as it is, "" (the one from the key) included. A
+  // sender from before 0.21.0 doesn't send it: ours stays.
+  if (d["clusterApPass"].is<const char *>()) {
+    const std::string theirs = d["clusterApPass"].as<const char *>();
+    if (theirs.empty() || validWpa(theirs)) n.clusterApPass = theirs;
   }
   if (more) {
     *more = false;
@@ -624,7 +680,8 @@ uint8_t freeLightId(const NodeConfig &cfg) {
 }
 
 bool handsOverNode(const NodeConfig &a, const NodeConfig &b) {
-  return a.adminPass != b.adminPass || a.apiToken != b.apiToken || a.apPass != b.apPass || a.clusterName != b.clusterName ||
+  return a.adminPass != b.adminPass || a.apiToken != b.apiToken || a.apPass != b.apPass || a.clusterApPass != b.clusterApPass ||
+         a.clusterName != b.clusterName ||
          memcmp(a.clusterKey, b.clusterKey, sizeof(a.clusterKey)) != 0 || a.clusterChannel != b.clusterChannel || a.otaFeed != b.otaFeed;
 }
 
@@ -702,6 +759,7 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.staticIp.clear(), cfg.staticMask.clear(), cfg.staticGateway.clear(), cfg.staticDns.clear();  // (a wrong one is how a node gets lost)
   cfg.clusterName.clear();
   std::fill(cfg.clusterKey, cfg.clusterKey + 16, 0);
+  cfg.clusterApPass.clear();
   // The API token goes with the passwords (the node makes a new one when it starts): whoever had
   // the old one could otherwise go on using it after a new admin password was set
   cfg.apiToken.clear();

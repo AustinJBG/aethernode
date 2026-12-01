@@ -47,6 +47,11 @@ struct GroupConfig {
   std::vector<uint8_t> lights;
 };
 constexpr size_t kMaxGroups = 32;
+// The most room the settings can take as JSON: 102 lights (a universe of 5-channel ones), every
+// one an Aputure light with a 32-character name, and 32 groups of all of them, come to about 44 KB.
+// The settings file (settings_store.cpp, on the 128 KB filesystem with the show) has room for it;
+// NVS, where they were before 0.21.0, held about 5 KB (A-110).
+constexpr size_t kSettingsBudget = 48 * 1024;
 
 // Where the release workflow publishes the update feed: the project's GitHub Pages site (README.md)
 constexpr const char *kDefaultOtaFeed = "https://austinjbg.github.io/aethernode/ota/latest.json";
@@ -94,6 +99,9 @@ struct NodeConfig {
   // own, whichever node published last blanked everyone's.)
   bool adminPassCleared = false;
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
+  // The password of the cluster's access point, chosen by the user (8-63 characters). "" = the one
+  // made from the cluster key. Shared by every member, like the admin password.
+  std::string clusterApPass;
   // Lights
   bool hasMeshKey = false;
   uint8_t meshKey[4] = {0, 0, 0, 0};

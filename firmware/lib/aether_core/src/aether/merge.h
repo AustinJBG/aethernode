@@ -57,6 +57,11 @@ class Merger {
 
   // Call after the patch changes
   void resize();
+  // After a patch change that can add, remove or reorder fixtures: from[i] is the old index of the
+  // fixture now at i, or -1 for a new one. Every source's values and each fixture's state (what it
+  // holds, who controls it) move with their fixture; a removed fixture's are dropped. (Kept by
+  // position, a park, a Flash or a held look landed on the neighbour of a removed light.)
+  void remap(const std::vector<int> &from);
 
   // Universe data from a network or USB source. priority is the sACN packet priority (ignored for
   // Art-Net and USB, which use their configured priority).

@@ -37,7 +37,11 @@ class Net {
   // phone stays on "the show's network" whichever node it's near
   std::string apSsid() const { return apSsid_; }
   static std::string clusterApSsid(const NodeConfig &c);
-  static std::string clusterApPass(const NodeConfig &c);  // made from the cluster key
+  // The cluster access point's password: the one chosen (Setup > Nodes), or made from the key
+  static std::string clusterApPass(const NodeConfig &c);
+  // The settings changed: an open cluster access point takes a new password at once (whoever is
+  // on it with the old one is dropped and rejoins with the new)
+  void settingsChanged();
   void mac(uint8_t out[6]) const;
   // Bumped every time the address changes, so UDP listeners know to restart
   uint32_t generation() const { return gen_; }
@@ -70,6 +74,7 @@ class Net {
   uint32_t gen_ = 0;
   DNSServer dns_;
   std::string apSsid_;
+  std::string apPassNow_;  // what the open access point was started with
 };
 
 }  // namespace aether

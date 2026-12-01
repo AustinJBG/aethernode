@@ -18,7 +18,7 @@ namespace aether {
 namespace {
 
 constexpr unsigned kRounds = 10000;
-const char *const kSecretKeys[] = {"wifiPass", "apPass", "adminPass", "apiToken", "meshKey"};
+const char *const kSecretKeys[] = {"wifiPass", "apPass", "adminPass", "apiToken", "meshKey", "clusterApPass"};
 
 std::string toHex(const uint8_t *b, size_t n) {
   static const char *h = "0123456789abcdef";

@@ -31,6 +31,22 @@ void Merger::resize() {
     if (s.used) s.entries.resize(n);
 }
 
+void Merger::remap(const std::vector<int> &from) {
+  const size_t n = from.size();
+  auto moved = [&](size_t i, size_t had) { return from[i] >= 0 && static_cast<size_t>(from[i]) < had; };
+  std::vector<Out> o(n);
+  for (size_t i = 0; i < n; i++)
+    if (moved(i, out_.size())) o[i] = out_[static_cast<size_t>(from[i])];
+  out_.swap(o);
+  for (Source &s : sources_) {
+    if (!s.used) continue;
+    std::vector<Entry> e(n);
+    for (size_t i = 0; i < n; i++)
+      if (moved(i, s.entries.size())) e[i] = s.entries[static_cast<size_t>(from[i])];
+    s.entries.swap(e);
+  }
+}
+
 int Merger::findOrAddSource(const SourceId &id, SourceKind kind, const char *name) {
   int freeSlot = -1;
   for (size_t i = 0; i < kMaxSources; i++) {

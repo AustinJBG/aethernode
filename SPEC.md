@@ -173,7 +173,7 @@ In a cluster, input that reaches any member travels the cluster link with its or
 
 **Config and status**
 
-- Settings stored on the board (NVS): network (Wi-Fi or Ethernet, static IP), universe, start address, mesh key, fixture list (light ID → DMX address), loss behaviour, power-up look.
+- Settings stored on the board (NVS; a file on the flash filesystem since 0.21.0): network (Wi-Fi or Ethernet, static IP), universe, start address, mesh key, fixture list (light ID → DMX address), loss behaviour, power-up look.
 - Built-in web app for control, patch, settings and status (see Node control below).
 - OTA firmware updates over the network; USB only for the first flash.
 

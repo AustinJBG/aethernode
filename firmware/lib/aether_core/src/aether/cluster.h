@@ -260,6 +260,30 @@ void idMac(uint64_t id, uint8_t mac[6]);
 // FNV-1a, to notice a change in the shared data
 uint32_t hash(const std::string &s);
 
+// A node that has just come onto the link (it started, its radio moved channel, or a firmware
+// upload to it failed) listens before it acts: until kSettleMs after it first hears another
+// member, or kSettleAloneMs if it hears none. Meanwhile it neither leads nor sends to lights, so
+// it can't drive them with its own look over a leader that is there. (After a failed upload it
+// used to lead at once, its members having gone quiet in its table while it ignored them: A-64.)
+class Settle {
+ public:
+  static constexpr uint32_t kSettleMs = 3000;
+  static constexpr uint32_t kSettleAloneMs = 10000;
+  void start(uint32_t now) { since_ = now, firstHeard_ = 0, settled_ = false; }
+  // heardAny: another member is in the table now
+  bool settled(uint32_t now, bool heardAny) {
+    if (settled_) return true;
+    if (!firstHeard_ && heardAny) firstHeard_ = now ? now : 1;
+    settled_ = (firstHeard_ && now - firstHeard_ >= kSettleMs) || now - since_ >= kSettleAloneMs;
+    return settled_;
+  }
+  bool done() const { return settled_; }
+
+ private:
+  uint32_t since_ = 0, firstHeard_ = 0;
+  bool settled_ = false;
+};
+
 class Core {
  public:
   Core(Radio &radio, Crypto &crypto, const Clock &clock) : radio_(radio), crypto_(crypto), clock_(clock) {}

@@ -1,5 +1,7 @@
 #include "web_guard.h"
 
+#include "access.h"
+
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -43,18 +45,26 @@ std::string headerValue(const char *p, size_t n, const char *name) {
 
 }  // namespace
 
-Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key) {
+Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key, std::string *origin, std::string *host) {
   const size_t room = head.size() < kWsMaxHeader + 1 ? kWsMaxHeader + 1 - head.size() : 0;
   head.append(data, n < room ? n : room);
   size_t len = 0;
   const size_t end = headerEnd(head.data(), head.size(), len);
   if (end == std::string::npos) return head.size() > kWsMaxHeader ? Ws::Bad : Ws::More;
   key = headerValue(head.data(), end, "sec-websocket-key:");
+  if (origin) *origin = headerValue(head.data(), end, "origin:");
+  if (host) *host = headerValue(head.data(), end, "host:");
   // A real key is 24 characters of base64
   if (key.empty() || key.size() > 64) return Ws::Bad;
   for (char c : key)
     if (!isalnum(static_cast<unsigned char>(c)) && c != '+' && c != '/' && c != '=') return Ws::Bad;
   return Ws::Ready;
+}
+
+bool wsOriginAllowed(const std::string &origin, const std::string &host) {
+  access::How how;
+  how.reads = true;  // it only watches
+  return access::originAllowed(origin, host, true, how);
 }
 
 namespace {

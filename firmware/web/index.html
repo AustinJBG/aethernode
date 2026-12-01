@@ -338,8 +338,11 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 // A large request is only read by the node from a browser that is logged in, so the login is checked (and asked for) first
 async function loginFor(u){const r=await fetch('/api/auth'+(u.startsWith('/api/restore')?'':'?level=admin'),{cache:'no-store'}).catch(()=>null);if(!r||r.ok||r.status==404)return;
  const j=await r.json().catch(()=>({})),e=new Error(j.error||'Log in as admin first');e.status=r.status;throw e}
+// A request with no answer in 4 s (20 s for the settings and the show) fails, and says so: one
+// sent while the Wi-Fi was away used to fail with nothing on screen (A-93)
 async function api(u,b,quiet){const body=JSON.stringify(b||{});if(body.length>2500){try{await loginFor(u)}catch(e){if(!quiet)note(e.message,true);throw e}}
- const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body});
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),/^\/api\/(show|config|restore|cluster)/.test(u)?20000:4000);let r;
+ try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body,signal:c.signal})}catch(e){if(!quiet)note('No answer from the node: that did not reach it',true);if(Date.now()-lastFrame>3000)setLost(true);const x=new Error('No answer from the node');x.status=0;throw x}finally{clearTimeout(tm)}
  const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status),true);const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
 function openTab(t){Q('nav button,.tab').forEach(x=>{x.classList.remove('on');x.removeAttribute('aria-current')});const nb=document.querySelector('nav [data-t='+t+']');nb.classList.add('on');nb.setAttribute('aria-current','page');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
@@ -571,6 +574,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.receiving)f.push('<span class="chip ok dot">Console data</span>');if(st.blackout)f.push('<span class="chip bad">Blackout</span>');
  if(st.master<1)f.push('<span class="chip acc">Master '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
+ if(st.bluetoothOff)f.push('<span class="chip bad" title="Bluetooth did not start this time, so no light gets anything from this node. Restart it.">Bluetooth off</span>');
  if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node. Until one is set, firmware, backups, resets, the cluster and the token only work over the node\'s own access point, and so does setting the password itself: join the node\'s access point, then Setup, Security.">No admin password</span>');
  if(st.apDefault)f.push('<span class="chip warn" title="This node\'s access point still uses the old password every AetherNode shared. Change it on Setup, Network.">Default access-point password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
@@ -760,7 +764,7 @@ function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'
 async function findLights(){const ls=st.lights.slice();if(!ls.length)return note('No lights yet');
  for(let i=0;i<ls.length;i++){const l=ls[i];await api('/api/identify/'+l.id,{ms:120000});
   const n=await askText('Light '+l.id+' is flashing ('+(i+1)+' of '+ls.length+')',l.name,{ok:i+1<ls.length?'Next':'Done',text:'Name the light that is flashing, then go on to the next. Cancel stops.'});
-  await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){const fx=cfg.fixtures.map(f=>f.id==l.id?{...f,name:n.slice(0,32)}:f);await api('/api/config',{fixtures:fx});await loadCfg()}}
+  await api('/api/identify',{stop:true});if(n==null)break;if(n&&n!=l.name){await api('/api/config',{lightEdits:[{id:l.id,name:n.slice(0,32)}]});await loadCfg()}}
  lightsKey='';note('Find lights done');tick()}
 // Which node of the cluster sends to the light: the leader (whichever node that is), or one
 // near it. If that node is gone, the leader does.
@@ -774,12 +778,12 @@ function lchkSet(id,on){on?lchk.add(id):lchk.delete(id)}
 function checkLights(k){lchk.clear();if(k!='none')for(const l of st.lights)if((k=='aputure')==(l.type=='aputure'))lchk.add(l.id);Q('.lchk').forEach(c=>c.checked=lchk.has(+c.dataset.id))}
 const defSpeed=l=>cfg?(l.type=='aputure'?cfg.aputureSpeed:cfg.bulbSpeed)??15:15;
 function setCheckedSpeed(){if(!lchk.size)return note('Check some lights first');const v=$('spSet').value,sp=v===''?255:Math.max(0,Math.min(100,+v));
- api('/api/config',{fixtures:cfg.fixtures.map(f=>lchk.has(f.id)?{...f,speed:sp}:f)}).then(()=>{note('Saved');lightsKey='';loadCfg()})}
+ api('/api/config',{lightEdits:[...lchk].map(id=>({id,speed:sp}))}).then(()=>{note('Saved');lightsKey='';loadCfg()})}
 function setDefSpeed(k,v){api('/api/config',{[k]:Math.max(0,Math.min(100,+v||0))}).then(()=>{note('Saved');lightsKey='';loadCfg()})}
-function editLight(id,ch){const fx=cfg.fixtures.map(f=>f.id==id?{...f,...ch}:f);api('/api/config',{fixtures:fx}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
+function editLight(id,ch){api('/api/config',{lightEdits:[{id,...ch}]}).then(()=>{note('Saved');loadCfg()}).catch(()=>{lightsKey='';loadCfg()})}
 async function forget(id){const ap=(st.lights.find(l=>l.id==id)||{}).type=='aputure';
  if(!await ask('Remove light '+id+'?',ap?"The node resets the light's Bluetooth, so it can pair again here or in the Sidus app.":'The bulb stays paired to the key: pair it again to add it back.',{ok:'Remove',danger:true}))return;
- sel.delete(id);(ap?api('/api/aputure/remove',{id}):api('/api/config',{fixtures:cfg.fixtures.filter(x=>x.id!=id)})).then(loadCfg)}
+ sel.delete(id);(ap?api('/api/aputure/remove',{id}):api('/api/config',{removeLights:[id]})).then(loadCfg)}
 $('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
 function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
@@ -798,7 +802,7 @@ function blinkTest(){api('/api/blinktest/'+$('testLight').value,{hz:+$('blinkHz'
 function renderLedTest(){const t=st.ledTest,b=$('ledInfo');if(!t){if(b.dataset.on){b.innerHTML='Done. If step 6 (app white) gave a neutral white, the bulb has white LEDs: keep its <b>White from</b> on Auto. If it stayed dark or blue, set RGB only.';delete b.dataset.on}return}
  b.dataset.on=1;b.style.display='block';b.innerHTML='<span class="chip acc">Step '+t.step+' / '+t.of+'</span> '+LED[t.step-1]}
 // ---- setup ----
-async function loadCfg(){cfg=await (await fetch('/api/config')).json();if(document.activeElement!==$('spAp'))$('spAp').value=cfg.aputureSpeed??15;if(document.activeElement!==$('spBulb'))$('spBulb').value=cfg.bulbSpeed??15;renderGroups();
+async function loadCfg(){const r=await fetch('/api/config',{cache:'no-store'});if(!r.ok)throw new Error('The node could not send its settings just now');cfg=await r.json();if(document.activeElement!==$('spAp'))$('spAp').value=cfg.aputureSpeed??15;if(document.activeElement!==$('spBulb'))$('spBulb').value=cfg.bulbSpeed??15;renderGroups();
  $('universe').value=cfg.universe;$('startAddress').value=cfg.startAddress;$('sacn').checked=cfg.sacn;$('artnet').checked=cfg.artnet;
  $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
 [['stIp','staticIp'],['stMask','staticMask'],['stGw','staticGateway'],['stDns','staticDns']].forEach(p=>{if(document.activeElement!==$(p[0]))$(p[0]).value=cfg[p[1]]||''});
@@ -813,7 +817,10 @@ Q('#wheels button').forEach(b=>b.onclick=()=>setWheel(b.dataset.w));setWheel(loc
 async function scan(){note('Scanning for Wi-Fi...');try{await api('/api/wifi/scan')}catch(e){return}
  let j={scanning:true};for(let i=0;i<24&&j.scanning;i++){await sleep(500);try{j=await (await fetch('/api/wifi/scan')).json()}catch(e){}}
  const l=j.networks||[],s=$('ssid'),cur=s.value;note(j.scanning?'The scan is taking a while: press Scan again in a moment':l.length+' Wi-Fi networks found');
- s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur))}
+ s.innerHTML='<option value="">(none: access point only)</option>';for(const n of l)s.add(new Option(n.ssid+'  ('+n.rssi+' dBm'+(n.open?', open':'')+')',n.ssid,false,n.ssid==cur));
+ // The network chosen, and the node's own, stay in the list when the scan did not hear them (more
+ // than 20 around, or a hidden one): a scan used to drop them, and Save then erased the Wi-Fi (A-98)
+ for(const k of [cur,cfg&&cfg.wifiSsid])if(k&&![...s.options].some(o=>o.value==k))s.add(new Option(k+'  (current, not heard)',k,false,k==cur));s.value=cur}
 const TZ=[['UTC0','UTC'],['GMT0BST,M3.5.0/1,M10.5.0','London, Dublin, Lisbon'],['CET-1CEST,M3.5.0,M10.5.0/3','Central Europe (Paris, Berlin)'],['EET-2EEST,M3.5.0/3,M10.5.0/4','Eastern Europe (Athens, Kyiv)'],
  ['EST5EDT,M3.2.0,M11.1.0','US Eastern'],['CST6CDT,M3.2.0,M11.1.0','US Central'],['MST7MDT,M3.2.0,M11.1.0','US Mountain'],['MST7','Arizona'],['PST8PDT,M3.2.0,M11.1.0','US Pacific'],
  ['AKST9AKDT,M3.2.0,M11.1.0','Alaska'],['HST10','Hawaii'],['AEST-10AEDT,M10.1.0,M4.1.0/3','Sydney, Melbourne'],['AEST-10','Brisbane'],['NZST-12NZDT,M9.5.0,M4.1.0/3','New Zealand'],
@@ -835,7 +842,8 @@ async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wif
   r.ok?moved.push(n.name):failed.push(n.name+' ('+(j.error||r.status)+')')}
  if(failed.length&&!await ask('Not every member took it','Moving: '+(moved.join(', ')||'none')+'. Not moved: '+failed.join(', ')+'. Move this node too?',{ok:'Move this node'}))return;
  api('/api/wifi/try',{ssid,pass}).then(()=>note('Moving to '+ssid+': reconnect to '+st.name+'.local on it in a minute'))}
-function saveNet(){const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked,
+async function saveNet(){if(cfg&&cfg.wifiSsid&&!$('ssid').value&&!await ask('Remove the Wi-Fi network?','The node forgets '+cfg.wifiSsid+' and comes back only as its own access point.',{ok:'Remove it',danger:true}))return;
+ const b={name:$('name').value.trim().toLowerCase(),wifiSsid:$('ssid').value,forceAp:$('forceAp').checked,
   staticIp:$('stIp').value.trim(),staticMask:$('stMask').value.trim(),staticGateway:$('stGw').value.trim(),staticDns:$('stDns').value.trim()};
  if($('wifiPass').value||b.wifiSsid!=cfg.wifiSsid)b.wifiPass=$('wifiPass').value;if($('apPass').value)b.apPass=$('apPass').value;
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
@@ -944,8 +952,13 @@ function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
    (c.members.length?'':'<tr><td colspan="5" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+
    '<label class="f">This node\'s priority</label><div class="row"><input id="clPri" type="number" min="0" max="255" value="'+c.priority+'" style="width:90px"><button class="btn" onclick="clusterPriority()">Set</button><span class="sp"></span><button class="btn bad" onclick="clusterLeave()">Leave cluster</button></div>'+
    '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'+
-   '<p class="faint small">With no Wi-Fi, every member opens the same network: <b>AetherNode '+esc(c.name)+'</b>. <a href="#" onclick="showApPass();return false">Show its password</a></p>'}
+   '<p class="faint small">With no Wi-Fi, every member opens the same network: <b>AetherNode '+esc(c.name)+'</b>. <a href="#" onclick="showApPass();return false">Show its password</a> or <a href="#" onclick="setClusterAp();return false">choose your own</a>'+(cfg&&cfg.clusterApPassSet?' (<a href="#" onclick="clearClusterAp();return false">back to the one made from the key</a>)':'')+'</p>'}
  if(h==clSig||b.contains(document.activeElement)&&document.activeElement.tagName=='INPUT')return;clSig=h;b.innerHTML=h}
+async function setClusterAp(){const p=await askText('Cluster access-point password','',{text:'8-63 characters, the same on every member. Pick one that is hard to guess: whoever joins the access point can reach every member.',ok:'Save',max:63});if(p==null)return;
+ if(p.length<8)return note('At least 8 characters');
+ api('/api/config',{clusterApPass:p}).then(()=>{note('Saved: every member uses it. On the access point now? Join it again with the new password.');loadCfg()})}
+async function clearClusterAp(){if(!await ask('Go back to the password made from the cluster key?','Every member uses it again. Show its password to see it.',{ok:'Go back'}))return;
+ api('/api/config',{clearClusterApPass:true}).then(()=>{note('Back to the password made from the cluster key');loadCfg()})}
 async function showApPass(){try{const r=await fetch('/api/cluster/invite',{cache:'no-store'}),j=await r.json();if(!r.ok)return note(j.error||'Error '+r.status);
  await ask(j.apSsid,'Password: '+j.apPass+'. Every member opens this network when none of them can join the Wi-Fi: join it from a phone or laptop and open 192.168.4.1. Control from any member reaches the leader over the cluster link.',{ok:'OK'})}catch(e){note("Couldn't read it")}}
 async function clusterCreate(){const n=($('clName').value||'').trim();if(!n)return note('Name the cluster first');
@@ -1023,6 +1036,9 @@ function renderRun(){if(!document.body.classList.contains('run')||!show||!st)ret
 // answer either, the page says so and greys out. It used to go on showing the last levels and
 // cue as if they were live: a node that loses power sends nothing to close the connection.
 let lastFrame=Date.now(),lost=false,lostHold=0,ticking=false;
+// The first load: the settings, then the show, tried again until both arrive. One that failed
+// (the node busy, a weak signal) used to leave the page half-working until it was reloaded (A-103)
+async function firstLoad(){for(let d=1000,said=false;;d=Math.min(d*2,8000)){try{if(!cfg)await loadCfg();if(!show)await loadShow();if(said)note('Loaded');return}catch(e){if(!said)note('Loading the settings and the show: trying again...');said=true}await sleep(d)}}
 function fetchT(u,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(u,{cache:'no-store',signal:c.signal}).finally(()=>clearTimeout(t))}
 let restartText='';
 function setLost(on,text){if(!on&&restartText)return;if(on&&Date.now()<lostHold)return;const b=$('lostBar');if(on)b.textContent=restartText||text||'Connection to the node lost. What is shown here may be out of date. Retrying...';
@@ -1048,5 +1064,5 @@ async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;p
  if(cfg&&st.showVersion&&st.showVersion!=showRev&&st.showVersion!=showSeen&&!typingIn('#scenes input,#cues input,#cues select,#sched input,#sched select')){showSeen=st.showVersion;loadShow().catch(()=>{showSeen=0})}
  flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();renderRun();
 }finally{painting=false}}
-setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(wsOk&&Date.now()-lastFrame>7000)wsDrop();if(!wsOk)tick()},1000);wsOpen();
+setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);firstLoad().then(tick);setInterval(()=>{if(wsOk&&Date.now()-lastFrame>7000)wsDrop();if(!wsOk)tick()},1000);wsOpen();
 </script></body></html>

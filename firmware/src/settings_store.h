@@ -1,4 +1,5 @@
-// Node settings in the ESP32's NVS flash, as the JSON from aether/config.h. Saves are batched (a
+// Node settings as the JSON from aether/config.h: in /config.json on the flash filesystem since
+// 0.21.0, and in NVS too while they fit there (see settings_store.cpp). Saves are batched (a
 // change marks the settings dirty; they're written a few seconds later) so constant editing
 // doesn't wear out the flash.
 #pragma once
@@ -36,6 +37,8 @@ class SettingsStore {
  private:
   SaveTimer t_;
   bool unreadable_ = false;
+  bool fs_ = false;  // the filesystem is mounted
+  bool mount();
 };
 
 }  // namespace aether

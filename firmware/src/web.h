@@ -59,6 +59,7 @@ struct WebContext {
   SettingsStore *store;
   NodeCore *node;
   BrMeshDriver *drv;
+  bool bluetoothUp = true;  // false: Bluetooth didn't start this time, so no light gets anything
   const SidusDriver *sidus;  // the Aputure lights' sender, for its counts
   Pairing *pairing;
   Net *net;

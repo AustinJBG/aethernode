@@ -2,8 +2,10 @@
 // resolve against the feed's, and the feed setting is validated and shared across a cluster.
 #include <unity.h>
 
+#include <algorithm>
 #include <string>
 
+#include "aether/board_marker.h"
 #include "aether/config.h"
 #include "aether/ota_feed.h"
 
@@ -186,6 +188,36 @@ static void test_config_feed_setting() {
   TEST_ASSERT_TRUE(m.otaAutoCheck);
 }
 
+// A-54: the board an image is for is found as it's uploaded, in the pieces it arrives in, the
+// marker split across two of them; an image with none (from before 0.21.0) has none
+static board_marker::Finder scan(const std::string &img, size_t piece) {
+  board_marker::Finder f;
+  for (size_t at = 0; at < img.size(); at += piece)
+    f.feed(reinterpret_cast<const uint8_t *>(img.data()) + at, std::min(piece, img.size() - at));
+  return f;
+}
+
+static void test_board_marker() {
+  std::string img(5000, 'Z');
+  img.replace(1430, 25, std::string("AETHER-BOARD:wt32-eth01;", 24) + '\x01');  // across 1436
+  board_marker::Finder f = scan(img, 1436);
+  TEST_ASSERT_TRUE(f.found());
+  TEST_ASSERT_EQUAL_STRING("wt32-eth01", f.board().c_str());
+  TEST_ASSERT_TRUE(f.otherBoard("esp32dev"));
+  TEST_ASSERT_FALSE(f.otherBoard("wt32-eth01"));
+  TEST_ASSERT_FALSE(scan(std::string(5000, 'Z'), 1436).found());  // none: taken
+  TEST_ASSERT_FALSE(scan(std::string(5000, 'Z'), 1436).otherBoard("esp32dev"));
+  // the prefix alone (the finder's own copy in an image), or with no name, isn't a marker
+  std::string bare = std::string("xxAETHER-BOARD:") + '\0' + "esp32dev;" + "AETHER-BOARD:;";
+  TEST_ASSERT_FALSE(scan(bare, 7).found());
+  // a start that breaks off, then the real one right after it
+  board_marker::Finder g = scan("AETHER-BOAETHER-BOARD:esp32dev;", 1);
+  TEST_ASSERT_TRUE(g.found());
+  TEST_ASSERT_EQUAL_STRING("esp32dev", g.board().c_str());
+  // the first marker counts
+  TEST_ASSERT_EQUAL_STRING("esp32dev", scan("AETHER-BOARD:esp32dev;AETHER-BOARD:wt32-eth01;", 3).board().c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_parse_version);
@@ -195,5 +227,6 @@ int main() {
   RUN_TEST(test_too_many_notes_are_cut);
   RUN_TEST(test_urls);
   RUN_TEST(test_config_feed_setting);
+  RUN_TEST(test_board_marker);
   return UNITY_END();
 }

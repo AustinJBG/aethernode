@@ -75,6 +75,7 @@ std::string Net::clusterApSsid(const NodeConfig &c) {
 }
 
 std::string Net::clusterApPass(const NodeConfig &c) {
+  if (!c.clusterApPass.empty()) return c.clusterApPass;
   // 12 characters from the cluster key: the same on every member, and nothing to type in twice
   uint8_t in[16 + 10], h[32];
   memcpy(in, c.clusterKey, 16);
@@ -98,7 +99,8 @@ void Net::startAp() {
   const NodeConfig &now = live_ ? *live_ : cfg_;
   const bool cl = !now.clusterName.empty();
   apSsid_ = cl ? clusterApSsid(now) : cfg_.name;
-  WiFi.softAP(apSsid_.c_str(), cl ? clusterApPass(now).c_str() : now.apPass.c_str(), cl ? now.clusterChannel : 1);
+  apPassNow_ = cl ? clusterApPass(now) : now.apPass;
+  WiFi.softAP(apSsid_.c_str(), apPassNow_.c_str(), cl ? now.clusterChannel : 1);
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
   if (wifiTried_ && WiFi.status() != WL_CONNECTED) {
@@ -109,6 +111,14 @@ void Net::startAp() {
     WiFi.setAutoReconnect(false);
     WiFi.disconnect();
   }
+}
+
+void Net::settingsChanged() {
+  if (!apOn_ || !live_ || live_->clusterName.empty() || apSsid_ != clusterApSsid(*live_)) return;
+  const std::string p = clusterApPass(*live_);
+  if (p == apPassNow_) return;
+  apPassNow_ = p;
+  WiFi.softAP(apSsid_.c_str(), apPassNow_.c_str(), live_->clusterChannel);
 }
 
 void Net::stopAp() {

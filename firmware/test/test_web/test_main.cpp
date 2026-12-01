@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 
+#include "aether/api_args.h"
 #include "aether/web_guard.h"
 
 using namespace aether;
@@ -278,6 +279,52 @@ static void test_what_the_gate_leads_to() {
   }
 }
 
+// A-83: the live connection gives its Origin, and only a node's own page (or no page) may open it
+static void test_ws_origin() {
+  const std::string req = std::string("GET / HTTP/1.1\r\nHost: 10.0.20.207:81\r\nOrigin: http://evil.example\r\n") +
+                          "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n";
+  std::string head, key, origin = "x", host;
+  TEST_ASSERT_TRUE(wsFeed(head, req.data(), req.size(), key, &origin, &host) == Ws::Ready);
+  TEST_ASSERT_EQUAL_STRING("http://evil.example", origin.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.207:81", host.c_str());
+  TEST_ASSERT_FALSE(wsOriginAllowed(origin, host));
+  TEST_ASSERT_TRUE(wsOriginAllowed("", host));
+  TEST_ASSERT_TRUE(wsOriginAllowed("http://10.0.20.207", host));           // its own page
+  TEST_ASSERT_TRUE(wsOriginAllowed("http://10.0.20.165", host));           // another node's
+  TEST_ASSERT_TRUE(wsOriginAllowed("http://aethernode-aa34.lan", "aethernode-aa34.lan:81"));  // its own, by a router's name
+  TEST_ASSERT_FALSE(wsOriginAllowed("http://10.evil.example", host));
+  TEST_ASSERT_FALSE(wsOriginAllowed("http://show.example.com", "show.example.com:81"));  // a public name pointed at it
+  head.clear(), origin = "x";
+  TEST_ASSERT_TRUE(wsFeed(head, kWsRequest, sizeof(kWsRequest) - 1, key, &origin) == Ws::Ready);
+  TEST_ASSERT_EQUAL_STRING("", origin.c_str());  // none sent
+}
+
+// A-85: the values a request gives. "true" is 1 (it read as 0, so ?on=true turned Blackout off);
+// words and numbers that aren't are refused, not read as 0
+static void test_request_values() {
+  double v = -1;
+  TEST_ASSERT_TRUE(api_args::number("true", v));
+  TEST_ASSERT_TRUE(v == 1);
+  TEST_ASSERT_TRUE(api_args::number("ON", v));
+  TEST_ASSERT_TRUE(v == 1);
+  TEST_ASSERT_TRUE(api_args::number("false", v));
+  TEST_ASSERT_TRUE(v == 0);
+  TEST_ASSERT_TRUE(api_args::number("off", v));
+  TEST_ASSERT_TRUE(v == 0);
+  TEST_ASSERT_TRUE(api_args::number("0.5", v));
+  TEST_ASSERT_TRUE(v == 0.5);
+  TEST_ASSERT_TRUE(api_args::number(" 128 ", v));
+  TEST_ASSERT_TRUE(v == 128);
+  v = 7;
+  TEST_ASSERT_FALSE(api_args::number("abc", v));
+  TEST_ASSERT_FALSE(api_args::number("nan", v));
+  TEST_ASSERT_FALSE(api_args::number("inf", v));
+  TEST_ASSERT_FALSE(api_args::number("0.5x", v));
+  TEST_ASSERT_FALSE(api_args::number("", v));
+  TEST_ASSERT_FALSE(api_args::number(nullptr, v));
+  TEST_ASSERT_TRUE(v == 7);  // untouched when refused
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ws_silent_or_partial_is_not_ready);
@@ -294,5 +341,7 @@ int main() {
   RUN_TEST(test_head_is_read);
   RUN_TEST(test_a_request_that_arrives_in_pieces);
   RUN_TEST(test_what_the_gate_leads_to);
+  RUN_TEST(test_request_values);
+  RUN_TEST(test_ws_origin);
   return UNITY_END();
 }

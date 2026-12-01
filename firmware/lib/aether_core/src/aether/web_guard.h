@@ -19,7 +19,14 @@ constexpr uint32_t kWsHandshakeMs = 600;  // from connecting to the blank line, 
 enum class Ws { More, Bad, Ready };
 // Adds `n` bytes to `head`. Ready: the blank line has arrived and `key` holds the request's
 // Sec-WebSocket-Key. Bad: too long, or it ended with no usable key. More: keep collecting.
-Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key);
+// `origin` and `host`, when given, get the Origin and Host headers ("" when there is none).
+Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key, std::string *origin = nullptr,
+          std::string *host = nullptr);
+// Whether a page with this Origin may open the live connection of a node reached as `host`: no
+// Origin (not a browser page), the node's own page, or another node's (access::originAllowed, as
+// for a read). A WebSocket isn't held back by the browser the way a read is, so any site's page
+// could watch the live status before (A-83).
+bool wsOriginAllowed(const std::string &origin, const std::string &host);
 
 // ---- HTTP requests ---------------------------------------------------------------------------------
 // The server reads a request in one go, waiting for whatever hasn't arrived: up to 5 s a gap for

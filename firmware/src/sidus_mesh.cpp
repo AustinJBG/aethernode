@@ -1305,7 +1305,7 @@ volatile bool g_pairedReady = false;
 Paired g_paired;
 
 void setPair(const char *state, const std::string &msg) {
-  if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (g_pairLock && xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(100)) == pdTRUE) {
     g_pairState = state;
     g_pairMsg = msg;
     xSemaphoreGive(g_pairLock);
@@ -1473,6 +1473,7 @@ bool loop() {
 static bool queueJob(const Job &j) { return g_jobs && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
 
 bool startPairing(uint16_t addr) {
+  if (!g_jobs) return false;  // Bluetooth is off
   if (g_busy || (g_jobs && uxQueueMessagesWaiting(g_jobs))) return false;
   Job j{};
   j.kind = JobKind::Pair;
@@ -1482,6 +1483,12 @@ bool startPairing(uint16_t addr) {
 }
 
 void pairStatus(std::string &state, std::string &msg) {
+  // Bluetooth didn't start (begin() never ran): no lock to take. Taking a null one asserted, so
+  // every status poll restarted the node (A-82).
+  if (!g_pairLock) {
+    state = "idle", msg = "Bluetooth is off: it didn't start. Restart the node.";
+    return;
+  }
   if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(50)) == pdTRUE) {
     state = g_pairState;
     msg = g_pairMsg;

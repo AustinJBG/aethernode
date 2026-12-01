@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string>
 
+#include "board.h"
 #include "aether/access.h"
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
@@ -69,6 +70,7 @@ static Show g_show;
 static ShowStore g_showStore;
 static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
+static bool g_bleUp = false;  // the Bluetooth advertiser started (setup)
 static Web g_web;
 static ButtonGesture g_button;
 static UdpIn g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
@@ -101,6 +103,7 @@ static void configChanged() {
   g_sidus.configure(aputure);
   sidus_mesh::setKeys(g_cfg);
   cluster_link::reconfigure();  // name, priority, cluster fields
+  g_net.settingsChanged();      // the cluster's access-point password
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -471,11 +474,9 @@ static bool importTestLight() {
 
 // ---- other nodes --------------------------------------------------------------------------------
 
-#ifdef AETHER_ETH
-static const char *const kBoard = "wt32-eth01";
-#else
-static const char *const kBoard = "esp32dev";
-#endif
+static const char *const kBoard = AETHER_BOARD_NAME;
+// The board this image is for, in the image where an upload can find it (aether/board_marker.h)
+extern "C" const char kAetherBoardMarker[] = "AETHER-BOARD:" AETHER_BOARD_NAME ";";
 
 static peers::Info selfInfo() {
   peers::Info i;
@@ -539,9 +540,11 @@ void setup() {
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
   g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), diag::resetCode());
+  g_log.printf("Built for %s\n", kAetherBoardMarker + 13);  // (and so the marker stays in the image)
   if (diag::crashed()) g_log.printf("WARN %s\n", diag::lastCrash().c_str());
 
   const bool ok = g_driver.begin();
+  g_bleUp = ok;
   if (ok) sidus_mesh::begin(g_adv);
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
@@ -580,6 +583,7 @@ void setup() {
   ctx.node = &g_node;
   g_playback.onFire = [](uint8_t id) { g_node.fire(id); };
   ctx.drv = &g_driver;
+  ctx.bluetoothUp = g_bleUp;
   ctx.sidus = &g_sidus;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;

@@ -287,6 +287,71 @@ static void test_frames_fit() {
   for (const auto &f : a.sent) TEST_ASSERT_TRUE(f.size() <= kMaxFrame);
 }
 
+// A-64: a node coming back onto the link (here: after a failed upload, its members gone quiet in
+// its table) listens before it may act: 3 s after it hears someone, or 10 s alone
+static void test_settle_before_acting() {
+  cluster::Settle s;
+  s.start(1000);
+  TEST_ASSERT_FALSE(s.settled(2000, false));
+  TEST_ASSERT_FALSE(s.settled(4000, true));  // first heard at 4000
+  TEST_ASSERT_FALSE(s.settled(6999, true));
+  TEST_ASSERT_TRUE(s.settled(7000, true));
+  TEST_ASSERT_TRUE(s.done());
+  // settled, then an upload that fails: it listens again
+  s.start(40000);
+  TEST_ASSERT_FALSE(s.done());
+  TEST_ASSERT_FALSE(s.settled(40000, false));
+  TEST_ASSERT_FALSE(s.settled(49999, false));
+  TEST_ASSERT_TRUE(s.settled(50000, false));  // nobody there: on its own after 10 s
+  // and across millis() wrapping
+  s.start(0xFFFFF000u);
+  TEST_ASSERT_FALSE(s.settled(0x00000100u, false));
+  TEST_ASSERT_TRUE(s.settled(0xFFFFF000u + 10000u, false));
+}
+
+// The cluster's access-point password can be chosen (0.21.0): checked, shared with every member
+// as it is ("" = the one from the key, so going back to it is shared too), kept when a sender
+// from before 0.21.0 leaves it out, never shown in the public settings, cleared by a network reset
+static void test_cluster_ap_password() {
+  NodeConfig c;
+  c.clusterName = "main";
+  c.clusterKey[0] = 1;
+  std::string err;
+  TEST_ASSERT_FALSE(applyConfigJson("{\"clusterApPass\":\"short\"}", c, err));
+  TEST_ASSERT_TRUE(c.clusterApPass.empty());
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"clusterApPass\":\"church-booth-one\"}", c, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("church-booth-one", c.clusterApPass.c_str());
+  TEST_ASSERT_TRUE(applyConfigJson("{\"clusterApPass\":\"\"}", c, err));  // blank keeps it
+  TEST_ASSERT_EQUAL_STRING("church-booth-one", c.clusterApPass.c_str());
+  TEST_ASSERT_TRUE(configToJson(c, false).find("church-booth-one") == std::string::npos);
+  TEST_ASSERT_TRUE(configToJson(c, false).find("\"clusterApPassSet\":true") != std::string::npos);
+  // a change of it needs the login a takeover needs
+  NodeConfig before = c;
+  before.clusterApPass.clear();
+  TEST_ASSERT_TRUE(handsOverNode(before, c));
+
+  NodeConfig member;
+  member.clusterName = "main";
+  member.clusterKey[0] = 1;
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(c), member, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("church-booth-one", member.clusterApPass.c_str());
+  // back to the one from the key, on one member: every member goes back
+  TEST_ASSERT_TRUE(applyConfigJson("{\"clearClusterApPass\":true}", c, err));
+  TEST_ASSERT_TRUE(c.clusterApPass.empty());
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(sharedConfigJson(c), member, err), err.c_str());
+  TEST_ASSERT_TRUE(member.clusterApPass.empty());
+  // a sender from before 0.21.0 doesn't send it: ours stays; a bad one is not taken
+  member.clusterApPass = "keep-this-one";
+  TEST_ASSERT_TRUE(applySharedConfigJson("{\"sendMs\":60}", member, err));
+  TEST_ASSERT_EQUAL_STRING("keep-this-one", member.clusterApPass.c_str());
+  TEST_ASSERT_FALSE(applySharedConfigJson("{\"clusterApPass\":\"abc\"}", member, err));
+  TEST_ASSERT_EQUAL_STRING("keep-this-one", member.clusterApPass.c_str());
+  // the request to clear it is this node's own, not passed on
+  TEST_ASSERT_TRUE(sharedConfigJson(member).find("clearClusterApPass") == std::string::npos);
+  resetNetwork(member);
+  TEST_ASSERT_TRUE(member.clusterApPass.empty());
+}
+
 static void test_shared_config() {
   NodeConfig c;
   c.name = "booth";
@@ -1323,6 +1388,8 @@ int main() {
   RUN_TEST(test_frames_fit);
   RUN_TEST(test_health_in_hello);
   RUN_TEST(test_shared_config);
+  RUN_TEST(test_cluster_ap_password);
+  RUN_TEST(test_settle_before_acting);
   RUN_TEST(test_shared_sidus_address_moves);
   RUN_TEST(test_behind_until_the_newer_version_is_applied);
   RUN_TEST(test_refused_version_is_not_claimed_and_is_asked_for_again_later);

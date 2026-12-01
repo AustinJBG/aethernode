@@ -90,7 +90,11 @@ Parameters can go three ways, and handlers read them in this order (`Params` in 
 2. a form body (`Content-Type: application/x-www-form-urlencoded`, what `curl -d` sends by default)
 3. a JSON body: `{"dim":128,"fade":2}`
 
-A query or form value wins over the same key in JSON. In JSON, `true` and `false` count as 1 and 0.
+A query or form value wins over the same key in JSON. `true`, `on` and `yes` count as 1, and
+`false`, `off` and `no` as 0, in a query, a form or JSON (since 0.21.0: before it `?on=true` read
+as 0). A number given that isn't one (`abc`, `nan`) counts as not given, except where the table
+says it's refused. The grand master, the group masters and blackout refuse a body that isn't valid
+JSON with `400`.
 
 **A JSON body must not be sent as a form.** If the content type is
 `application/x-www-form-urlencoded` the body is split into form fields and the JSON is never seen.
@@ -214,6 +218,7 @@ marked `?` are only present when they apply.
 | `noPassword?`, `apDefault?`, `meshKeySet` | Security state |
 | `receiving`, `sacnPackets`, `artnetPackets`, `otherUniverse`, `sources[]` | Console input. Each source: `name`, `kind` (`sacn`, `artnet`, `usb`, `local`, `park`, `identify`), `priority`, `lights` |
 | `btSends`, `btQueue`, `sendMs`, `localPriority` | Bluetooth output and two settings |
+| `bluetoothOff` | Only there (`true`) when Bluetooth failed to start: no light gets anything until the node is restarted |
 | `master`, `blackout` | Grand master 0-1, blackout true or false |
 | `groupMasters[]` | `id`, `level` (0-255) |
 | `effects[]` | `id`, `type`, `lights[]`, `period` (seconds), `size`, `spread` (both 0-255 here) |
@@ -243,9 +248,9 @@ All of these are `POST`, level Control, and passed to the leader by a cluster me
 | `/api/fixture/{target}` | light values, `fade` | Sets lights in the programmer. No `fade` = at once | Yes |
 | `/api/fire/{target}` | | Fires a one-shot built-in effect (Explosion) again | Yes |
 | `/api/sleep/{target}` | | Puts Aputure lights to sleep; a new level wakes them | Yes |
-| `/api/master` | `value` 0-1 (default 1) | Grand master | Yes |
-| `/api/blackout` | `on` (default 1) | `on=0` ends it. With no parameter it turns blackout **on** | Yes |
-| `/api/group/{id}/master` | `value` 0-1 (default 1) | Group submaster. `404 no such group` | Yes |
+| `/api/master` | `value` 0-1 (needed) | Grand master. `400` without a value, or with one that isn't a number | Yes |
+| `/api/blackout` | `on`: 1 or 0, true or false, on or off (default on) | `on=0` ends it. With no parameter it turns blackout **on**; an `on` that is none of those is `400` | Yes |
+| `/api/group/{id}/master` | `value` 0-1 (needed) | Group submaster. `404 no such group`, `400` without a value | Yes |
 | `/api/park/{target}` | light values | Parks at what the light shows now, with the given channels replaced | Yes |
 | `/api/unpark/{target}` | | | Yes |
 | `/api/release` | | Stops every effect, clears the programmer, looks and cue lists, releases parks: every light goes back to the network | Yes |
@@ -338,8 +343,16 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   - `fixtures` and `groups`, when present, **replace the whole list**. Send every light, not just
     the one being changed. A light keeps what pairing gave it (its bulb code and Aputure mesh
     details) when its `id` is unchanged.
-  - Secrets are write-only: `wifiPass`, `apPass`, `adminPass`, `apiToken`, `meshKey`, `clusterKey`.
-    An empty string means "keep". `"clearAdminPass": true` removes the admin password.
+  - To change some lights only (since 0.21.0, and what the page sends): `"lightEdits":
+    [{"id":3,"name":"Pulpit"}]` changes the fields given for each light named and keeps the rest of
+    it and every other light as the node has them; a light that isn't there is `400`.
+    `"removeLights": [3]` removes lights and takes them out of their groups (one already gone is
+    fine). A whole `fixtures` list sent from a page holding an old copy deletes the lights paired
+    since.
+  - Secrets are write-only: `wifiPass`, `apPass`, `adminPass`, `apiToken`, `meshKey`, `clusterKey`,
+    `clusterApPass`. An empty string means "keep". `"clearAdminPass": true` removes the admin
+    password; `"clearClusterApPass": true` goes back to the cluster access point's password made from
+    the cluster key. `clusterApPassSet` in the answer to `GET` says whether one was chosen.
   - A restart follows a change to `name`, `wifiSsid`, `wifiPass`, `apPass`, `forceAp`,
     `apFallbackS`, the `static*` fields, `multicast`, `osc`, `oscPort`, `universe`, `sacn` or
     `artnet`.
@@ -349,6 +362,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `name` | 1-32 characters: a-z, 0-9 and `-` (not first or last) |
   | `wifiSsid`, `wifiPass` | Up to 32 characters; 8-63, or empty for an open network |
   | `apPass` | 8-63 characters |
+  | `clusterApPass` | 8-63 characters: the cluster's access point's password, the same on every member (it's shared with the cluster, and changing it needs the admin password). Takes effect at once, without a restart |
   | `forceAp`, `apFallbackS` | true or false; 5-600 |
   | `staticIp`, `staticMask`, `staticGateway`, `staticDns` | Text; all blank = automatic (the rules are in `net_policy`, not checked here) |
   | `universe`, `startAddress` | 1-63999; 1-512 |

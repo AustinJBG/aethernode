@@ -153,8 +153,9 @@ class NodeCore {
   // so a reboot with no source doesn't switch every light off
   std::vector<FixtureValues> pushed_;
   std::vector<bool> everPushed_;
-  // After a patch edit the merger's held values can belong to a different light (it keeps them by
-  // position), so a light isn't sent anything until a live source controls it again
+  // A light isn't sent anything until a live source has controlled it (after a restart, or when
+  // it's new to the patch), except Blackout. The merger moves held values with their light since
+  // 0.21.0, so a light already in the patch keeps its own.
   std::vector<bool> waitForSource_;
   std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
   std::vector<uint32_t> identifyStart_;

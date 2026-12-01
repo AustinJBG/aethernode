@@ -20,8 +20,11 @@
 #include "aether/access.h"
 #include "aether/osc.h"
 #include "aether/version.h"
+#include "aether/api_args.h"
+#include "aether/board_marker.h"
 #include "aether/web_guard.h"
 #include "backup.h"
+#include "board.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
 #include "esp32_advertiser.h"
@@ -389,17 +392,25 @@ bool risky(bool crossNode = false) { return allow(Level::Risky, crossNode); }
 // Request values: query/form args first (Companion's generic HTTP), then a JSON body
 struct Params {
   JsonDocument body;
+  bool bodyBad = false;  // there's a body and it isn't JSON (cut off, say)
   Params() {
     const String &plain = reqArg("plain");
-    if (plain.length()) deserializeJson(body, plain);
+    if (plain.length() && deserializeJson(body, plain) != DeserializationError::Ok) bodyBad = true;
   }
   bool has(const char *k) const { return reqHas(k) || !body[k].isNull(); }
-  double num(const char *k, double dflt) const {
-    if (reqHas(k)) return reqArg(k).toDouble();
+  // k's value, the query's before the body's: false when it's missing or isn't a number (true,
+  // false, on and off count: A-85, where ?on=true read as 0)
+  bool get(const char *k, double &out) const {
+    if (reqHas(k)) return api_args::number(reqArg(k).c_str(), out);
     JsonVariantConst v = body[k];
-    if (v.is<double>()) return v.as<double>();
-    if (v.is<bool>()) return v.as<bool>() ? 1 : 0;
-    return dflt;
+    if (v.is<bool>()) return out = v.as<bool>() ? 1 : 0, true;
+    if (v.is<double>()) return out = v.as<double>(), std::isfinite(out);
+    if (v.is<const char *>()) return api_args::number(v.as<const char *>(), out);
+    return false;
+  }
+  double num(const char *k, double dflt) const {
+    double v;
+    return get(k, v) ? v : dflt;
   }
   std::string str(const char *k) const {
     if (reqHas(k)) return reqArg(k).c_str();
@@ -556,6 +567,7 @@ void buildStatus(JsonDocument &d) {
   d["otherUniverse"] = in.otherUniverse;
   const DriverStatus ds = g_ctx.drv->status();
   d["btSends"] = ds.sends;
+  if (!g_ctx.bluetoothUp) d["bluetoothOff"] = true;  // it failed to start: restart the node (A-82)
   d["btQueue"] = ds.queueDepth;
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
@@ -1087,10 +1099,19 @@ void handleSleep() {
   sendOk();
 }
 
+// A body that isn't JSON, or a value given that isn't a number, is refused: it used to read as
+// "nothing given", so a cut-off request set the grand master to full or blacked the stage out
+bool badBody(const Params &p) {
+  if (p.bodyBad) sendError(400, "the body is not valid JSON");
+  return p.bodyBad;
+}
+
 void handleMaster() {
   if (!authorised()) return;
   Params p;
-  double v = p.num("value", 1);
+  if (badBody(p)) return;
+  double v;
+  if (!p.get("value", v)) return sendError(400, "value: a number from 0 to 1");
   v = v < 0 ? 0 : v > 1 ? 1 : v;
   g_master = static_cast<float>(v);
   g_ctx.node->merger().setGrandMaster(static_cast<uint8_t>(std::lround(v * 255)));
@@ -1100,7 +1121,10 @@ void handleMaster() {
 void handleBlackout() {
   if (!authorised()) return;
   Params p;
-  g_blackout = p.num("on", 1) != 0;
+  if (badBody(p)) return;
+  double on = 1;  // with nothing given it turns blackout on (docs/api.md)
+  if (p.has("on") && !p.get("on", on)) return sendError(400, "on: true or false (or 1 or 0)");
+  g_blackout = on != 0;
   g_ctx.node->merger().setBlackout(g_blackout);
   sendOk();
 }
@@ -1548,8 +1572,10 @@ void matchLoop() {
 void handleGroupMaster() {
   if (!authorised()) return;
   Params p;
+  if (badBody(p)) return;
   const long id = reqPath(0).toInt();
-  double v = p.num("value", 1);
+  double v;
+  if (!p.get("value", v)) return sendError(400, "value: a number from 0 to 1");
   v = v < 0 ? 0 : v > 1 ? 1 : v;
   if (id < 1 || id > 255 || !g_ctx.node->setGroupMaster(static_cast<uint8_t>(id), static_cast<uint8_t>(std::lround(v * 255))))
     return sendError(404, "no such group");
@@ -1600,6 +1626,7 @@ void handleEffectStop() {
 bool g_updateAllowed = false;
 bool g_updatePaused = false;  // this upload paused Bluetooth and the inputs (see WebContext::updating)
 std::string g_updateError;
+board_marker::Finder g_updateBoard;  // which board the file being uploaded is for (A-54)
 
 void liveUpdating(bool on);  // the live-update server, below
 
@@ -1634,6 +1661,7 @@ void handleUpdateChunk() {
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
     g_updatePaused = false;
+    g_updateBoard = board_marker::Finder();
     {
       // The admin login (the API token used to do: it's for running the show, not for replacing
       // the firmware), from the node's own page or another node's, and on a node with no
@@ -1672,6 +1700,12 @@ void handleUpdateChunk() {
       if (g_updateError.empty()) g_updateError = tooBig ? "the file is too big to be firmware" : "the upload took too long";
       g_server.drop();  // the "interrupted" call that follows puts the radio and inputs back
       return;
+    }
+    // Built for the other board: nothing more is written, and the end refuses it
+    if (g_updateError.empty()) {
+      g_updateBoard.feed(u.buf, u.currentSize);
+      if (g_updateBoard.otherBoard(AETHER_BOARD_NAME))
+        g_updateError = "this file is for the " + g_updateBoard.board() + " board, and this node is a " AETHER_BOARD_NAME;
     }
     if (g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
       g_updateError = Update.errorString();
@@ -2193,12 +2227,17 @@ void liveLoop() {
   for (LivePending &p : g_livePend) {
     if (!p.on) continue;
     web_guard::Ws r = web_guard::Ws::More;
-    std::string key;
+    std::string key, origin, host;
     char buf[256];
     while (r == web_guard::Ws::More && p.c.available() > 0) {
       const int n = p.c.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf));
       if (n <= 0) break;
-      r = web_guard::wsFeed(p.head, buf, static_cast<size_t>(n), key);
+      r = web_guard::wsFeed(p.head, buf, static_cast<size_t>(n), key, &origin, &host);
+    }
+    if (r == web_guard::Ws::Ready && !web_guard::wsOriginAllowed(origin, host)) {
+      static const char no[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+      lwip_send(p.c.fd(), no, sizeof(no) - 1, MSG_DONTWAIT);
+      r = web_guard::Ws::Bad;
     }
     if (r == web_guard::Ws::More && p.c.connected() && millis() - p.at < web_guard::kWsHandshakeMs) continue;
     int slot = -1;

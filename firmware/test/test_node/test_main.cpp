@@ -57,6 +57,84 @@ void test_config_round_trip_with_secrets() {
   TEST_ASSERT_FALSE(applyConfigJson("{\"fixtures\":[{\"id\":1,\"address\":1,\"sentBy\":\"nothex\"}]}", sb, err));
 }
 
+// A-95: a light edit names the light and what changes; every other light stays as the node has
+// it (the page sent its whole cached list, and a stale one deleted lights paired since)
+void test_light_edits_change_only_that_light() {
+  NodeConfig c;
+  c.hasSidusKeys = true;  // (an Aputure light needs them)
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"fixtures":[{"id":1,"address":1,"name":"A"},{"id":2,"address":6,"name":"B"},)"
+                                           R"({"id":3,"address":11,"name":"C","type":"aputure","meshAddr":4,"elements":1,)"
+                                           R"("devKey":"01010101010101010101010101010101"}],"groups":[{"id":1,"name":"G","lights":[1,2]}]})",
+                                           c, err),
+                           err.c_str());
+  c.fixtures[1].bulb = "bulb-two";
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"lightEdits":[{"id":2,"name":"Pulpit","speed":40}]})", c, err), err.c_str());
+  TEST_ASSERT_EQUAL(3, c.fixtures.size());
+  TEST_ASSERT_EQUAL_STRING("A", c.fixtures[0].name.c_str());
+  TEST_ASSERT_EQUAL_STRING("Pulpit", c.fixtures[1].name.c_str());
+  TEST_ASSERT_EQUAL(40, c.fixtures[1].speed);
+  TEST_ASSERT_EQUAL(6, c.fixtures[1].address);
+  TEST_ASSERT_EQUAL_STRING("bulb-two", c.fixtures[1].bulb.c_str());  // from pairing: kept
+  TEST_ASSERT_TRUE(c.fixtures[2].aputure);
+  TEST_ASSERT_EQUAL(4, c.fixtures[2].meshAddr);
+  TEST_ASSERT_EQUAL_HEX8(0x01, c.fixtures[2].devKey[15]);
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"lightEdits":[{"id":3,"name":"MC Pro"}]})", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.fixtures[2].aputure);
+  TEST_ASSERT_EQUAL_HEX8(0x01, c.fixtures[2].devKey[0]);
+  // a light that isn't here, or an edit that breaks the rules, changes nothing
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"lightEdits":[{"id":9,"name":"X"}]})", c, err));
+  TEST_ASSERT_FALSE(applyConfigJson(R"({"lightEdits":[{"id":1,"name":"Y"},{"id":2,"address":1}]})", c, err));
+  TEST_ASSERT_EQUAL_STRING("A", c.fixtures[0].name.c_str());
+  // removing one light leaves the rest, and takes it out of its groups
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"removeLights":[1]})", c, err), err.c_str());
+  TEST_ASSERT_EQUAL(2, c.fixtures.size());
+  TEST_ASSERT_EQUAL(2, c.fixtures[0].lightId);
+  TEST_ASSERT_EQUAL(1, c.groups[0].lights.size());
+  TEST_ASSERT_EQUAL(2, c.groups[0].lights[0]);
+}
+
+// A-110: the most settings a node can have fit the budget the settings file is sized for, and
+// read back whole
+void test_largest_settings_fit_their_budget() {
+  NodeConfig c;
+  c.hasSidusKeys = true;
+  c.name = std::string(32, 'n');
+  c.wifiSsid = std::string(32, 's');
+  c.wifiPass = c.apPass = c.clusterApPass = std::string(63, 'p');
+  c.adminPass = c.apiToken = std::string(64, 'a');
+  c.sidusAddr = 200;
+  for (int i = 1; i <= 102; i++) {
+    FixtureConfig f;
+    f.lightId = static_cast<uint8_t>(i);
+    f.address = static_cast<uint16_t>(1 + 5 * (i - 1));
+    f.name = std::string(32, 'L');
+    f.bulb = std::string(16, 'b');
+    f.sentBy = 0x1c8f572e6e7cULL;
+    f.speed = 40;
+    f.aputure = true;
+    f.meshAddr = static_cast<uint16_t>(i);
+    c.fixtures.push_back(f);
+  }
+  for (int g = 1; g <= static_cast<int>(kMaxGroups); g++) {
+    GroupConfig gr;
+    gr.id = static_cast<uint8_t>(g);
+    gr.name = std::string(32, 'G');
+    for (int i = 1; i <= 102; i++) gr.lights.push_back(static_cast<uint8_t>(i));
+    c.groups.push_back(gr);
+  }
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(validateConfig(c, err), err.c_str());
+  const std::string j = configToJson(c, true);
+  TEST_ASSERT_FALSE(j.empty());
+  TEST_ASSERT_TRUE(j.size() > 20000);  // far past what NVS held
+  TEST_ASSERT_TRUE(j.size() < kSettingsBudget);
+  NodeConfig back;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(j, back, err), err.c_str());
+  TEST_ASSERT_EQUAL(102, back.fixtures.size());
+  TEST_ASSERT_EQUAL(kMaxGroups, back.groups.size());
+}
+
 void test_public_json_hides_secrets() {
   NodeConfig c;
   c.wifiPass = "secret-pass";
@@ -809,9 +887,126 @@ static void test_sleep_glides_down() {
   TEST_ASSERT_EQUAL(1, r.drv.sleeps.size());
 }
 
+// A-74: removing a light moves nothing onto its neighbour: a park stays on its own light
+static void test_removing_a_light_keeps_parks_on_their_lights() {
+  NodeRig r;
+  addLight(r.cfg, 3);
+  r.node.applyConfig(r.cfg);
+  FixtureValues off;
+  off.w = 255;  // parked off
+  TEST_ASSERT_TRUE(r.node.park(2, off));
+  r.run(20);
+  TEST_ASSERT_TRUE(removeLight(r.cfg, 1));
+  r.node.applyConfig(r.cfg);
+  r.run(20);
+  TEST_ASSERT_TRUE(r.node.merger().parked(static_cast<size_t>(r.node.patch().indexOfLight(2))));
+  TEST_ASSERT_FALSE(r.node.merger().parked(static_cast<size_t>(r.node.patch().indexOfLight(3))));
+}
+
+// A-68: a settings change while a light is flashing doesn't leave it white: the Flash ends on time
+static void test_flash_ends_after_a_settings_change() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 10, s[1] = 255;  // light 1: dim red
+  r.sacnFrame(s, 1);
+  r.run(20);
+  TEST_ASSERT_TRUE(r.node.identify(1, 5000, false));
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->w);
+  r.node.applyConfig(r.cfg);  // a setting saved meanwhile
+  for (int i = 0; i < 60; i++) {
+    r.sacnFrame(s, static_cast<uint8_t>(2 + i));
+    r.run(100);
+  }
+  TEST_ASSERT_EQUAL(10, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->w);
+}
+
+// A-69: a held light still takes Blackout after a settings change, and Blackout darkens the bulbs
+// at power-up too, before any source
+static void test_blackout_reaches_held_lights_after_a_settings_change() {
+  NodeRig r;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255;
+  r.sacnFrame(s, 1);
+  r.run(20);
+  r.run(5000);  // the console is gone: the light holds its look
+  r.node.applyConfig(r.cfg);
+  r.node.merger().setBlackout(true);
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  r.node.merger().setBlackout(false);
+  r.run(20);
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);  // and back to the held look
+
+  NodeRig b;
+  b.node.merger().setBlackout(true);
+  b.run(20);
+  TEST_ASSERT_NOT_NULL(b.drv.last(1));
+  TEST_ASSERT_EQUAL(0, b.drv.last(1)->dim);
+  const size_t n = b.drv.sets.size();
+  b.node.merger().setBlackout(false);
+  b.run(1000);
+  TEST_ASSERT_EQUAL(n, b.drv.sets.size());  // with Blackout off, still nothing until a source
+}
+
+// A-70: a sleep called off before it happens is not left armed. Here: a new look in the same
+// tick as the sleep; on a member: the leader's level going up again.
+static void test_a_called_off_sleep_stays_off() {
+  NodeRig r;
+  FixtureValues full, half, off;
+  full.dim = 255, full.w = 255;
+  half.dim = 128, half.w = 255;
+  off.w = 255;
+  r.node.park(1, full);
+  r.run(20);
+  r.node.sleep(1);
+  r.node.park(1, half);  // called off before the node had a tick
+  r.run(20);
+  TEST_ASSERT_EQUAL(128, r.drv.last(1)->dim);
+  r.run(5000);
+  r.node.park(1, off);
+  r.run(20);
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(0, r.drv.sleeps.size());
+
+  FakeClock clock;
+  FakeDriver drv;
+  NodeCore node(drv, clock);
+  NodeConfig cfg;
+  addLight(cfg, 1);
+  node.applyConfig(cfg);
+  node.setRemote(true);
+  FixtureValues v;
+  v.w = 255;
+  auto level = [&](uint8_t d) {
+    v.dim = d;
+    node.setRemoteValue(1, v);
+    node.tick();
+    clock.ms += 10;
+  };
+  level(128);
+  node.setRemoteFire(1, 0x05), node.tick();  // noted
+  node.setRemoteFire(1, 0x86);               // a sleep
+  level(100);
+  level(60);
+  level(150);  // the leader called it off: the level goes up again
+  level(0);
+  TEST_ASSERT_EQUAL(0, drv.sleeps.size());
+  level(128);
+  node.setRemoteFire(1, 0x87);  // a sleep that goes through
+  level(100);
+  level(50);
+  level(0);
+  TEST_ASSERT_EQUAL(1, drv.sleeps.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_config_round_trip_with_secrets);
+  RUN_TEST(test_light_edits_change_only_that_light);
+  RUN_TEST(test_largest_settings_fit_their_budget);
   RUN_TEST(test_public_json_hides_secrets);
   RUN_TEST(test_blank_secrets_keep_their_value);
   RUN_TEST(test_bad_config_rejected_and_unchanged);
@@ -839,5 +1034,9 @@ int main(int, char **) {
   RUN_TEST(test_speed_colour);
   RUN_TEST(test_speed_masters_at_once);
   RUN_TEST(test_sleep_glides_down);
+  RUN_TEST(test_removing_a_light_keeps_parks_on_their_lights);
+  RUN_TEST(test_flash_ends_after_a_settings_change);
+  RUN_TEST(test_blackout_reaches_held_lights_after_a_settings_change);
+  RUN_TEST(test_a_called_off_sleep_stays_off);
   return UNITY_END();
 }

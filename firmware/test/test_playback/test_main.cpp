@@ -176,6 +176,14 @@ void test_scene_fades() {
   TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
   TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);
   TEST_ASSERT_FALSE(r.pb.fading());
+  // A-86: 49.7 days on, millis() has wrapped to 500 ms after the fade's start. The finished fade
+  // must not replay from black.
+  const uint32_t later = r.clock.ms;
+  r.clock.ms = 1000 + 500;  // the fade started at 1000 (the fake clock's start)
+  TEST_ASSERT_FALSE(r.pb.fading());
+  r.run(20);
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
+  r.clock.ms = later;
   // fade override: 0 = snap
   r.scene(2, 5000, fv(10, 0, 0, 0), fv(10, 0, 0, 0));
   r.pb.goScene(2, 0);

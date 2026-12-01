@@ -625,6 +625,9 @@ void Playback::tick() {
       s.cur.fx = to.fx;  // an effect doesn't fade: it starts (or stops) with the fade
       return false;
     }
+    // The fade is over: forget it, or when millis() wraps (49.7 days) now - start is small again
+    // and the fade would replay from its starting values (A-86)
+    s.dur = 0;
     s.cur = to;
     return true;
   };

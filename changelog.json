@@ -1,6 +1,83 @@
 {
   "releases": [
     {
+      "version": "0.21.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Choose the password of the cluster's own Wi-Fi",
+          "detail": "When no member can join the Wi-Fi, every member opens the cluster's own network, AetherNode <cluster name>. Its password used to be made from the cluster key, and the only places to see it were the Cluster panel and the USB console. Setup > Nodes now has \"choose your own\": type a password of 8 to 63 characters and every member uses it, at once, without restarting. \"Back to the one made from the key\" undoes it. Changing it needs the admin password. Anyone on the access point with the old password is dropped and joins again with the new one."
+        },
+        {
+          "type": "fixed",
+          "title": "Settings no longer stop saving past about 30 lights",
+          "detail": "The settings were kept in a small part of the flash (NVS) that held about 30 lights' worth. Past that, every save failed and a restart brought back the old light list. They are now kept in a file beside the show, with room for a full universe of lights and groups. A copy stays in NVS while it fits, for older firmware. Going back to a version before 0.21.0 on a node with more lights than fit there starts it with no settings: restore a backup."
+        },
+        {
+          "type": "fixed",
+          "title": "Removing a light no longer moves a park or a Flash onto its neighbour",
+          "detail": "Lights were held in the order of the light list, so deleting one moved the park, the Flash and the held look of each light after it onto the next one. They now stay with their own light. A Flash that was running when a setting was saved now ends on time; it used to leave the light white until it was flashed again."
+        },
+        {
+          "type": "fixed",
+          "title": "Blackout and the masters reach a holding light after a setting is saved",
+          "detail": "When the console had stopped and lights were holding their last look, saving any setting made them ignore Blackout, the grand master and their glides until a console sent again. Blackout now also darkens the lights when it's pressed before any console or look has sent anything since the node started."
+        },
+        {
+          "type": "fixed",
+          "title": "A finished fade no longer plays again 49.7 days later",
+          "detail": "A node left running for 49.7 days replayed every finished fade from its start values, so a power-up look faded up from black again, and did so every 49.7 days."
+        },
+        {
+          "type": "fixed",
+          "title": "A Sleep that was called off stays off",
+          "detail": "A Sleep cancelled by a new look straight away, or by the leader on a member that drives the light, stayed armed and switched the light off at its next 0%, however much later."
+        },
+        {
+          "type": "fixed",
+          "title": "Editing one light can't delete others",
+          "detail": "Renaming a light, changing its address, speed or colour, or removing it sent the page's whole copy of the light list. A page holding an old copy, from before bulbs were paired or from a member not yet in step, deleted the lights it didn't know about. Each edit now names only the light it changes."
+        },
+        {
+          "type": "fixed",
+          "title": "Wi-Fi Scan no longer drops the node's own network",
+          "detail": "With more than 20 networks around, or a hidden one, Scan could leave the network list on \"(none)\", and Save and restart then erased the Wi-Fi. The current network now stays in the list (\"current, not heard\"), and the page asks before saving with no Wi-Fi network."
+        },
+        {
+          "type": "fixed",
+          "title": "Firmware for the other board is refused",
+          "detail": "An esp32dev image installed on a WT32-ETH01 (or the other way round) took the node off the network. Images from 0.21.0 on say which board they are for, and the node refuses one for the other board before installing it. Images from before 0.21.0 don't say, and are still taken."
+        },
+        {
+          "type": "fixed",
+          "title": "Blackout, the masters and Companion read on=true properly",
+          "detail": "/api/blackout?on=true turned blackout off, because true read as 0. true, false, on, off, yes and no now work everywhere. A request with a broken body, or a value that isn't a number, is refused instead of setting the grand master to full or blacking the stage out. The grand master and group masters now need a value."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose update failed listens before it leads",
+          "detail": "When an upload to a member broke off part-way, the member could lead straight away for a moment and send its own look to the lights. It now listens for the cluster's leader first, as it does after a restart."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose Bluetooth didn't start no longer restarts again and again",
+          "detail": "If Bluetooth failed to start, every look at the node's page restarted it. The page now opens, and a Bluetooth off chip says to restart the node."
+        },
+        {
+          "type": "fixed",
+          "title": "The page tries again, and says when a press didn't reach the node",
+          "detail": "A page opened while the node was busy could load the lights but not the looks, cues and settings, and stayed that way until reloaded; it now tries again until they arrive. A button pressed while the Wi-Fi was away failed with nothing on screen; after 4 seconds the page now says there was no answer from the node."
+        },
+        {
+          "type": "fixed",
+          "title": "Other websites can't watch the live status",
+          "detail": "The page's live connection to a node took any website's page. Now only a node's own page, another node's page, or a tool such as Companion can open it."
+        }
+      ]
+    },
+    {
       "version": "0.20.0",
       "stage": "InDev",
       "date": "2026-12-01",

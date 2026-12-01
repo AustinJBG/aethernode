@@ -156,8 +156,6 @@ uint64_t g_selfId = 0;
 // or 10 s when it hears nobody. It starts again when the radio changes channel (the Wi-Fi joined
 // a network), since until then it can't hear members that are on that network's channel. So a
 // node that's starting doesn't drive the lights, or run commands, as a leader of one.
-constexpr uint32_t kSettleMs = 3000;
-constexpr uint32_t kSettleAloneMs = 10000;
 constexpr uint32_t kOutputEveryMs = 25;       // changed values to the members, at most this often
 constexpr uint32_t kSnapshotEveryMs = 1000;   // every light again, its look, the show's state
 constexpr uint32_t kLeaderQuietMs = 3000;     // a member stops sending when the leader goes quiet
@@ -165,8 +163,8 @@ constexpr uint32_t kSnapshotKeepMs = 20000;   // how old a snapshot can be to ca
 constexpr uint32_t kForwardEveryMs = 30;      // console input to the leader, at most this often
 
 enum class Role { Alone, Settling, Leader, Member };
-uint32_t g_activeSince = 0, g_firstHeardMs = 0;
-bool g_settled = false, g_wasActive = false, g_wasLeader = false;
+cluster::Settle g_settle;
+bool g_wasActive = false, g_wasLeader = false;
 uint8_t g_settleChannel = 0;
 // From the leader: each light's look (before the masters, for whoever leads next) and output
 ByLight<FixtureValues> g_snap, g_live;  // by light ID, for the lights heard about (256 entries each before)
@@ -201,19 +199,11 @@ std::vector<InSource> g_in;
 
 Role roleNow(uint32_t now) {
   if (!g_core || !g_core->active()) return Role::Alone;
-  if (!g_settled) {
-    if (!g_firstHeardMs && !g_core->members().empty()) g_firstHeardMs = now ? now : 1;
-    g_settled = (g_firstHeardMs && now - g_firstHeardMs >= kSettleMs) || now - g_activeSince >= kSettleAloneMs;
-    if (!g_settled) return Role::Settling;
-  }
+  if (!g_settle.settled(now, !g_core->members().empty())) return Role::Settling;
   return g_core->isLeader() ? Role::Leader : Role::Member;
 }
 
-void startSettling(uint32_t now) {
-  g_activeSince = now;
-  g_firstHeardMs = 0;
-  g_settled = false;
-}
+void startSettling(uint32_t now) { g_settle.start(now); }
 
 bool aliveNode(uint64_t id) { return id == g_selfId || std::as_const(*g_core).member(id); }
 
@@ -346,7 +336,7 @@ void showLoop(uint32_t now) {
   if (act && !g_wasActive) startSettling(now), g_settleChannel = wifiChannel();
   if (act && wifiChannel() != g_settleChannel) {  // on another channel: the members heard so far are gone
     g_settleChannel = wifiChannel();
-    if (g_wasLeader || !g_settled) g_h.log->printf("Cluster: radio now on channel %u, listening again\n", g_settleChannel);
+    if (g_wasLeader || !g_settle.done()) g_h.log->printf("Cluster: radio now on channel %u, listening again\n", g_settleChannel);
     startSettling(now);
   }
   g_wasActive = act;
@@ -851,6 +841,7 @@ void loop() {
     // Don't act on that (taking the lead, sending lights) in the moment before the restart.
     if (g_h.clock->millis() - g_updatingSinceMs < 180000) return;
     g_updating = false;  // never finished nor failed (it can't happen; just in case): carry on
+    startSettling(g_h.clock->millis());
   }
   RxFrame f;
   for (int i = 0; i < 16 && xQueueReceive(g_rx, &f, 0) == pdTRUE; i++) {
@@ -925,7 +916,7 @@ void loop() {
         g_core->setShared(g_core->version(), std::move(mine));
         g_versionDue = true;
       }
-    } else if (!g_core->behind() && g_settled) {
+    } else if (!g_core->behind() && g_settle.done()) {
       // (g_settled: not in the first seconds after a start. "Behind" only knows the members heard
       // so far, and a node that had heard none yet published over a newer version it hadn't seen.)
       const std::string mine = buildBlob();
@@ -966,6 +957,7 @@ void updating(bool on) {
   g_updating = on;
   if (on) g_updatingSinceMs = g_h.clock->millis();
   if (!on && g_rx) xQueueReset(g_rx);  // failed: drop what came in before, the others repeat themselves
+  if (!on) startSettling(g_h.clock ? g_h.clock->millis() : 0);  // and listen before acting (A-64)
   if (!g_core || !g_h.health) return;
   cluster::Health h = g_h.health();
   h.updating = on;

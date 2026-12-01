@@ -35,31 +35,51 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
   for (size_t i = 0; i < patch_.size(); i++) oldIds.push_back(patch_[i].lightId);
   const std::vector<FixtureValues> oldPushed = pushed_;
   const std::vector<bool> oldEver = everPushed_;
+  const uint32_t oldBlink = blinkUntil_;
 
   buildPatch(cfg, patch_);
-  merger_.resize();
+  // Where each light was, so what's held for it moves with it (A-68, A-69, A-74)
+  std::vector<int> from(patch_.size(), -1);
+  for (size_t i = 0; i < patch_.size(); i++)
+    for (size_t j = 0; j < oldIds.size(); j++)
+      if (oldIds[j] == patch_[i].lightId) from[i] = static_cast<int>(j);
+  merger_.remap(from);
   merger_.config().playbackPriority = cfg.localPriority;
   universe_ = cfg.universe;
   sacnOn_ = cfg.sacn;
   artnetOn_ = cfg.artnet;
 
   const std::vector<Pace> oldPace = pace_;
+  const std::vector<bool> oldWait = waitForSource_;
+  const std::vector<uint32_t> oldUntil = identifyUntil_, oldStart = identifyStart_;
+  const std::vector<uint8_t> oldFlash = identifyFlash_;
   pushed_.assign(patch_.size(), FixtureValues());
   everPushed_.assign(patch_.size(), false);
   pace_.assign(patch_.size(), Pace());
   out_.assign(patch_.size(), FixtureValues());
+  // A new light waits for a source before anything is sent to it; one that was already here
+  // carries on as it was (it used to wait again, so a held light ignored Blackout and the masters
+  // after any settings change)
   waitForSource_.assign(patch_.size(), true);
+  // A Flash under way carries on and ends on time (it used to be forgotten while its white stayed
+  // in the merge, so the light stayed white until it was flashed again)
   identifyUntil_.assign(patch_.size(), 0);
   identifyStart_.assign(patch_.size(), 0);
   identifyFlash_.assign(patch_.size(), 1);
-  blinkUntil_ = 0;
-  for (size_t i = 0; i < patch_.size(); i++)
-    for (size_t j = 0; j < oldIds.size(); j++)
-      if (oldIds[j] == patch_[i].lightId && j < oldPushed.size()) {
-        pushed_[i] = oldPushed[j];
-        everPushed_[i] = oldEver[j];
-        if (j < oldPace.size()) pace_[i] = oldPace[j];
-      }
+  for (size_t i = 0; i < patch_.size(); i++) {
+    const int j = from[i];
+    if (j < 0) continue;
+    const size_t k = static_cast<size_t>(j);
+    if (k < oldPushed.size()) pushed_[i] = oldPushed[k], everPushed_[i] = oldEver[k];
+    if (k < oldPace.size()) pace_[i] = oldPace[k];
+    if (k < oldWait.size()) waitForSource_[i] = oldWait[k];
+    if (k < oldUntil.size()) identifyUntil_[i] = oldUntil[k], identifyStart_[i] = oldStart[k], identifyFlash_[i] = oldFlash[k];
+  }
+  if (blinkUntil_) {  // the blink test follows its light, or ends with it
+    blinkUntil_ = 0;
+    for (size_t i = 0; i < patch_.size(); i++)
+      if (from[i] >= 0 && static_cast<size_t>(from[i]) == blinkFixture_) blinkFixture_ = i, blinkUntil_ = oldBlink;
+  }
   for (uint8_t &s : speed_) s = 0;
   for (const FixtureConfig &f : cfg.fixtures)
     speed_[f.lightId] = f.speed <= 100 ? f.speed : f.aputure ? cfg.aputureSpeed : cfg.bulbSpeed;
@@ -253,6 +273,11 @@ void NodeCore::sleep(uint8_t lightId) {
   setBit(fireAsked_, lightId, true);
   setBit(sleepAsked_, lightId, true);
   fireAny_ = true;
+  // Armed now, before the next tick looks at the light: a new lit look in that tick calls it off.
+  // (It was armed after the look had been checked, so a sleep called off in the same tick, or by
+  // a crossfade still moving, stayed armed and put the light to sleep at its next 0%, however
+  // much later: A-70.)
+  if (!remote_ && !noSend_[lightId]) setBit(sleepWait_, lightId, true);
 }
 
 void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
@@ -376,7 +401,10 @@ void NodeCore::tick() {
     const uint8_t lid = patch_[i].lightId;
     if (remote_) {  // the leader's values, already glided
       if (noSend_[lid] || !hasRemote_[lid]) continue;
+      const uint8_t was = shown_[lid];
       shown_[lid] = dark(remoteV_[lid]) ? 0 : static_cast<uint8_t>((remoteV_[lid].dim * 100u + 254u) / 255u);
+      // A sleep glides down: a level going up again means the leader called it off (A-70)
+      if (shown_[lid] > was) setBit(sleepWait_, lid, false);
       push(lid, i, remoteV_[lid], now);
       continue;
     }
@@ -397,8 +425,10 @@ void NodeCore::tick() {
     const FixtureValues &v = out_[i];
     const bool controlled = merger_.controller(i)[0] != '\0';
     if (waitForSource_[i]) {
-      if (!controlled) continue;  // nothing live since the last patch edit: leave the bulb as it is
-      waitForSource_[i] = false;
+      // Nothing live yet (a new light, or since the restart): leave the bulb as it is. Blackout
+      // still reaches it: blackout means dark, whatever the bulb was showing.
+      if (!controlled && !merger_.blackout()) continue;
+      if (controlled) waitForSource_[i] = false;
     }
     push(lid, i, v, now);
   }
@@ -413,10 +443,8 @@ void NodeCore::tick() {
       const bool sl = bitOf(sleepAsked_, lid);
       // 1-127 (0 stays "never"), and whether it's a sleep
       fireCount_[lid] = static_cast<uint8_t>(((fireCount_[lid] & 0x7F) % 127 + 1) | (sl ? 0x80 : 0));
-      if (!remote_ && !noSend_[lid]) {
-        if (sl) setBit(sleepWait_, lid, true);
-        else drv_.fire(lid);
-      }
+      // (a sleep was armed when it was asked for, in sleep())
+      if (!remote_ && !noSend_[lid] && !sl) drv_.fire(lid);
     }
     if (bitOf(fireDue_, lid)) {
       setBit(fireDue_, lid, false);
