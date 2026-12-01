@@ -50,7 +50,7 @@ jobs:
 
       # Again with AddressSanitizer and UBSan: memory errors the plain run doesn't notice
       - name: Native tests, checked for memory errors
-        run: pio test -e native-asan
+        run: AETHER_EXPECT_ASAN=1 pio test -e native-asan
 
       # CI has no config/lights.local.json, so this builds with no mesh key (as intended).
       # scripts/release_images.py builds both boards (pio run) and makes the same images the

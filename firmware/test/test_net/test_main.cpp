@@ -218,8 +218,19 @@ static void test_fixed_address_in_the_settings() {
   TEST_ASSERT_FALSE(applyConfigJson(R"({"staticGateway":"10.0.99.1"})", keep, err));
   TEST_ASSERT_EQUAL_STRING("10.0.20.1", keep.staticGateway.c_str());  // refused, and nothing changed
   const std::string shared = sharedConfigJson(c);
-  TEST_ASSERT_TRUE(shared.find("10.0.20.50") == std::string::npos);
-  TEST_ASSERT_TRUE(shared.find("staticIp") == std::string::npos);
+  // none of the four goes to the cluster (the others would get a gateway with no address,
+  // refuse the cluster's settings and stay out of step)
+  for (const char *k : {"staticIp", "staticMask", "staticGateway", "staticDns", "10.0.20.50", "255.255.255.0", "10.0.20.1"})
+    TEST_ASSERT_TRUE_MESSAGE(shared.find(k) == std::string::npos, k);
+  // and none is taken from it
+  NodeConfig member;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"staticIp":"10.0.20.60","staticMask":"255.255.255.0","staticGateway":"10.0.20.1","staticDns":"10.0.20.2"})", member, err), err.c_str());
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(R"({"staticIp":"10.9.9.9","staticMask":"255.0.0.0","staticGateway":"10.9.9.1","staticDns":"8.8.8.8","sendMs":70})", member, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.60", member.staticIp.c_str());
+  TEST_ASSERT_EQUAL_STRING("255.255.255.0", member.staticMask.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.1", member.staticGateway.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.20.2", member.staticDns.c_str());
+  TEST_ASSERT_EQUAL(70, member.sendMs);
   resetNetwork(c);
   TEST_ASSERT_TRUE(c.staticIp.empty() && c.staticMask.empty() && c.staticGateway.empty() && c.staticDns.empty());
 }

@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "0.19.26",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Smaller faults in the network, the cluster and storage",
+          "detail": "Holding BOOT for 3 seconds to open a node's access point no longer takes it off a working Wi-Fi, and a node that had lost the Wi-Fi goes on looking for it beside the hand-started access point. A node whose settings can't be read runs with its own access-point password, printed on the USB console, not the word every old node shared; and joining a cluster, pairing or making a token on such a node is now kept. A cluster member's console prints the cluster's access-point name and password, which is the one its access point uses. A version of the settings and show whose sender lost power halfway is given up after 10 seconds, where the node used to wait for it for good and share nothing more. A wired node that has found the others again looks for them after 10 seconds the next time they go quiet, not a minute. A node waits for the cluster's newest settings before it picks a new Aputure sender address. The check for enough memory to download an update allows for the download's own working memory."
+        },
+        {
+          "type": "changed",
+          "title": "A show this firmware can't read stays where it is",
+          "detail": "A stored show that the running firmware couldn't read was moved aside at once, to a file nothing could read back, the firmware that wrote it included. It now stays in place until you start a new show (record a look, restore a backup, or take the cluster's), so reinstalling the firmware that wrote it brings it back."
+        },
+        {
+          "type": "fixed",
+          "title": "Page details",
+          "detail": "A page left open across a firmware update reloads itself, and a save from one that didn't is refused with a message to reload it. The page loads the show again whenever it changes, unless a field in it is being typed in (a focused button used to hold it back), and a rename no longer goes missing when the show is reloaded under its dialog. A show that couldn't be loaded when the page opened is fetched as soon as the node can send it. After an update or a restore the red bar stays up with one message until the node is back. On a member's page the notice that newer firmware is out appears within a second, not five minutes."
+        },
+        {
+          "type": "fixed",
+          "title": "Docs",
+          "detail": "The web installer's update instructions give the login the node now asks for, and say that a node with no admin password only takes firmware over its own access point. The setup guide says what BOOT's 3-second hold does to the Wi-Fi, and that a spare prepared on firmware before 0.19.18 needs aputure newaddr once."
+        }
+      ]
+    },
+    {
       "version": "0.19.25",
       "stage": "InDev",
       "date": "2026-12-01",

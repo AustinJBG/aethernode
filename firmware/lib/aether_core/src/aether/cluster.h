@@ -58,6 +58,10 @@ inline size_t roomFor(size_t freeHeap, size_t largestBlock) {
 }
 constexpr uint32_t kHelloMs = 1000;
 constexpr uint32_t kMemberTimeoutMs = 6000;
+// A version being collected whose pieces have stopped coming, with no member left that holds it
+// (its sender lost power halfway), is given up after this long. It used to be kept for good: the
+// node stayed "behind" and published nothing more until it was restarted.
+constexpr uint32_t kCollectMs = 10000;
 constexpr size_t kMaxMembers = 16;
 constexpr uint32_t kSameBootMs = 10000;  // (the rule before 0.19.16) started within this of each other: the ID decides
 constexpr uint32_t kClaimMs = 4000;      // four Hellos: time to hear a leader before taking the lead
@@ -79,6 +83,7 @@ class ChannelFinder {
   uint8_t step(uint32_t nowMs, bool canMove, bool heard, uint8_t home) {
     if (!canMove || heard) {
       searching_ = false;
+      rested_ = false;  // back with the others: the next time they go quiet it looks after kLostMs, not kRestMs
       quietSince_ = 0;
       return 0;
     }
@@ -427,6 +432,7 @@ class Core {
   std::string rx_;
   std::vector<bool> rxGot_;
   size_t rxCount_ = 0, rxHave_ = 0;
+  uint32_t rxLastMs_ = 0;  // when the last piece of the version being collected arrived
   uint32_t lastRequestMs_ = 0;
   bool received_ = false;
   Version receivedVersion_;

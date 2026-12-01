@@ -597,7 +597,7 @@ async function postShow(mine,tries){if(showClash&&!mine)return showConflict('',f
 async function showConflict(why,mine,tries){
  // the cluster is still passing a change on: nothing is lost, it just is not the moment
  if(/leader is still|newest show yet/.test(why||'')){note('Not saved yet: '+why+'.');return false}
- if(!cuesDirty){await loadShow().catch(()=>{});note('Not saved: '+(why||'the show was changed somewhere else')+'. The newest show is loaded: make the change again.');return false}
+ if(!cuesDirty){const got=await loadShow().then(()=>true,()=>false);note('Not saved: '+(why||'the show was changed somewhere else')+'. '+(got?'The newest show is loaded: make the change again.':'The node could not send the newest show just now: try again in a moment.'));return false}
  let f,rev;try{[f,rev]=await fetchShow()}catch(e){note(e.message);return false}
  const keepMine=()=>{f.lists=show.lists;f.schedule=show.schedule;show=f;showRev=showSeen=rev;showClash=false;renderScenes()};
  // Nobody touched the cue lists or the schedule (a look was recorded elsewhere, say), or you have already chosen yours: your edits go on top of the newest show without asking
@@ -625,7 +625,7 @@ function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map
  :'<div class="empty" style="grid-column:1/-1">No looks yet. Set the lights in Live (or from the console) and record one.</div>'}
 function record(){recNew({name:$('recName').value.trim(),fade:+$('recFade').value}).then(id=>{$('recName').value='';note('Recorded look '+id);loadShow()}).catch(e=>{if(e.message)note(e.message)})}
 async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
-async function renameScene(id){const s=show.scenes.find(x=>x.id==id),n=await askText('Rename look',s.name,{ok:'Rename'});if(!n)return;s.name=n.slice(0,32);if(await postShow())loadShow()}
+async function renameScene(id){const n=await askText('Rename look',sceneName(id),{ok:'Rename'});if(!n)return;const s=show.scenes.find(x=>x.id==id);if(!s)return note('That look is no longer there');s.name=n.slice(0,32);if(await postShow())loadShow()}
 function sceneFade(id,v){const s=show.scenes.find(x=>x.id==id),f=Math.max(0,Math.min(600,+v||0));if(s.fade==f)return;s.fade=f;postShow().then(ok=>{if(ok){note('Fade saved');loadShow()}})}
 function powerUp(id){api('/api/powerup',{scene:show.powerUpScene==id?0:id}).then(loadShow)}
 async function delScene(id){if(await ask('Delete "'+sceneName(id)+'"?','Cues using it are removed too.',{ok:'Delete',danger:true}))api('/api/scene/'+id+'/delete').then(loadShow)}
@@ -645,7 +645,7 @@ function saveLists(msg){return postShow().then(ok=>{if(ok){dirty(false);note(msg
 async function listNew(){let id=1;while(show.lists.some(l=>l.id==id))id++;
  const n=await askText('New cue list','List '+id,{ok:'Add list',text:'A cue list has its own GO, BACK and place, and runs alongside the others. Saves any cue changes too.'});if(!n||!n.trim())return;
  show.lists.push({id,name:n.trim().slice(0,32),cues:[]});curList=id;localStorage.curList=id;saveLists('Cue list added')}
-async function listRename(){const l=CL(),n=await askText('Rename cue list',l.name,{ok:'Rename'});if(!n||!n.trim())return;l.name=n.trim().slice(0,32);saveLists('Renamed')}
+async function listRename(){const id=CL().id,n=await askText('Rename cue list',CL().name,{ok:'Rename'});if(!n||!n.trim())return;const l=show.lists.find(x=>x.id==id);if(!l)return note('That cue list is no longer there');l.name=n.trim().slice(0,32);saveLists('Renamed')}
 async function listDelete(){const l=CL();if(!await ask('Delete '+l.name+'?',l.cues.length+' cue'+(l.cues.length==1?'':'s')+' go with it. The looks stay.',{ok:'Delete',danger:true}))return;
  show.lists=show.lists.filter(x=>x.id!=l.id);saveLists('Cue list deleted')}
 function renderCues(){$('listName').textContent=show.lists.length>1?CL().name:'Cue list';const opts=id=>show.scenes.map(s=>'<option value="'+s.id+'"'+(s.id==id?' selected':'')+'>'+esc(s.name)+'</option>').join('');
@@ -988,11 +988,12 @@ document.addEventListener('keydown',e=>{if(e.code=='Space'&&document.body.classL
 // cue as if they were live: a node that loses power sends nothing to close the connection.
 let lastFrame=Date.now(),lost=false,lostHold=0,ticking=false;
 function fetchT(u,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(u,{cache:'no-store',signal:c.signal}).finally(()=>clearTimeout(t))}
-function setLost(on,text){if(on&&Date.now()<lostHold)return;const b=$('lostBar');if(on)b.textContent=text||'Connection to the node lost. What is shown here may be out of date. Retrying...';
+let restartText='';
+function setLost(on,text){if(!on&&restartText)return;if(on&&Date.now()<lostHold)return;const b=$('lostBar');if(on)b.textContent=restartText||text||'Connection to the node lost. What is shown here may be out of date. Retrying...';
  if(lost==on)return;lost=on;b.hidden=!on;document.body.classList.toggle('lost',on)}
 async function tick(){if(ticking)return;ticking=true;try{const r=await fetchT('/api/status',4000);await paint(await r.json())}catch(e){if(Date.now()-lastFrame>7000)setLost(true)}finally{ticking=false}}
 // After something that restarts the node: say so, and reload when it answers again
-async function reloadWhenBack(text){lostHold=0;setLost(true,text);await sleep(6000);for(;;){setLost(true,text);try{const r=await fetchT('/api/status',3000);if(r.ok){location.reload();return}}catch(e){}await sleep(2000)}}
+async function reloadWhenBack(text){lostHold=0;restartText=text;setLost(true,text);await sleep(6000);for(;;){setLost(true,text);try{const r=await fetchT('/api/status',3000);if(r.ok){location.reload();return}}catch(e){}await sleep(2000)}}
 // Live updates: the node pushes status over a WebSocket (port 81); polling is the fallback
 let ws=null,wsOk=false;
 function wsOpen(){let me;try{me=ws=new WebSocket('ws://'+location.hostname+':81/')}catch(e){return}
@@ -1000,12 +1001,15 @@ function wsOpen(){let me;try{me=ws=new WebSocket('ws://'+location.hostname+':81/
  me.onclose=()=>{if(ws!==me)return;ws=null;wsOk=false;setTimeout(wsOpen,3000)}}
 // A socket to a node that has gone never closes by itself: drop it once it has been quiet too long
 function wsDrop(){const old=ws;ws=null;wsOk=false;if(old){try{old.close()}catch(e){}}setTimeout(wsOpen,3000)}
-let painting=false;
+const typingIn=q=>{const a=document.activeElement;return !!(a&&a.matches&&a.matches(q))};
+let painting=false,fw0=null;
 async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;
+ // the node runs other firmware than the one this page came from: the page is reloaded (its script is the old one)
+ if(fw0==null)fw0=st.firmware;else if(st.firmware!=fw0&&!restartText){location.reload();return}
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;
  if(cfg&&st.configVersion!=window.cv){window.cv=st.configVersion;await loadCfg()}
  // the show changed (another page, Companion, the cluster): load it again, but not under a field being typed in
- if(show&&st.showVersion&&st.showVersion!=showRev&&st.showVersion!=showSeen&&!(document.activeElement&&document.activeElement.closest('#scenes,#cues,#sched'))){showSeen=st.showVersion;loadShow().catch(()=>{showSeen=0})}
+ if(cfg&&st.showVersion&&st.showVersion!=showRev&&st.showVersion!=showSeen&&!typingIn('#scenes input,#cues input,#cues select,#sched input,#sched select')){showSeen=st.showVersion;loadShow().catch(()=>{showSeen=0})}
  flags();renderLive();renderLights();renderLedTest();renderSetup();renderCueNow();renderRun();
 }finally{painting=false}}
 setMode(mode);setUnits(units);dirty(false);runMode(!!localStorage.run);loadCfg().then(loadShow).then(tick);setInterval(()=>{if(wsOk&&Date.now()-lastFrame>7000)wsDrop();if(!wsOk)tick()},1000);wsOpen();

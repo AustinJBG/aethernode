@@ -1202,6 +1202,52 @@ static void test_two_texts_under_one_version_number() {
   if (applyIfReceived(y, &gy)) TEST_ASSERT_TRUE(gy == bigBlob(2100, 5));
 }
 
+// A version whose sender loses power halfway: the pieces stop and no member holds it any more.
+// The node used to wait for it for good, "behind" and publishing nothing, until it was restarted.
+static void test_a_version_that_stops_coming_is_given_up() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1500);
+  b.core.localChange(bigBlob(3000, 1));
+  auto pieces = [&] {
+    size_t c = 0;
+    for (const auto &fr : b.sent) c += fr.size() == kMaxFrame;
+    return c;
+  };
+  for (int i = 0; i < 5000 && pieces() < 3; i++) {
+    clock.t += 2;
+    for (Node *n : air.nodes) n->core.tick();
+  }
+  TEST_ASSERT_TRUE(pieces() >= 3 && pieces() < 14);
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &b));  // b loses power
+  run(clock, air, 4000);
+  TEST_ASSERT_TRUE(a.core.behind());  // still waiting for the rest
+  run(clock, air, 14000);
+  TEST_ASSERT_FALSE(a.core.behind());  // given up: it can publish its own changes again
+  TEST_ASSERT_FALSE(applyIfReceived(a));
+}
+
+// After a search that found nobody the wired node rests a minute before the next. Once it has
+// heard the others again that rest is over: it used to wait the minute every time from then on.
+static void test_channel_finder_after_a_rest() {
+  ChannelFinder f;
+  uint32_t t = 1000;
+  bool searched = false;
+  for (; t < 90000 && !(searched && !f.searching()); t += 100) {
+    f.step(t, true, false, 6);
+    searched = searched || f.searching();
+  }
+  TEST_ASSERT_TRUE(searched && !f.searching());  // one full round, nobody there
+  for (int i = 0; i < 50; i++, t += 100) TEST_ASSERT_EQUAL(0, f.step(t, true, true, 6));  // the others turn up on the home channel
+  uint8_t go = 0;
+  const uint32_t quiet = t;
+  for (; t < quiet + 13000 && !go; t += 100) go = f.step(t, true, false, 6);
+  TEST_ASSERT_TRUE(go != 0);  // 10 s after they go quiet, not 60
+}
+
 static void test_show_state_more_than_fits() {
   ShowState s;
   for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
@@ -1241,14 +1287,16 @@ static void test_show_state_more_than_fits() {
   TEST_ASSERT_TRUE(got.more);
   TEST_ASSERT_TRUE(got.cut);
   TEST_ASSERT_EQUAL(8, static_cast<int>(got.effects.size()));
-  // damaged: cut off anywhere, it's refused whole and the state keeps what it had
+  // damaged: cut off anywhere, it's refused whole and the state keeps what it had. (Each cut is a
+  // block of exactly that size, so in the sanitizer build a read past it stops the run; and the
+  // result is asserted: this loop used to pass with every length check removed.)
   for (size_t k = 0; k < n; k++) {
+    const std::vector<uint8_t> cutOff(b, b + k);
     ShowState d;
     d.parked = {7};
-    if (!decodeStateMore(b, k, d)) {
-      TEST_ASSERT_FALSE(d.more);
-      TEST_ASSERT_EQUAL(1, static_cast<int>(d.parked.size()));
-    }
+    TEST_ASSERT_FALSE(decodeStateMore(cutOff.data(), cutOff.size(), d));
+    TEST_ASSERT_FALSE(d.more);
+    TEST_ASSERT_EQUAL(1, static_cast<int>(d.parked.size()));
   }
   ShowState none;
   TEST_ASSERT_FALSE(decodeStateMore(b, 0, none));
@@ -1286,6 +1334,8 @@ int main() {
   RUN_TEST(test_a_password_is_only_removed_on_purpose);
   RUN_TEST(test_a_version_whose_maker_is_gone_reaches_the_leader);
   RUN_TEST(test_two_texts_under_one_version_number);
+  RUN_TEST(test_a_version_that_stops_coming_is_given_up);
+  RUN_TEST(test_channel_finder_after_a_rest);
   RUN_TEST(test_show_state_more_than_fits);
   RUN_TEST(test_fullest_hello_fits_its_frame);
   return UNITY_END();

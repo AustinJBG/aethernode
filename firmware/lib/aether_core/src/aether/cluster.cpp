@@ -629,6 +629,7 @@ void Core::handleChunk(const uint8_t *b, size_t n) {
   if (n != kChunkHead + len || rxGot_[index]) return;
   memcpy(&rx_[off], b + kChunkHead, len);
   rxGot_[index] = true;
+  rxLastMs_ = clock_.millis();
   if (++rxHave_ < rxCount_) return;
   received_ = true;
   receivedVersion_ = v;
@@ -648,6 +649,16 @@ void Core::tick() {
                                 [&](const Member &m) { return now - m.lastSeenMs > kMemberTimeoutMs; }),
                  members_.end());
   elect(now);
+  if (rxCount_ && now - rxLastMs_ >= kCollectMs) {
+    bool held = false;
+    for (const Member &m : members_) held = held || m.version == rxVersion_;
+    if (!held) {
+      std::string().swap(rx_);
+      std::vector<bool>().swap(rxGot_);
+      rxCount_ = rxHave_ = 0;
+      rxVersion_ = Version();
+    }
+  }
   if (!lastHelloMs_ || now - lastHelloMs_ >= kHelloMs) {
     lastHelloMs_ = now ? now : 1;
     sendHello();

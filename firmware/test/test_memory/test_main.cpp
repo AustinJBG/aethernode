@@ -2,6 +2,8 @@
 // 256-entry tables from coming back: they took 45 KB on a chip with under 40 KB free.
 #include <unity.h>
 
+#include <cstdlib>
+
 #include <string>
 
 #include "aether/brmesh_driver.h"
@@ -92,10 +94,17 @@ static void test_size_budgets() {
 // The sanitizer build (native-asan) really is one. If its flags ever stopped reaching the
 // compiler, CI would stay green while checking nothing.
 static void test_sanitizer_build_is_sanitized() {
-#if defined(AETHER_SANITIZED) && !defined(__SANITIZE_ADDRESS__)
-  TEST_FAIL_MESSAGE("native-asan was built without AddressSanitizer");
+#if defined(__SANITIZE_ADDRESS__)
+  TEST_ASSERT_TRUE(true);
 #else
-  TEST_ASSERT_TRUE(true);  // sanitized, or the plain build (nothing to check there)
+  // The plain build passes. CI sets AETHER_EXPECT_ASAN=1 when it runs the sanitizer build, from
+  // outside the build's flags: if those stop applying as a whole, the flag that says "this should
+  // be sanitized" is not lost with them.
+  const char *want = getenv("AETHER_EXPECT_ASAN");
+#if defined(AETHER_SANITIZED)
+  TEST_FAIL_MESSAGE("native-asan was built without AddressSanitizer");
+#endif
+  if (want && want[0] == '1') TEST_FAIL_MESSAGE("this run was to be checked for memory errors, and was built without AddressSanitizer");
 #endif
 }
 
@@ -108,6 +117,10 @@ static void test_room_for_tls() {
   TEST_ASSERT_TRUE(roomForTls(46080, 17408, 0));       // inside the task, its stack already taken
   TEST_ASSERT_FALSE(roomForTls(46079, 17408, 0));
   TEST_ASSERT_FALSE(roomForTls(46080 + 10239, 17408, 10240));
+  // enough in all and a block big enough for the handshake, but not once the task's stack has
+  // been cut out of that block
+  TEST_ASSERT_FALSE(roomForTls(60000, 20000, 10240));
+  TEST_ASSERT_TRUE(roomForTls(60000, 17408 + 10240, 10240));
 }
 
 int main() {

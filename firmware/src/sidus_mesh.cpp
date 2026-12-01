@@ -298,14 +298,7 @@ void noteSent(const NodeConfig &cfg, uint16_t addr) {
   if (changed) saveSent();
 }
 
-uint32_t fingerprint(const NodeConfig &cfg) {
-  if (!cfg.hasSidusKeys) return 0;
-  uint32_t h = 2166136261u;
-  for (uint8_t b : cfg.sidusNetKey) h = (h ^ b) * 16777619u;
-  h = (h ^ (cfg.sidusAddr & 0xFF)) * 16777619u;
-  h = (h ^ (cfg.sidusAddr >> 8)) * 16777619u;
-  return h | 1;
-}
+uint32_t fingerprint(const NodeConfig &cfg) { return sidusFingerprint(cfg.hasSidusKeys, cfg.sidusNetKey, cfg.sidusAddr); }
 
 void saveFp(uint32_t fp) {
   Preferences p;
@@ -1442,10 +1435,12 @@ void setKeys(const NodeConfig &cfg) {
   if (g_net.have) derive();
   if (!g_adv) return;  // not started (what this board last sent with isn't read yet)
   const uint32_t fp = fingerprint(cfg);
-  if (!g_fpKnown) saveFp(fp);  // a node from before 0.19.18: what it has been sending with is its own
-  else if (fp == g_fp) g_spent = false;
-  else if (!fp) saveFp(0), g_spent = false;  // the keys are gone
-  else g_spent = true;  // keys or an address from elsewhere: main.cpp takes a fresh address
+  switch (sidusAddrState(g_fpKnown, g_fp, fp)) {
+    case SidusAddr::RecordAsOwn: saveFp(fp); break;
+    case SidusAddr::Own: g_spent = false; break;
+    case SidusAddr::Forget: saveFp(0), g_spent = false; break;
+    case SidusAddr::Move: g_spent = true; break;  // main.cpp takes a fresh address
+  }
   if (fp && !g_spent) noteSent(cfg, cfg.sidusAddr);
 }
 

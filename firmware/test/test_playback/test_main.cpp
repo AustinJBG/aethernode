@@ -732,6 +732,15 @@ static void test_clear_makes_no_light_states() {
   TEST_ASSERT_TRUE(r.pb.lightStates() <= 4);  // two lights, a look state and at most a programmer state each
 }
 
+// A member names the leader's effects from a number in the leader's frame. One from a later
+// firmware with more effects must not read past the table of names.
+static void test_effect_name_of_an_unknown_effect() {
+  TEST_ASSERT_EQUAL_STRING("chase", effectName(EffectType::Chase));
+  TEST_ASSERT_EQUAL_STRING("strobe", effectName(EffectType::Strobe));
+  TEST_ASSERT_EQUAL_STRING("effect", effectName(static_cast<EffectType>(5)));
+  TEST_ASSERT_EQUAL_STRING("effect", effectName(static_cast<EffectType>(255)));
+}
+
 // The text of a document is asked for in one piece, where the answer can be "no". Written into a
 // string that grows by doubling, a failed growth stopped the node.
 static void test_json_text_needs_one_block_or_gives_nothing() {
@@ -779,5 +788,6 @@ int main(int, char **) {
   RUN_TEST(test_stale_show_is_not_taken);
   RUN_TEST(test_clear_makes_no_light_states);
   RUN_TEST(test_json_text_needs_one_block_or_gives_nothing);
+  RUN_TEST(test_effect_name_of_an_unknown_effect);
   return UNITY_END();
 }

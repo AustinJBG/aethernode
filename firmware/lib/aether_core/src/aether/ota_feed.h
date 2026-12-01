@@ -73,7 +73,8 @@ bool parseHex(const std::string &s, uint8_t *out, size_t n);
 constexpr size_t kTlsHeap = 45 * 1024;
 constexpr size_t kTlsBlock = 17 * 1024;
 inline bool roomForTls(size_t freeHeap, size_t largestBlock, size_t taskStack) {
-  return freeHeap >= kTlsHeap + taskStack && largestBlock >= kTlsBlock;
+  // (the task's stack may be cut from the largest block, the one the handshake needs)
+  return freeHeap >= kTlsHeap + taskStack && largestBlock >= kTlsBlock + taskStack;
 }
 
 }  // namespace ota_feed

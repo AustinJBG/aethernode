@@ -84,7 +84,7 @@ class GatedServer : public WebServer {
           return serveHeld(now);
         }
         if (g != web_guard::Gate::Parse) {
-          if (now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
+          if (web_guard::gateAct(g, now - firstData_) == web_guard::Act::Wait) return;  // the rest is on its way
           // Its sender has gone, or is sending a byte at a time: dropped, not waited for. (A
           // header still incomplete used to be handed to the server at this point, which then
           // waited on it.)
@@ -118,7 +118,7 @@ class GatedServer : public WebServer {
     const web_guard::Gate g = web_guard::heldGate(h, held_.size(), status);
     if (g == web_guard::Gate::Refuse) return refuse(status, 0);
     if (g != web_guard::Gate::Parse) {
-      if (now - firstData_ >= web_guard::kRequestMs || !_currentClient.connected()) close();
+      if (web_guard::gateAct(g, now - firstData_) == web_guard::Act::Close || !_currentClient.connected()) close();
       return;
     }
     static const struct {
@@ -472,6 +472,7 @@ int pathLight() {
 
 void showChanged() {
   if (!++*g_ctx.showVersion) *g_ctx.showVersion = 1;
+  g_ctx.showStore->acceptLoss();  // a show made here replaces one this firmware couldn't read
   g_ctx.showStore->markDirty(millis());
   cluster_link::checkNow();
 }
@@ -522,7 +523,7 @@ void buildStatus(JsonDocument &d) {
     else if (g_ctx.store->saveFailures())
       s = "Settings are not being saved (tried " + std::to_string(g_ctx.store->saveFailures()) + " times). A restart would lose the latest changes.";
     if (g_ctx.showStore->unreadable())
-      s += std::string(s.empty() ? "" : " ") + "The stored show couldn't be read (" + g_ctx.showStore->loadError() + "): it is kept as /show.bad and the node started with an empty show.";
+      s += std::string(s.empty() ? "" : " ") + "The stored show couldn't be read by this firmware (" + g_ctx.showStore->loadError() + "). It is kept; the node started with an empty show. Install the firmware that wrote it, restore a backup, or record a look to start a new show (the old one is then moved aside).";
     else if (g_ctx.showStore->saveFailures())
       s += std::string(s.empty() ? "" : " ") + "The show is not being saved (tried " + std::to_string(g_ctx.showStore->saveFailures()) + " times). A restart would lose the latest changes.";
     if (!s.empty()) d["storage"] = s;
@@ -889,6 +890,7 @@ void handlePairing() {
   if (!adminOnly()) return;
   Params p;
   if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
+  g_ctx.store->acceptLoss();  // lights paired now are new settings, to be kept
   g_ctx.setPairingMode(p.num("on", 0) != 0);
   sendOk();
 }
@@ -960,6 +962,7 @@ void handleNewToken() {
   char t[17];
   snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
   g_ctx.cfg->apiToken = t;
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(*g_ctx.cfg);
   JsonDocument d;
   d["token"] = g_ctx.cfg->apiToken;
@@ -1284,6 +1287,7 @@ void handleClusterCreate() {
   c.clusterChannel = cluster_link::wifiChannel();
   g_ctx.configChanged();
   cluster_link::created();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(c);
   sendOk();
 }
@@ -1336,6 +1340,7 @@ void handleClusterJoin() {
   *g_ctx.cfg = next;
   g_ctx.configChanged();
   cluster_link::joined();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
   if (restart) g_restartAt = millis() + 1500;
   sendOk(restart);
@@ -1351,6 +1356,7 @@ void handleWifiTry() {
   NodeConfig next = *g_ctx.cfg;
   if (!wifi_trial::start(next, p.str("ssid"), p.str("pass"), err)) return sendError(400, err);
   *g_ctx.cfg = next;
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
   g_restartAt = millis() + 1500;
@@ -1363,6 +1369,7 @@ void handleClusterLeave() {
   c.clusterName.clear();
   memset(c.clusterKey, 0, 16);
   g_ctx.configChanged();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(c);
   sendOk();
 }
@@ -1734,6 +1741,7 @@ void handleRestore() {
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;
   g_ctx.store->acceptLoss();
+  g_ctx.showStore->acceptLoss();
   const bool savedCfg = g_ctx.store->saveNow(cfg), savedShow = g_ctx.showStore->saveNow(show);
   if (!savedCfg || !savedShow)
     return sendError(507, std::string("restored, but the ") + (savedCfg ? "show" : "settings") +
@@ -1770,6 +1778,10 @@ void handleGetShow() {
 void handlePostShow() {
   if (!adminOnly()) return;
   const bool hasBase = g_server.hasArg("base");
+  // A browser page that names no revision is a page loaded under firmware from before 0.19.19,
+  // still open: its copy of the show is as old as it is. (Scripts and Companion send no Origin.)
+  if (!hasBase && g_server.header("Origin").length())
+    return sendError(409, "this page was loaded before the node was updated: reload it");
   if (hasBase && showAtLeader())
     return sendError(409, "the cluster's leader is still making the last change to the show: try again in a moment");
   // A member holds a newer version of the show than this node: what this page loaded is not the

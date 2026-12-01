@@ -281,25 +281,55 @@ void test_refresh_never_passes_a_value_not_yet_sent() {
   TEST_ASSERT_EQUAL(1, r.drv.refreshes());
 }
 
-// Refreshes still give way to new values when they aren't overdue: three slots in four stay theirs
+// Refreshes still give way to new values: one sending slot in four at most, however many are
+// overdue. (Twelve lights settle here, so 24 refreshes are wanted and the slots can't take them
+// all: with four lights the old version of this test passed with the limit removed.)
 void test_refresh_takes_one_slot_in_four_at_most() {
   Rig r;
   r.drv.tunables().refresh1Ms = 1;
   r.drv.tunables().refresh2Ms = 1;
-  for (uint8_t id = 10; id <= 13; id++) r.drv.send(id, LightCommand::on(50), false);
-  r.run(600);  // all four sent and (nothing else waiting) refreshed twice
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(50), false);
+  r.run(2400);  // all twelve sent and (nothing else waiting) refreshed twice
+  TEST_ASSERT_EQUAL(24, r.drv.refreshes());
   const uint32_t before = r.drv.refreshes();
   const size_t startsBefore = r.adv.started.size();
-  // now light 1 changes without a pause while the four settle again
-  for (uint8_t id = 10; id <= 13; id++) r.drv.send(id, LightCommand::on(60), false);
+  // now light 1 changes without a pause while the twelve settle again
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(60), false);
   for (int t = 0; t < 2400; t += 10) {
     r.drv.send(1, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 120)), false);
     r.run(10);
   }
   const uint32_t refreshed = r.drv.refreshes() - before;
   const size_t starts = r.adv.started.size() - startsBefore;
-  TEST_ASSERT_TRUE(refreshed >= 4);            // the settled lights do get refreshed
-  TEST_ASSERT_TRUE(refreshed * 4 <= starts);   // in no more than a quarter of the slots
+  TEST_ASSERT_TRUE(refreshed >= 4);           // the settled lights do get refreshed
+  TEST_ASSERT_TRUE(refreshed * 4 <= starts);  // in no more than a quarter of the slots
+  TEST_ASSERT_TRUE(refreshed < 24);           // (more were wanted than the limit lets through)
+}
+
+// A late refresh also waits for lights that have been sent before but not since it came due: a
+// second value on its way to twelve lights isn't held up by another light's repeat.
+void test_refresh_waits_for_values_sent_before_but_not_since() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 1;
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(50), false);
+  r.drv.send(2, LightCommand::on(50), false);
+  r.run(1700);  // thirteen lights sent and refreshed once: all settled
+  const uint32_t base = r.drv.refreshes();
+  TEST_ASSERT_EQUAL(13, base);
+  r.drv.send(1, LightCommand::on(100), false);  // light 1: sent first, its refresh due at once
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(60), false);  // then a second value for the twelve
+  for (int t = 0; t < 730; t += 10) {  // light 2 keeps changing all the while
+    r.drv.send(2, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 100)), false);
+    r.run(10);
+  }
+  // the twelfth has only just gone out: nothing was refreshed ahead of the twelve, though light
+  // 1's refresh (and the first of theirs) has been more than 300 ms overdue for a while
+  TEST_ASSERT_EQUAL(base, r.drv.refreshes());
+  for (int t = 730; t < 930; t += 10) {
+    r.drv.send(2, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 100)), false);
+    r.run(10);
+  }
+  TEST_ASSERT_EQUAL(base + 1, r.drv.refreshes());  // and now one is
 }
 
 int main(int, char **) {
@@ -321,5 +351,6 @@ int main(int, char **) {
   RUN_TEST(test_refresh_goes_out_while_another_light_keeps_changing);
   RUN_TEST(test_refresh_never_passes_a_value_not_yet_sent);
   RUN_TEST(test_refresh_takes_one_slot_in_four_at_most);
+  RUN_TEST(test_refresh_waits_for_values_sent_before_but_not_since);
   return UNITY_END();
 }

@@ -101,9 +101,11 @@ void Net::startAp() {
   WiFi.softAP(apSsid_.c_str(), cl ? clusterApPass(now).c_str() : now.apPass.c_str(), cl ? now.clusterChannel : 1);
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
-  if (wifiTried_) {
+  if (wifiTried_ && WiFi.status() != WL_CONNECTED) {
     // Looking for a missing network all the time makes the access point hop channels: from here
-    // the Wi-Fi is tried now and then instead (net_policy.h)
+    // the Wi-Fi is tried now and then instead (net_policy.h). (Only when the Wi-Fi is away: an
+    // access point started by hand with BOOT used to take the node off a working Wi-Fi too, and
+    // it never looked for it again until it was restarted.)
     WiFi.setAutoReconnect(false);
     WiFi.disconnect();
   }
@@ -145,7 +147,7 @@ void Net::loop() {
 #endif
 
   // The Wi-Fi came back, or went away (net_policy.h)
-  if (wifiTried_ && !cfg_.forceAp && !manualAp_) {
+  if (wifiTried_ && !cfg_.forceAp) {  // (also beside an access point started by hand: that one just isn't closed)
     net_policy::WifiFallback::In in;
     in.nowMs = now;
     in.wired = ethUp;  // on the cable: no access point, and the Wi-Fi is only tried now and then
@@ -163,7 +165,7 @@ void Net::loop() {
         startAp();
         break;
       case Do::StopAp:
-        if (!ethUp) stopAp();  // (on the cable the access point is handled above)
+        if (!ethUp && !manualAp_) stopAp();  // (on the cable the access point is handled above; one started by hand stays)
         break;
       case Do::TryKnown:
         if (haveKnown_) {

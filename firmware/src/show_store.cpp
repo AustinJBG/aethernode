@@ -44,17 +44,24 @@ bool ShowStore::load(Show &show) {
     return true;
   }
   if (readFile(kPath, show, err)) return true;
-  // Unreadable: kept for whoever can read it (an older or newer firmware, or by hand) instead of
-  // being saved over at the next edit
+  // Unreadable: left where it is for the firmware that wrote it, and not saved over until a
+  // show is chosen on purpose (acceptLoss)
   unreadable_ = true;
   loadError_ = err;
-  LittleFS.remove(kBad);
-  LittleFS.rename(kPath, kBad);
-  Serial.printf("WARN the stored show can't be read (%s): kept as %s, starting with an empty show\n", err.c_str(), kBad);
+  Serial.printf("WARN the stored show can't be read (%s): kept, starting with an empty show\n", err.c_str());
   return false;
 }
 
+void ShowStore::acceptLoss() {
+  if (!unreadable_) return;
+  unreadable_ = false;
+  if (!mounted_) return;
+  LittleFS.remove(kBad);
+  LittleFS.rename(kPath, kBad);
+}
+
 bool ShowStore::saveNow(const Show &show) {
+  if (unreadable_) return false;  // not over a show another firmware can still read
   if (!mounted_) {
     t_.failed(millis());  // counted, so the Storage line says the show isn't being saved
     return false;

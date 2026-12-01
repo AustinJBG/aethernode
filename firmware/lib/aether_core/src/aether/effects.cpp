@@ -20,7 +20,12 @@ uint8_t scale(uint8_t v, float k) { return static_cast<uint8_t>(std::lround(v * 
 
 }  // namespace
 
-const char *effectName(EffectType t) { return kNames[static_cast<int>(t)]; }
+const char *effectName(EffectType t) {
+  // (a member shows the leader's effects by the number the leader sent: one from a later
+  // firmware with more effects must not index past the table)
+  const unsigned i = static_cast<unsigned>(t);
+  return i < 5 ? kNames[i] : "effect";
+}
 
 bool parseEffect(const std::string &s, EffectType &t) {
   for (int i = 0; i < 5; i++)

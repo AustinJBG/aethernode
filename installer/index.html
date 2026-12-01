@@ -104,8 +104,10 @@
     <p>No USB needed, and it keeps everything on the node. Download the update file for its board,
       then on the node's page go to <b>Setup &gt; Firmware</b>, choose the file and tap
       <b>Update</b> (or <b>Update all nodes</b>). From a terminal:</p>
-    <p><code>curl -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
-    <p class="muted">Add <code>-u admin:&lt;password&gt;</code> once the node has an admin password.</p>
+    <p><code>curl -u admin:&lt;admin-password&gt; -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
+    <p class="muted">The node needs an admin password for this. With none set it only takes
+      firmware over its own access point (<code>http://192.168.4.1/api/update</code>, no
+      <code>-u</code>).</p>
     <p class="files">Files for <b id="fboard">ESP32 DevKit</b>:
       <a id="fota" href="firmware/esp32dev/aethernode-esp32dev-ota.bin" download>Wi-Fi update file</a> ·
       <a id="ffull" href="firmware/esp32dev/aethernode-esp32dev.bin" download>full USB image</a>

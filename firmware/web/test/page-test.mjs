@@ -76,7 +76,9 @@ g.location = { hostname: 'node.test', reload() {} };
 g.addEventListener = () => {};
 g.getComputedStyle = () => ({ getPropertyValue: () => '#123456' });
 g.innerWidth = 1200;
-g.setInterval = () => 0;                                        // the page's timers are driven by hand below
+const timers = [];
+g.setInterval = (fn, ms) => timers.push([fn, ms]);              // the page's timers are kept, and run by hand below
+g.clearInterval = () => {};
 g.setTimeout = (f, ms) => real.setTimeout(f, Math.min(ms || 0, 5));  // and its waits are short
 g.WebSocket = class { close() {} };
 g.XMLHttpRequest = class {};
@@ -116,9 +118,13 @@ g.fetch = async (u, o = {}) => {
     if (node.viaLeader) {
       // The leader records it and can't answer; the new show reaches this node a moment later.
       // `taken`: another page's look got that number first, so the leader recorded nothing.
+      node.lastRecord = b;
       real.setTimeout(() => {
-        if (node.taken || !node.show.scenes.some(x => x.id == b.id)) node.show.scenes.push({ id: b.id, name: node.taken || b.name, fade: b.fade, lights: [] });
+        if (node.taken) node.show.scenes.push({ id: b.id, name: node.taken, fade: 1, lights: [[1, 1, 1, 1, 1, 1]] });
         node.taken = null;
+        const at = node.show.scenes.find(x => x.id == b.id);
+        if (!at) node.show.scenes.push({ id: b.id, name: b.name, fade: b.fade, lights: [] });
+        else if (!b.new) Object.assign(at, { name: b.name, fade: b.fade, lights: [] });  // as the leader does: without "new" a look with that number is replaced
         node.rev++;
       }, 8);
       return res(200, { ok: true, via: 'leader' });
@@ -251,6 +257,8 @@ run('record()');
 await wait(1800);
 check('a number another page took is not reported as recorded',
   notes().includes('Recorded look 8') && node.show.scenes.find(x => x.id == 7).name == 'Somebody else', notes());
+check("and that page's look is left as it was (the record is sent as a new look)",
+  node.lastRecord.new == 1 && node.show.scenes.find(x => x.id == 7).lights.length == 1);
 clearNotes();
 run('recordCue()');
 await wait(900);
@@ -258,7 +266,12 @@ check('records a cue from a member', notes().includes('Recorded cue'), notes());
 
 // -- the node goes away
 node.down = true;
-run('lastFrame=Date.now()-8000;wsOk=true;ws={close(){}};wsDrop();tick()');
+// (the live connection is open and has said nothing for 8 s: the page's own once-a-second timer
+// has to notice, drop it and ask the node directly)
+run('lastFrame=Date.now()-8000;wsOk=true;ws={close(){}}');
+const watch = timers.filter(t => t[1] == 1000 && String(t[0]).includes('wsDrop'));
+check('the page has its once-a-second watch on the live connection', watch.length == 1);
+watch.forEach(t => t[0]());
 await wait(30);
 check('says so when the node has gone', run('lost') === true && els.lostBar.hidden === false, String(els.lostBar.textContent));
 node.down = false;

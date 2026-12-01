@@ -239,6 +239,30 @@ class AirHandoff {
 constexpr uint32_t kSidusSeqLimit = 0x1000000;
 inline bool sidusSeqSpent(uint32_t next) { return next >= kSidusSeqLimit - 256; }
 
+// The mark a board keeps of what its sequence count belongs to: the network key and its own
+// address. 0 with no keys.
+inline uint32_t sidusFingerprint(bool haveKeys, const uint8_t netKey[16], uint16_t addr) {
+  if (!haveKeys) return 0;
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < 16; i++) h = (h ^ netKey[i]) * 16777619u;
+  h = (h ^ (addr & 0xFF)) * 16777619u;
+  h = (h ^ (addr >> 8)) * 16777619u;
+  return h | 1;
+}
+// What a board does about its sender address when its keys are set: `known`/`stored`, the mark it
+// kept; `now`, the mark of the settings it has been given.
+enum class SidusAddr : uint8_t {
+  Own,          // the same keys and address as before: the count carries on
+  RecordAsOwn,  // no mark yet (a board from before 0.19.18, or its first start): these are its own
+  Forget,       // the keys are gone
+  Move,         // keys or an address from elsewhere (a backup, the cluster): it takes a fresh address
+};
+inline SidusAddr sidusAddrState(bool known, uint32_t stored, uint32_t now) {
+  if (!known) return SidusAddr::RecordAsOwn;
+  if (now == stored) return SidusAddr::Own;
+  return now ? SidusAddr::Move : SidusAddr::Forget;
+}
+
 // The sender addresses (1-255) one board has sent from with one network key. Kept on the board
 // itself, beside its sequence count, as well as in the settings' list (NodeConfig::sidusUsed):
 // restoring a backup replaces the settings, and with them that list, so a node could be sent back

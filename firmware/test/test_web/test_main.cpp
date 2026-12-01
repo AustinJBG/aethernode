@@ -263,6 +263,21 @@ static void test_a_request_that_arrives_in_pieces() {
   TEST_ASSERT_FALSE(m.json);
 }
 
+// A request that hasn't all arrived waits, then is closed: it is never handed to the server (which
+// would wait on it with the lights stopped). 0.19.12 still handed over a header that was
+// incomplete after 2 s.
+static void test_what_the_gate_leads_to() {
+  TEST_ASSERT_TRUE(gateAct(Gate::Parse, 0) == Act::Serve);
+  TEST_ASSERT_TRUE(gateAct(Gate::Parse, 999999) == Act::Serve);
+  TEST_ASSERT_TRUE(gateAct(Gate::Refuse, 0) == Act::Refuse);
+  for (Gate g : {Gate::WaitHead, Gate::WaitBody}) {
+    TEST_ASSERT_TRUE(gateAct(g, 0) == Act::Wait);
+    TEST_ASSERT_TRUE(gateAct(g, kRequestMs - 1) == Act::Wait);
+    TEST_ASSERT_TRUE(gateAct(g, kRequestMs) == Act::Close);
+    TEST_ASSERT_TRUE(gateAct(g, 600000) == Act::Close);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ws_silent_or_partial_is_not_ready);
@@ -278,5 +293,6 @@ int main() {
   RUN_TEST(test_gate_refuses_what_it_cannot_judge);
   RUN_TEST(test_head_is_read);
   RUN_TEST(test_a_request_that_arrives_in_pieces);
+  RUN_TEST(test_what_the_gate_leads_to);
   return UNITY_END();
 }

@@ -77,6 +77,16 @@ enum class Gate {
 // `n`: how many bytes the head was read from (at most kPeek); `available`: how many are waiting in all
 Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, int &status, size_t window = kWindow);
 
+// What web.cpp does with the gate's answer, `elapsedMs` after the request's first bytes: serve
+// it, answer a refusal, wait for the rest, or (after kRequestMs) close without a word. A request
+// that hasn't all arrived is never served.
+enum class Act : uint8_t { Serve, Refuse, Wait, Close };
+inline Act gateAct(Gate g, uint32_t elapsedMs) {
+  if (g == Gate::Parse) return Act::Serve;
+  if (g == Gate::Refuse) return Act::Refuse;
+  return elapsedMs < kRequestMs ? Act::Wait : Act::Close;
+}
+
 // A request whose header came in more than one packet (a controller that writes it a line at a
 // time) can't be judged from the first packet. web.cpp takes what arrives off the socket and asks
 // this until it is whole, then serves it itself: the server's own parser never sees it. Small

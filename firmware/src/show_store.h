@@ -11,9 +11,14 @@ class ShowStore {
  public:
   bool begin();  // mounts the filesystem (formats it on first use)
   bool load(Show &show);
-  // The stored show couldn't be read at this boot. It's kept as /show.bad and the node starts
-  // with an empty one (which a cluster node must not publish: see main.cpp).
+  // The stored show couldn't be read at this boot. The node starts with an empty one (which a
+  // cluster node must not publish: see main.cpp), and the file stays where it is, so the firmware
+  // that wrote it finds it again: nothing is saved over it until acceptLoss(). (It used to be
+  // moved to /show.bad at once, where nothing could read it, that firmware included.)
   bool unreadable() const { return unreadable_; }
+  // A show was chosen on purpose (an edit, a restore, the cluster's): the unreadable one is
+  // moved aside as /show.bad and saving starts again
+  void acceptLoss();
   // The filesystem didn't mount: it was formatted at this boot (so whatever show was there is
   // gone), or it isn't there at all. Like an unreadable show, a cluster node must not publish the
   // empty show it starts with: it takes the cluster's back. (A new board is formatted too; it

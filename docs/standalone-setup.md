@@ -201,7 +201,9 @@ Aputure keys are kept in the node's settings and backups: restore a backup onto 
 it runs the same lights. (An Aputure light ignores a sender whose message count goes backwards, so
 the spare gives itself a new sender address when it starts, and so does a node that joins a
 cluster. The cluster keeps a list of every address used, so none is used twice. You don't set
-anything; the address is on the status page, under `aputure`.)
+anything; the address is on the status page, under `aputure`. The one case the node can't see for
+itself: a spare that was restored, or a node that joined, on firmware before 0.19.18 and was
+updated afterwards. Type `aputure newaddr` on its USB console once.)
 
 ## 4. Run a show from the node (no console)
 
@@ -332,8 +334,10 @@ Looks and cues are stored on the board and survive a restart.
   that this firmware can't read (after going back to older firmware, say) are kept, not replaced:
   the node runs on defaults with its own access point until you install the firmware that wrote
   them, restore a backup, or save new settings (the unreadable ones are then kept aside). A show
-  that can't be read is kept on the node as `/show.bad` and the node starts with an empty show; in
-  a cluster it takes the cluster's show back instead of sending its empty one out. The same line
+  that can't be read is treated the same way: it stays where it is and the node starts with an
+  empty show, until you install the firmware that wrote it or start a new show (record a look,
+  restore a backup). In a cluster the node takes the cluster's show instead of sending its empty
+  one out. Either way the unreadable show is then moved aside as `/show.bad`. The same line
   says so if settings or the show can't be saved (storage full or failing): the node tries again
   after 30 seconds, then every 5 minutes.
 - **Names** of looks, cues, cue lists and schedule events hold up to 32 bytes: a longer one is cut
@@ -536,7 +540,7 @@ network you don't trust, turn it off.
 | Do this | What happens |
 | --- | --- |
 | Press | Pairing mode on or off |
-| Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now |
+| Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now. It stays up until the node is restarted; the node stays on the Wi-Fi too, or goes on looking for it |
 | Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. Lights and the mesh key are kept |
 
 Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loader instead.

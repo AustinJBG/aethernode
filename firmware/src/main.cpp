@@ -159,6 +159,9 @@ static void loadSettings() {
       // Defaults for this run only. The stored settings stay as they are until someone chooses
       // new ones (SettingsStore::acceptLoss): another firmware version may well read them.
       g_cfg.forceAp = true;
+      // (its own access-point password for this run, printed below: with no admin password the
+      // access point unlocks everything, and the default one is the word every old node shared)
+      g_cfg.apPass = access::randomApPass(hwRandom);
       g_log.write("WARN stored settings are unreadable: running on defaults with the access point, and keeping them\n");
     } else {
       save = true;
@@ -546,8 +549,11 @@ void setup() {
                  (unsigned long)(wifi_trial::kTryMs / 1000));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
-  g_log.printf("Access point password: %s%s\n", g_cfg.apPass.c_str(),
-               g_cfg.apPass == access::kOldDefaultApPass ? " (the old shared default: change it on the Setup page)" : "");
+  if (!g_cfg.clusterName.empty())  // a member's access point is the cluster's, with the cluster's password
+    g_log.printf("Access point: %s, password: %s\n", Net::clusterApSsid(g_cfg).c_str(), Net::clusterApPass(g_cfg).c_str());
+  else
+    g_log.printf("Access point password: %s%s\n", g_cfg.apPass.c_str(),
+                 g_cfg.apPass == access::kOldDefaultApPass ? " (the old shared default: change it on the Setup page)" : "");
   const bool imported = ok && importTestLight();
   configChanged();
   g_store.markClean();  // loading isn't a change
@@ -559,7 +565,7 @@ void setup() {
   if (g_showStore.load(g_show))
     g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)cueCount(g_show));
   else if (g_showStore.unreadable())
-    g_log.printf("WARN the stored show is unreadable (%s): it's kept as /show.bad and this node starts with an empty one\n",
+    g_log.printf("WARN the stored show is unreadable (%s): it's kept where it is and this node starts with an empty one\n",
                  g_showStore.loadError().c_str());
   if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
     g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
@@ -631,6 +637,7 @@ void setup() {
   ch.applied = [](bool inputs) {
     configChanged();
     g_store.saveNow(g_cfg);
+    g_showStore.acceptLoss();  // the cluster's show replaces one this firmware couldn't read
     g_showStore.markDirty(millis());  // so a save that fails here is tried again
     g_showStore.saveNow(g_show);
     if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
@@ -851,7 +858,10 @@ void loop() {
   static uint32_t lastAddrCheck = 0;
   if (now - lastAddrCheck >= 1000) {
     lastAddrCheck = now;
-    if (!sidus_mesh::busy() && strcmp(cluster_link::role(), "starting") != 0) {
+    // (not while a newer version of the cluster's settings is still on its way either: the list
+    // of used addresses in it is the one to choose against)
+    const bool waitForCluster = !g_cfg.clusterName.empty() && cluster_link::core().behind();
+    if (!sidus_mesh::busy() && strcmp(cluster_link::role(), "starting") != 0 && !waitForCluster) {
       const char *why = g_sidusMoveWhy;
       g_sidusMoveWhy = nullptr;
       if (!why && sidus_mesh::addressSpent())

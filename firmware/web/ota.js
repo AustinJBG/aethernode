@@ -23,12 +23,14 @@ function render(j){ota=j;const L=j.latest,S={'up-to-date':['ok','up to date'],av
  $('otaNotes').innerHTML=L&&j.newer&&L.notes.length?'<ul class="small" style="margin:8px 0 0 18px;padding:0">'+L.notes.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul>':'';
  $('otaInst').style.display=j.newer&&!busy?'':'none';$('otaAll').style.display=j.newer&&!busy&&leads()&&st.cluster.members.length?'':'none';
  if(!busy){if(j.error)msg(j.error,true);bar(j.state=='downloading'?j.done/j.total:null)}
- flag.style.display=j.newer?'':'none';flag.textContent='v'+(L?L.version.split(' ')[0]:'')+' is out';
+ flag.style.display=j.newer||lead?'':'none';flag.textContent=j.newer?'v'+(L?L.version.split(' ')[0]:'')+' is out':lead;
  if(cfg&&document.activeElement!=$('otaFeed'))$('otaFeed').value=cfg.otaFeed||'';if(cfg)$('otaAuto').checked=!!cfg.otaAutoCheck}
 async function load(base=''){const r=await fetch(base+'/api/ota',{cache:'no-store'});return r.json()}
+let lead='';  // what the leader says is out (a member does not ask the feed: the leader does, for the cluster)
 async function refresh(){try{render(await load())}catch(e){}
- // A member does not ask the feed (the leader does, for the cluster): its notice comes from the leader
- try{const c=st&&st.cluster;if(c&&c.up&&c.role=='member'&&c.leaderIp&&!(ota&&ota.newer)){const j=await load('http://'+c.leaderIp);if(j.newer&&j.latest){flag.style.display='';flag.textContent='v'+j.latest.version.split(' ')[0]+' is out'}}}catch(e){}}
+ try{const c=st&&st.cluster;if(c&&c.up&&c.role=='member'&&c.leaderIp){const j=await load('http://'+c.leaderIp);lead=j.newer&&j.latest?'v'+j.latest.version.split(' ')[0]+' is out':''}else lead='';if(ota)render(ota)}catch(e){}}
+// (the first look at the leader has to wait for the first status, which says who leads)
+const firstStatus=setInterval(()=>{if(st){clearInterval(firstStatus);refresh()}},1000);
 // (sent as JSON: a node only takes a change from another node's page when it couldn't have been a form on someone else's)
 async function post(base,path){const r=await fetch(base+path,{method:'POST',headers:Object.assign({'Content-Type':'application/json'},fwAuth?{Authorization:fwAuth}:{}),body:'{}'});let j={};try{j=await r.json()}catch(e){}return{status:r.status,j}}
 // Asks a node to install, follows its download; '' when it's restarting into the new one, 'same' if it already runs it, else what went wrong

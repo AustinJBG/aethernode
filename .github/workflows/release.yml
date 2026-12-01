@@ -56,7 +56,7 @@ jobs:
 
       - name: Native tests, checked for memory errors
         working-directory: firmware
-        run: pio test -e native-asan
+        run: AETHER_EXPECT_ASAN=1 pio test -e native-asan
 
       # A page whose script doesn't parse would leave every updated node with no control UI
       - uses: actions/setup-node@v4

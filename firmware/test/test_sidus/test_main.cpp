@@ -947,6 +947,30 @@ static void test_a_restore_keeps_the_used_addresses() {
   TEST_ASSERT_FALSE(sent.has(2));
 }
 
+// When a board must move to a fresh sender address: every way its keys can turn up
+static void test_when_a_board_moves_address() {
+  uint8_t mine[16] = {1, 2, 3}, theirs[16] = {9, 9, 9};
+  const uint32_t none = sidusFingerprint(false, mine, 1), own = sidusFingerprint(true, mine, 1);
+  TEST_ASSERT_EQUAL_UINT32(0, none);
+  TEST_ASSERT_TRUE(own != 0);
+  TEST_ASSERT_TRUE(own != sidusFingerprint(true, mine, 2));     // another address
+  TEST_ASSERT_TRUE(own != sidusFingerprint(true, mine, 257));   // (both bytes of it)
+  TEST_ASSERT_TRUE(own != sidusFingerprint(true, theirs, 1));   // another network
+  // the first start of 0.19.18 or later, with keys or without: what it has is its own
+  TEST_ASSERT_TRUE(sidusAddrState(false, 0, own) == SidusAddr::RecordAsOwn);
+  TEST_ASSERT_TRUE(sidusAddrState(false, 0, none) == SidusAddr::RecordAsOwn);
+  // every start after that with nothing changed, keys or none
+  TEST_ASSERT_TRUE(sidusAddrState(true, own, own) == SidusAddr::Own);
+  TEST_ASSERT_TRUE(sidusAddrState(true, none, none) == SidusAddr::Own);
+  // a board with no keys is given the cluster's, or a backup is restored onto a spare
+  TEST_ASSERT_TRUE(sidusAddrState(true, none, sidusFingerprint(true, theirs, 1)) == SidusAddr::Move);
+  // a backup from another node onto one that has keys: other keys, or the same keys and another address
+  TEST_ASSERT_TRUE(sidusAddrState(true, own, sidusFingerprint(true, theirs, 1)) == SidusAddr::Move);
+  TEST_ASSERT_TRUE(sidusAddrState(true, own, sidusFingerprint(true, mine, 4)) == SidusAddr::Move);
+  // the keys are removed (a factory reset keeps the mark's storage): forgotten, not "move"
+  TEST_ASSERT_TRUE(sidusAddrState(true, own, none) == SidusAddr::Forget);
+}
+
 // "sidus scan N" has the radio for N seconds and no light is sent to meanwhile: N is held to
 // 1-30 s (scan 2000000 used to stop a node's output for 23 days)
 static void test_scan_time_is_bounded() {
@@ -991,6 +1015,7 @@ int main() {
   RUN_TEST(test_sequence_numbers_run_out);
   RUN_TEST(test_fresh_sidus_address);
   RUN_TEST(test_a_restore_keeps_the_used_addresses);
+  RUN_TEST(test_when_a_board_moves_address);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }
