@@ -213,6 +213,16 @@ run('__ask.push(false,true);saveShow()');  // "load the newest?" no; "save mine 
 await wait(60);
 check('Save asks, and Save mine keeps my cues and their looks', node.show.lists[0].cues.length == 1 && node.show.scenes.length == 4 && run('cuesDirty===false'), notes());
 
+// a look recorded elsewhere while cue edits are unsaved: nobody touched the lists, so Save just saves
+run('CL().cues.push({scene:1,name:"again",fade:-1,delay:0,follow:false,followWait:0});dirty(true)');
+node.show.scenes.push({ id: 9, name: 'Elsewhere', fade: 1, lights: [] });
+node.rev++;
+clearNotes();
+run('__ask.length=0;saveShow()');
+await wait(80);
+check('a look recorded elsewhere does not get in the way of saving cues',
+  node.show.lists[0].cues.length == 2 && node.show.scenes.some(x => x.id == 9) && !notes().includes('ASK') && run('cuesDirty===false'), notes());
+
 clearNotes();
 run('record()');
 await wait(40);

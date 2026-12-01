@@ -87,7 +87,10 @@
     <ol>
       <li>Unplug the board (and on the WT32-ETH01, take IO0 off GND), then power it from any USB
         supply.</li>
-      <li>On a phone, join the Wi-Fi network <b>aethernode-xxxx</b>. Password: <b>aethernode</b>.</li>
+      <li>On a phone, join the Wi-Fi network <b>aethernode-xxxx</b>. Each board makes its own
+        8-character password the first time it starts, and prints it at every start as
+        <b>Access point password: ...</b>. Read it before you unplug the board in step 1: in the
+        installer, open <b>Logs &amp; Console</b> and reset the board. Write it on the node's label.</li>
       <li>The setup page opens by itself (or browse to <b>http://192.168.4.1</b>). Under
         <b>Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
         <b>Save and restart</b>. Then find it at <b>http://aethernode-xxxx.local</b>.</li>

@@ -26,6 +26,9 @@ class Net {
   const char *modeName() const;
   bool up() const { return mode_ != Mode::Connecting; }
   bool apOn() const { return apOn_; }
+  // The page is about to scan for networks: the fallback's own look for the Wi-Fi (which uses
+  // the same scanner) keeps out of the way for this long
+  void holdProbes(uint32_t ms) { probeHoldUntil_ = millis() + ms; }
   IPAddress ip() const;
   bool dhcp() const { return cfg_.staticIp.empty(); }
   int rssi() const;
@@ -47,6 +50,11 @@ class Net {
   bool manualAp_ = false;   // asked for by hand: stays until restart
   bool staWasUp_ = false;
   bool haveKnown_ = false;  // where the Wi-Fi was last seen, for a quick try
+  // A try at the known place first looks whether the network is there: one channel, the one the
+  // cluster link is on. Asked to join a network that isn't on air, the driver searches every
+  // channel, and the node hears nothing of the cluster while it does.
+  bool probing_ = false;
+  uint32_t probeAt_ = 0, probeHoldUntil_ = 0;
   uint8_t lastChannel_ = 0;
   uint8_t lastBssid_[6] = {0};
   NodeConfig cfg_;  // as at the start: the name and the network settings only change with a restart

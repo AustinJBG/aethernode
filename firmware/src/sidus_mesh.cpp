@@ -1398,7 +1398,11 @@ void task(void *) {
 class Encoder : public SidusEncoder {
  public:
   size_t encode(uint16_t dst, const uint8_t payload[sidus::kPayload], uint8_t adv[31]) override {
-    if (!g_net.have) return 0;
+    // (g_spent: the keys or the address came from elsewhere and the count isn't this board's.
+    // Nothing is sent until main.cpp has moved it to a fresh address, a second later at most; it
+    // used to send with its own count meanwhile, which lights that had heard a higher one ignored,
+    // or which left them ignoring the address's real owner.)
+    if (!g_net.have || g_spent) return 0;
     uint8_t acc[11], tp[16], nonce[13], pdu[29];
     acc[0] = sidus::kOpcode;
     memcpy(acc + 1, payload, sidus::kPayload);

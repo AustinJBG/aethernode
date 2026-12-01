@@ -1,6 +1,48 @@
 {
   "releases": [
     {
+      "version": "0.19.25",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Looking for a lost Wi-Fi no longer takes the radio off the cluster's channel",
+          "detail": "0.19.17 has a node that loses the Wi-Fi try it every 5 seconds on the channel it was on. Asked to join a network that isn't on air, though, the Wi-Fi driver searches every channel, so for a good part of each 5 seconds the node heard nothing of the cluster. The node now first looks on that one channel and only joins when the network is there. Every sixth try still looks everywhere, in case the network came back on another channel."
+        },
+        {
+          "type": "fixed",
+          "title": "A router that drops a node a certain way is noticed",
+          "detail": "Some routers disconnect a node (when their Wi-Fi restarts, say) in a way the Wi-Fi driver doesn't report as a lost connection. The node thought it was still on the Wi-Fi, tried nothing, and restarted itself a minute later as stuck. It now checks that it still has its address, and treats that as the Wi-Fi going away."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node with a fixed address and a Wi-Fi network set has its access point at power-up",
+          "detail": "After a power cycle a wired node with a fixed address keeps its access point up for 3 minutes, as a way back in if the address was wrong for the network. A wired node that also had a Wi-Fi network in its settings didn't open it. It does now."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with borrowed Aputure keys sends nothing until it has its own address",
+          "detail": "A node that got its Aputure keys and sender address from a backup or the cluster moves to an address of its own (0.19.18), but for up to a second before that it sent to the lights from the borrowed address with its own count. Lights that had heard a higher count ignored it, and a low one could leave them ignoring the address's real owner. It now sends nothing to Aputure lights for that second."
+        },
+        {
+          "type": "fixed",
+          "title": "Saving the show within seconds of a change on another node",
+          "detail": "A cue list saved on one member a second or two after a look was recorded on another could still replace it, or be replaced, because the first change hadn't arrived yet. A change is now sent on at once (it could wait up to 2 seconds), and a node that knows a member holds a newer show refuses a save and says to try again in a moment."
+        },
+        {
+          "type": "changed",
+          "title": "Save only asks when the cue lists really clash",
+          "detail": "With unsaved cue edits, Save asked whether to load the newest show or keep yours whenever anything had changed elsewhere, even a look being recorded, and its Load button threw the edits away. It now saves your cue edits on top of the newest show without asking, and only asks when someone else changed the cue lists or the schedule too."
+        },
+        {
+          "type": "fixed",
+          "title": "The installer and README give the right access-point password",
+          "detail": "They still said a new node's access-point password is aethernode. Since 0.19.15 each board makes its own at first start. Both now say where to read it: the installer's Logs & Console, before the board is unplugged."
+        }
+      ]
+    },
+    {
       "version": "0.19.24",
       "stage": "InDev",
       "date": "2026-11-30",

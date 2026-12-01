@@ -812,6 +812,10 @@ void created() {
   saveVersion();
 }
 
+void checkNow() {
+  if (g_h.clock) g_lastCheckMs = g_h.clock->millis() - kCheckMs;
+}
+
 void joined() {
   const std::string blob = buildBlob();
   g_lastHash = cluster::hash(blob);

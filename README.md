@@ -18,7 +18,9 @@ No PlatformIO needed to put AetherNode on a board:
 
 - **Web installer:** open https://austinjbg.github.io/aethernode/ in Chrome or Edge on a computer,
   pick the board (ESP32 DevKit or WT32-ETH01), click **Install** and pick the USB port. Then join
-  the node's own Wi-Fi (**aethernode-xxxx**, password **aethernode**) to set it up.
+  the node's own Wi-Fi (**aethernode-xxxx**) to set it up. Each board makes its own password for
+  that network the first time it starts and prints it at every start ("Access point password:
+  ..."): read it in the installer's Logs & Console before unplugging the board.
 - **Script:** download `aethernode-<version>-<board>.bin` and `flash.ps1` or `flash.py` from the
   [releases](https://github.com/AustinJBG/aethernode/releases), then
   `.\flash.ps1 aethernode-<version>-esp32dev.bin COM5` (or `python flash.py <file> <port>`).

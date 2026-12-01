@@ -590,16 +590,21 @@ const lsKey=s=>JSON.stringify([s.lists,s.schedule||[]]);
 async function fetchShow(){const r=await fetch('/api/show',{cache:'no-store'});if(!r.ok)throw new Error('The node could not send the show just now');return[await r.json(),+r.headers.get('X-Show-Version')||0]}
 function takeShow(f,rev){if(cuesDirty&&show){if(lsKey(f)!=cleanLS)showClash=true;f.lists=show.lists;f.schedule=show.schedule}else{cleanLS=lsKey(f);showClash=false}show=f;showRev=showSeen=rev;dirtyMark()}
 async function loadShow(){const[f,rev]=await fetchShow();takeShow(f,rev);renderScenes();if(!cuesDirty)renderCues();renderLists();renderRun()}
-// Saves this page's copy. false: not saved (and the page has said why)
-async function postShow(force){if(showClash&&!force)return showConflict('');
- try{const j=await api('/api/show'+(showRev&&!force?'?base='+showRev:''),show,true);if(j.showVersion)showRev=showSeen=j.showVersion;cleanLS=lsKey(show);showClash=false;dirtyMark();return true}
- catch(e){if(e.status!=409){note(e.message||'Not saved');return false}return showConflict(e.message)}}
-async function showConflict(why){
+// Saves this page's copy. false: not saved (and the page has said why). mine: you chose your cue lists over the ones saved elsewhere
+async function postShow(mine,tries){if(showClash&&!mine)return showConflict('',false,tries||0);
+ try{const j=await api('/api/show'+(showRev?'?base='+showRev:''),show,true);if(j.showVersion)showRev=showSeen=j.showVersion;cleanLS=lsKey(show);showClash=false;dirtyMark();return true}
+ catch(e){if(e.status!=409){note(e.message||'Not saved');return false}return showConflict(e.message,mine,tries||0)}}
+async function showConflict(why,mine,tries){
+ // the cluster is still passing a change on: nothing is lost, it just is not the moment
+ if(/leader is still|newest show yet/.test(why||'')){note('Not saved yet: '+why+'.');return false}
  if(!cuesDirty){await loadShow().catch(()=>{});note('Not saved: '+(why||'the show was changed somewhere else')+'. The newest show is loaded: make the change again.');return false}
- if(await ask('The show was changed somewhere else','Looks or cues were changed from another page or controller while you were editing here. Load the newest show? Your unsaved cue and schedule changes are lost.',{ok:'Load the newest'})){dirty(false);await loadShow().catch(()=>{});renderCues();return false}
- if(!await ask('Save your cues over it?','Your cue lists and schedule replace the ones saved from elsewhere. The looks stay as they are now.',{ok:'Save mine',danger:true}))return false;
- try{const[f,rev]=await fetchShow();f.lists=show.lists;f.schedule=show.schedule;show=f;showRev=showSeen=rev}catch(e){note(e.message);return false}
- return postShow(true)}
+ let f,rev;try{[f,rev]=await fetchShow()}catch(e){note(e.message);return false}
+ const keepMine=()=>{f.lists=show.lists;f.schedule=show.schedule;show=f;showRev=showSeen=rev;showClash=false;renderScenes()};
+ // Nobody touched the cue lists or the schedule (a look was recorded elsewhere, say), or you have already chosen yours: your edits go on top of the newest show without asking
+ if(lsKey(f)==cleanLS||mine){if(tries>=3){note('Not saved: the show keeps changing. Try again in a moment.');return false}keepMine();return postShow(mine,tries+1)}
+ if(await ask('The cue lists were changed somewhere else','Someone changed the cue lists or the schedule from another page or controller while you were editing here. Load theirs? Your unsaved cue and schedule changes are lost.',{ok:'Load theirs'})){dirty(false);takeShow(f,rev);renderScenes();renderCues();renderLists();renderRun();return false}
+ if(!await ask('Save your cues over theirs?','Your cue lists and schedule replace the ones saved from elsewhere. The looks stay as they are now.',{ok:'Save mine',danger:true}))return false;
+ keepMine();return postShow(true,tries+1)}
 // A new look. On the leader (or a node on its own) the node picks its number. From a member the
 // leader records it and cannot answer, so this page picks the number from the newest show and
 // sends it as a new look: if another page took that number meanwhile the leader records nothing

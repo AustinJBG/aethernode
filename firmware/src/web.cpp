@@ -473,6 +473,7 @@ int pathLight() {
 void showChanged() {
   if (!++*g_ctx.showVersion) *g_ctx.showVersion = 1;
   g_ctx.showStore->markDirty(millis());
+  cluster_link::checkNow();
 }
 
 // A member: a request that changes the show has just gone to the leader, and the changed show
@@ -481,7 +482,7 @@ void showChanged() {
 uint32_t g_showAtLeaderMs = 0, g_showAtLeaderRev = 0;
 bool showAtLeader() {
   if (!g_showAtLeaderMs) return false;
-  if (*g_ctx.showVersion != g_showAtLeaderRev || millis() - g_showAtLeaderMs > 4000) g_showAtLeaderMs = 0;
+  if (*g_ctx.showVersion != g_showAtLeaderRev || millis() - g_showAtLeaderMs > 10000) g_showAtLeaderMs = 0;
   return g_showAtLeaderMs != 0;
 }
 
@@ -910,6 +911,7 @@ void handleScanStart() {
   if (!adminOnly()) return;
   const uint32_t now = millis();
   if (WiFi.scanComplete() != WIFI_SCAN_RUNNING && (!g_scanAt || now - g_scanAt >= kScanEveryMs)) {
+    g_ctx.net->holdProbes(20000);
     WiFi.scanDelete();
     WiFi.scanNetworks(true);  // in the background: the loop carries on
     g_scanAt = now ? now : 1;
@@ -1770,6 +1772,11 @@ void handlePostShow() {
   const bool hasBase = g_server.hasArg("base");
   if (hasBase && showAtLeader())
     return sendError(409, "the cluster's leader is still making the last change to the show: try again in a moment");
+  // A member holds a newer version of the show than this node: what this page loaded is not the
+  // newest, whatever revision it names. Saved here, it would go out over the other change or be
+  // thrown away when that one arrives.
+  if (hasBase && !g_ctx.cfg->clusterName.empty() && cluster_link::core().behind())
+    return sendError(409, "this node hasn't got the cluster's newest show yet: try again in a moment");
   const String &body = reqArg("plain");
   std::string err;
   uint32_t rev = *g_ctx.showVersion;

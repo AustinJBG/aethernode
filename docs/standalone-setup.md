@@ -97,16 +97,19 @@ again every 30 seconds (every 2 minutes while a phone is connected to it), and d
 point when it joins.
 
 If the Wi-Fi goes away while the node is on it (a router restarting, say), the node waits 3
-minutes before opening its access point. Meanwhile it tries the network every 5 seconds on the
-channel it was on, so it's back within seconds of the network returning, and a cluster carries on
-running over its own link the whole time.
+minutes before opening its access point. Meanwhile it looks for the network every 5 seconds on the
+channel it was on, and joins as soon as it's there, so it's back within seconds of the network
+returning. Looking on that one channel keeps the radio on the cluster's link, so a cluster carries
+on running the whole time. (Every sixth look is on every channel, in case the network came back
+on another one; the cluster link misses a second or two then.)
 
 **A fixed address.** On a network with no DHCP, give the node its address under **Setup >
 Network**: the address, the subnet mask and the gateway (the DNS server is optional), then **Save
 and restart**. It applies to the cable on a WT32-ETH01 and to the Wi-Fi on other boards; leave all
 four blank to go back to automatic. If the node can't be reached afterwards, the address was
 wrong for that network: hold **BOOT** for 10 seconds to clear the network settings, or on a wired
-node switch it off and on, after which its own access point stays up for 3 minutes.
+node switch it off and on, after which its own access point stays up for 3 minutes (also when the
+node has a Wi-Fi network set). Pulling the cable brings the access point back too.
 
 Set an **admin password** under **Security** now, while you're on the node's access point, before
 it goes on a shared network. Without one, anyone on the network can change its settings, and the

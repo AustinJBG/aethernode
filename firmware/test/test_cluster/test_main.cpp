@@ -1167,13 +1167,25 @@ static void test_two_texts_under_one_version_number() {
   join(air, twin, "b", 100);
   run(clock, air, 1500);
   const std::string shorter = bigBlob(3000, 1), longer = bigBlob(3100, 2);
+  auto pieces = [](const Node &n) {  // full-size frames: the pieces of a version
+    size_t c = 0;
+    for (const auto &fr : n.sent) c += fr.size() == kMaxFrame;
+    return c;
+  };
   b.core.localChange(shorter);
-  twin.core.localChange(longer);
+  for (int i = 0; i < 5000 && pieces(b) < 3; i++) {  // a has the first pieces of b's text...
+    clock.t += 2;
+    for (Node *n : air.nodes) n->core.tick();
+  }
+  TEST_ASSERT_TRUE(pieces(b) >= 3 && pieces(b) < 14);
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &b));  // ...and b goes quiet
+  twin.core.localChange(longer);  // the same number, another text, 100 bytes longer
   TEST_ASSERT_TRUE(b.core.version() == twin.core.version());
   run(clock, air, 3000);
+  // The twin's pieces fit the holes in number but not in length: none is taken (the last one used
+  // to be written 100 bytes past the end), so a has no mix of the two to hand over
   std::string got;
-  TEST_ASSERT_TRUE(applyIfReceived(a, &got));
-  TEST_ASSERT_TRUE(got == shorter || got == longer);
+  TEST_ASSERT_FALSE(applyIfReceived(a, &got));
   // and a node that takes another's version stops sending what it was sending as its own
   Node x(0x50, 7, clock), y(0x60, 7, clock);
   Air air2;

@@ -49,6 +49,14 @@ void Net::begin(const NodeConfig &cfg) {
 #endif
   if (cfg_.forceAp || cfg_.wifiSsid.empty()) {
     startAp();
+#ifdef AETHER_ETH
+  } else if (fixed) {
+    // A wired node with a fixed address and a Wi-Fi network set: its access point is up for the
+    // first 3 minutes all the same (the way back in if the address was wrong for this network; it
+    // used not to come up at all here). The Wi-Fi is tried by the fallback, below.
+    wifiTried_ = true;
+    startAp();
+#endif
   } else {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
@@ -110,7 +118,10 @@ void Net::stopAp() {
 
 void Net::loop() {
   const uint32_t now = millis();
-  const bool staUp = WiFi.status() == WL_CONNECTED;
+  // (the address too: when a router drops a node a certain way the driver's status stays
+  // "connected", and with nothing seen to be wrong nothing was tried until the node restarted
+  // itself a minute later)
+  const bool staUp = WiFi.status() == WL_CONNECTED && (WiFiGenericClass::getStatusBits() & STA_HAS_IP_BIT) != 0;
 #ifdef AETHER_ETH
   const bool ethUp = g_ethUp;
 #else
@@ -156,7 +167,11 @@ void Net::loop() {
         break;
       case Do::TryKnown:
         if (haveKnown_) {
-          WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str(), lastChannel_, lastBssid_);
+          if (static_cast<int32_t>(now - probeHoldUntil_) < 0 || WiFi.scanComplete() == WIFI_SCAN_RUNNING) break;  // the page is scanning
+          WiFi.scanDelete();
+          WiFi.scanNetworks(true, true, false, 120, lastChannel_, cfg_.wifiSsid.c_str());
+          probing_ = true;
+          probeAt_ = now;
           break;
         }
         [[fallthrough]];
@@ -168,6 +183,19 @@ void Net::loop() {
         break;
       default:
         break;
+    }
+  }
+
+  if (probing_) {  // the look on one channel has an answer: join only if the network is there
+    const int found = WiFi.scanComplete();
+    if (found != WIFI_SCAN_RUNNING) {
+      probing_ = false;
+      bool there = false;
+      for (int i = 0; i < found; i++) there = there || WiFi.SSID(i) == cfg_.wifiSsid.c_str();
+      WiFi.scanDelete();
+      if (there && !staUp) WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str(), lastChannel_, lastBssid_);
+    } else if (now - probeAt_ > 3000) {
+      probing_ = false;
     }
   }
 

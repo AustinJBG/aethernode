@@ -71,6 +71,9 @@ void reconfigure();
 void created();
 // Joined a cluster: take the others' settings and show (ours are replaced on the first sync)
 void joined();
+// A change was just made here: look for it at the next pass, not up to 2 s from now (the sooner
+// it is out, the smaller the chance someone saves over it from another node)
+void checkNow();
 void loop();
 
 const cluster::Core &core();
