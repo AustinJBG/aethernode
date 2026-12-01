@@ -29,6 +29,7 @@ class ShowStore {
   uint32_t saveFailures() const { return t_.failures(); }
   void erase();  // factory reset: removes the stored show
   void markDirty(uint32_t nowMs) { t_.markDirty(nowMs); }
+  uint32_t changes() const { return t_.changes(); }  // (O-03)
   void loop(const Show &show, uint32_t nowMs, uint32_t quietMs = 3000) {
     if (t_.due(nowMs, quietMs)) saveNow(show);
   }

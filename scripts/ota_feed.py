@@ -7,12 +7,12 @@ Run after `pio run -e esp32dev -e wt32-eth01` (from the repo root):
 
 Each bin is the app image (firmware/.pio/build/<env>/firmware.bin), the same file the setup page
 uploads, copied as aethernode-<version>-<env>-ota.bin (the release's Wi-Fi update file).
-latest.json lists it with its size and sha256 (the node checks both before it switches to it) and
+latest.json lists it with its size and sha256 (the page checks both before it sends it to a node) and
 the changelog.json entries as the notes: the newest release's, or with --since every release after
 that version (a node on the last published version is told everything it would get). The release
 workflow puts it all on the Pages site.
 
-The feed is checked the way a node reads it (ota_feed::parse) before this exits: at most 16 KB,
+The feed is checked the way the page reads it (web/ota.js, otaFeed.parse) before this exits: at most 16 KB,
 notes of at most 300 bytes and 40 of them, every board with a url, a size and a sha256 that match
 the file. A feed a node refuses used to publish cleanly, and every node's check then failed until
 the next release.
@@ -74,7 +74,7 @@ def notes_for(releases, since):
 
 
 def check_feed(path, out_dir):
-    """The written feed, read back by a node's rules (firmware/lib/aether_core/src/aether/ota_feed.cpp)."""
+    """The written feed, read back by the page's rules (firmware/web/ota.js, otaFeed.parse)."""
     with open(path, "rb") as f:
         raw = f.read()
     if len(raw) > MAX_FEED:
@@ -133,7 +133,7 @@ def main():
     if a.local and a.tag:
         sys.exit("--local files are never released: leave out --tag")
     if a.base_url and not a.base_url.startswith("https://"):
-        sys.exit("--base-url must be https:// (nodes only download over https)")
+        sys.exit("--base-url must be https:// (the page only downloads over https)")
     base = a.base_url and (a.base_url if a.base_url.endswith("/") else a.base_url + "/")
 
     with open(os.path.join(ROOT, "changelog.json"), encoding="utf-8") as f:
@@ -164,7 +164,7 @@ def main():
         json.dump(feed, f, indent=2, ensure_ascii=False)
         f.write("\n")
     check_feed(os.path.join(a.out, "latest.json"), a.out)
-    print("latest.json: %s%s, %d board(s), %d note(s), checked as a node reads it%s" % (
+    print("latest.json: %s%s, %d board(s), %d note(s), checked as the page reads it%s" % (
         version, " " + stage if stage else "", len(boards), len(notes), " (LOCAL: carries the mesh key)" if keyed else ""))
 
 

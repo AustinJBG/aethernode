@@ -6,6 +6,7 @@
 #include <string>
 
 #include "aether/api_args.h"
+#include "aether/live_key.h"
 #include "aether/web_guard.h"
 
 using namespace aether;
@@ -348,6 +349,32 @@ static void test_request_values() {
   TEST_ASSERT_TRUE(v == 7);  // untouched when refused
 }
 
+// O-08: the live status is keyed without its counters: a status that differs only in packets,
+// memory, signal or ages is the same; one with a level, a cue or a master moved is not
+static uint32_t keyOf(const char *json) {
+  JsonDocument d;
+  TEST_ASSERT_TRUE(deserializeJson(d, json) == DeserializationError::Ok);
+  return live_key::of(d.as<JsonVariantConst>());
+}
+
+static void test_live_key() {
+  const uint32_t a = keyOf("{\"master\":0.5,\"heap\":40000,\"rssi\":-60,\"uptimeS\":10,\"sacnPackets\":5,"
+                           "\"sources\":[{\"name\":\"desk\",\"ageS\":1,\"priority\":100}],\"playback\":{\"lists\":[{\"id\":1,\"cue\":2,\"pct\":40}]}}");
+  TEST_ASSERT_EQUAL_UINT32(a, keyOf("{\"master\":0.5,\"heap\":39000,\"rssi\":-61,\"uptimeS\":11,\"sacnPackets\":99,"
+                                    "\"sources\":[{\"name\":\"desk\",\"ageS\":2,\"priority\":100}],\"playback\":{\"lists\":[{\"id\":1,\"cue\":2,\"pct\":40}]}}"));
+  TEST_ASSERT_NOT_EQUAL(a, keyOf("{\"master\":0.6,\"heap\":40000,\"rssi\":-60,\"uptimeS\":10,\"sacnPackets\":5,"
+                                 "\"sources\":[{\"name\":\"desk\",\"ageS\":1,\"priority\":100}],\"playback\":{\"lists\":[{\"id\":1,\"cue\":2,\"pct\":40}]}}"));
+  TEST_ASSERT_NOT_EQUAL(a, keyOf("{\"master\":0.5,\"heap\":40000,\"rssi\":-60,\"uptimeS\":10,\"sacnPackets\":5,"
+                                 "\"sources\":[{\"name\":\"desk\",\"ageS\":1,\"priority\":100}],\"playback\":{\"lists\":[{\"id\":1,\"cue\":3,\"pct\":40}]}}"));
+  TEST_ASSERT_NOT_EQUAL(a, keyOf("{\"master\":0.5,\"heap\":40000,\"rssi\":-60,\"uptimeS\":10,\"sacnPackets\":5,"
+                                 "\"sources\":[],\"playback\":{\"lists\":[{\"id\":1,\"cue\":2,\"pct\":40}]}}"));
+  // a fade's progress is on stage; a name moved between fields is not the same document
+  TEST_ASSERT_NOT_EQUAL(keyOf("{\"pct\":40}"), keyOf("{\"pct\":41}"));
+  TEST_ASSERT_NOT_EQUAL(keyOf("{\"a\":\"bc\"}"), keyOf("{\"ab\":\"c\"}"));
+  TEST_ASSERT_NOT_EQUAL(keyOf("{\"on\":true}"), keyOf("{\"on\":false}"));
+  TEST_ASSERT_TRUE(live_key::diagnostic("heap") && !live_key::diagnostic("master"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ws_silent_or_partial_is_not_ready);
@@ -367,5 +394,6 @@ int main() {
   RUN_TEST(test_what_the_gate_leads_to);
   RUN_TEST(test_request_values);
   RUN_TEST(test_ws_origin);
+  RUN_TEST(test_live_key);
   return UNITY_END();
 }

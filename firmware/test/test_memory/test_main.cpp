@@ -8,7 +8,6 @@
 
 #include "aether/brmesh_driver.h"
 #include "aether/by_light.h"
-#include "aether/ota_feed.h"
 #include "aether/playback.h"
 
 using namespace aether;
@@ -108,21 +107,6 @@ static void test_sanitizer_build_is_sanitized() {
 #endif
 }
 
-static void test_room_for_tls() {
-  using ota_feed::roomForTls;
-  TEST_ASSERT_FALSE(roomForTls(43452, 30708, 10240));  // the best of the three nodes on 0.19.11
-  TEST_ASSERT_FALSE(roomForTls(38872, 17396, 10240));
-  TEST_ASSERT_TRUE(roomForTls(78000, 40000, 10240));   // with the tables gone
-  TEST_ASSERT_FALSE(roomForTls(78000, 8180, 10240));   // plenty free, in pieces too small
-  TEST_ASSERT_TRUE(roomForTls(46080, 17408, 0));       // inside the task, its stack already taken
-  TEST_ASSERT_FALSE(roomForTls(46079, 17408, 0));
-  TEST_ASSERT_FALSE(roomForTls(46080 + 10239, 17408, 10240));
-  // enough in all and a block big enough for the handshake, but not once the task's stack has
-  // been cut out of that block
-  TEST_ASSERT_FALSE(roomForTls(60000, 20000, 10240));
-  TEST_ASSERT_TRUE(roomForTls(60000, 17408 + 10240, 10240));
-}
-
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_unused_lights_read_as_the_default_and_take_nothing);
@@ -130,7 +114,6 @@ int main() {
   RUN_TEST(test_references_stay_valid_as_lights_are_added);
   RUN_TEST(test_every_light_id_and_the_copy);
   RUN_TEST(test_size_budgets);
-  RUN_TEST(test_room_for_tls);
   RUN_TEST(test_sanitizer_build_is_sanitized);
   return UNITY_END();
 }

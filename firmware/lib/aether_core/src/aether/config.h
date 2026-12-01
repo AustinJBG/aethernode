@@ -86,9 +86,9 @@ struct NodeConfig {
   // Each type's default speed (see FixtureConfig::speed), % a second, 0 = as set. An Aputure
   // light takes about 15 messages a second; the bulbs share about 16 a second between them.
   uint8_t aputureSpeed = 15, bulbSpeed = 15;
-  // Pull updates (see ota_feed.h): where the node looks for new firmware (https, "" = never), and
-  // whether it looks once a day by itself. The daily check only tells the page; it never
-  // installs. Shared across a cluster.
+  // Updates (see ota_feed.h, web/ota.js): the feed the page reads for new firmware (https, "" =
+  // never), and whether the page looks at it when it opens (and every 6 hours while it stays
+  // open). Nothing installs unless someone presses Install. Shared across a cluster.
   std::string otaFeed = kDefaultOtaFeed;
   bool otaAutoCheck = false;
   // Security

@@ -64,11 +64,30 @@ jobs:
       - name: Update feed
         run: python ../scripts/ota_feed.py --out "$RUNNER_TEMP/ota" esp32dev wt32-eth01
 
-      # That feed, read by the node's own parser (test/test_feed_file): the writer and the reader
-      # were only ever tested apart, so a format drift would have passed and shipped a feed every
-      # node refuses
-      - name: Update feed, read as a node reads it
-        run: AETHER_FEED_DIR="$RUNNER_TEMP/ota" pio test -e native -f test_feed_file
+      # That feed, read by the page's own reader (web/ota.js, through the page checks): the writer
+      # and the reader were only ever tested apart, so a format drift would have passed and
+      # shipped a feed no page can install from. (The page reads the feed since 0.26.0; the node
+      # did before.)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Update feed, read as the page reads it
+        working-directory: .
+        run: AETHER_FEED_DIR="$RUNNER_TEMP/ota" node firmware/web/test/page-test.mjs
+
+      # Each board's firmware must leave room in its 1,966,080-byte app slot (min_spiffs.csv): a
+      # build past 90% fails here, long before one too big to install at all (O-04)
+      - name: Firmware fits its slot (at most 90%)
+        run: |
+          slot=1966080; max=$((slot * 90 / 100))
+          for env in esp32dev wt32-eth01; do
+            size=$(stat -c %s ".pio/build/$env/firmware.bin")
+            echo "$env: $size bytes, $((size * 100 / slot))% of the slot (at most $max)"
+            if [ "$size" -gt "$max" ]; then
+              echo "::error::$env firmware.bin is $size bytes, over 90% of its $slot-byte slot"
+              exit 1
+            fi
+          done
 
   changelog:
     runs-on: ubuntu-latest

@@ -5,9 +5,9 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.25.0 InDev. A standalone wireless node with a control page (Live with a console-style
+**Status:** 0.26.0 InDev. A standalone wireless node with a control page (Live with a console-style
 programmer, looks, cue lists, schedule, Show mode, a list of the other nodes and one-click updates
-for all of them, pulled from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
+for all of them, fetched by the page from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
 their lights and show, with one node (the leader) running the show for all of them. InDev means
 not yet released for production use. Setup and use: `docs/standalone-setup.md`. Scripting a node:
@@ -72,11 +72,12 @@ One-time setup in the repo settings:
    a release reaches the feed only once you approve the deploy in the run.
 
 **The update feed.** `https://austinjbg.github.io/aethernode/ota/latest.json` lists the newest
-version, its notes and, for each board, its update file's URL, size and sha256. A node downloads
-the file over HTTPS (checked against the public CA roots), checks the size and sha256, and restarts
-into it on trial, going back by itself if it doesn't come up healthy. The feed address is the
-`otaFeed` setting (Setup > System > Updates), shared by a cluster; point it somewhere else to use
-your own host (https with a publicly trusted certificate). Nothing on a node needs a token.
+version, its notes and, for each board, its update file's URL, size and sha256. The node's page
+reads it: the browser downloads the file, checks the size and sha256, and uploads it to the node,
+which restarts into it on trial, going back by itself if it doesn't come up healthy. The node
+itself never goes to the internet. The feed address is the `otaFeed` setting (Setup > System >
+Updates), shared by a cluster; point it somewhere else to use your own host (https, and it must
+send `Access-Control-Allow-Origin: *`, as GitHub Pages does). Nothing on a node needs a token.
 
 ## Quick start (firmware)
 

@@ -32,6 +32,9 @@ struct Hooks {
   // The settings and the show are on the flash as they are in memory (nothing waiting to be
   // saved). The cluster version is only stored once they are: see g_versionDue.
   std::function<bool()> dataSaved;
+  // Moves whenever the settings or the show change or are saved: our data is only written out to
+  // compare when it has (and once a minute), O-03
+  std::function<uint32_t()> changes;
   // Our Sidus address moved (another member had it): rebuild, save
   std::function<void()> sidusMoved;
   // Release 2: the show runs on the leader
@@ -115,6 +118,10 @@ bool isUpdating();
 
 // The last few events, oldest first
 const std::vector<Event> &events();
+// Events so far (it moves with each one)
+uint32_t eventCount();
+// Frames from the radio dropped because loop() hadn't taken the ones before (O-15)
+uint32_t framesDropped();
 
 // ---- adopting new nodes ----
 // This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted

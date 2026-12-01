@@ -51,7 +51,10 @@ void clearLegacy();
 
 // Diagnostics: "sidus selftest" and "sidus scan [s]" (serial and /api/sidus)
 bool command(const std::string &line);
-std::string output();
+// What they said (the last 2 KB): its length, and a piece of it from `from` (GET /api/sidus sends
+// it piece by piece, with no copy of the whole)
+size_t outputSize();
+size_t outputPiece(size_t from, char *dst, size_t cap);
 
 // The Sidus keys are loaded, so the lights' messages can be built
 bool keysLoaded();
@@ -65,6 +68,9 @@ void startAddress(const NodeConfig &cfg, bool fromOne);
 uint32_t sequence();  // the next number, for the status page
 // How many times in a row the count couldn't be stored (A-138: nothing goes out until it can)
 uint32_t sequenceStoreFails();
+// Bytes of the jobs task's stack never used so far; -1 while it hasn't started (it starts with the
+// first pairing, battery read or reset: O-02)
+int taskStackFree();
 // The addresses this board has sent from with the keys it has now, added to `out` (see SidusSent)
 void sentFrom(std::vector<uint16_t> &out);
 

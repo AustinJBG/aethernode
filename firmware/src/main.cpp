@@ -30,6 +30,7 @@
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "cluster_link.h"
+#include "aether/loop_stage.h"
 #include "diag.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
@@ -39,7 +40,6 @@
 #include "net.h"
 #include "ota_guard.h"
 #include "aether/ota_trial.h"
-#include "ota_pull.h"
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
@@ -83,7 +83,10 @@ static bool g_peerOpen = false;  // heartbeats from the other nodes
 static peers::Table g_peers;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
-static std::string g_ntpApplied;  // tz + server the clock was last started with
+// The time zone and server the clock was last started with, compared in place: building
+// tz + "|" + ntp every pass was two heap blocks a loop on a fragmented heap (O-16)
+static std::string g_ntpTz, g_ntpServer;
+static bool g_ntpStale = true;  // a new network: start NTP again
 static uint32_t g_configVersion = 1;
 static uint32_t g_showVersion = 1;  // see WebContext::showVersion
 
@@ -124,6 +127,8 @@ static void configChanged() {
   // Idle, every value again now and then: a light switched off and on mid-look comes back to it
   // (A-107, O-19)
   g_driver.tunables().keepAliveMs = 12000;
+  // A cue across many bulbs: short first sends while 4 or more wait, refresh1 repairs a miss (O-10)
+  g_driver.tunables().busyDurMs = 20;
   g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
@@ -137,8 +142,10 @@ static void configChanged() {
 
 // Starts or restarts NTP when the network is up and the server or time zone changed
 static void clockLoop(uint32_t now) {
-  if (g_netGen && g_ntpApplied != g_cfg.tz + "|" + g_cfg.ntp) {
-    g_ntpApplied = g_cfg.tz + "|" + g_cfg.ntp;
+  if (g_netGen && (g_ntpStale || g_ntpTz != g_cfg.tz || g_ntpServer != g_cfg.ntp)) {
+    g_ntpStale = false;
+    g_ntpTz = g_cfg.tz;
+    g_ntpServer = g_cfg.ntp;
     configTzTime(g_cfg.tz.c_str(), g_cfg.ntp.c_str());
   }
   static uint32_t at = 0;
@@ -741,22 +748,8 @@ void setup() {
   ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
   if (kept) g_web.setMaster(keptMaster, keptBlackout);
-  ota_pull::Hooks oh;
-  oh.cfg = &g_cfg;
-  oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
-  oh.localMinute = [] {
-    const time_t t = time(nullptr);
-    if (t < 1700000000) return -1;  // not set yet
-    struct tm lt;
-    localtime_r(&t, &lt);
-    return lt.tm_hour * 60 + lt.tm_min;
-  };
-  oh.showActive = [] { return g_node.receiving(10000) || g_playback.fading(); };
-  oh.saveAll = [] {
-    if (g_store.dirty()) g_store.saveNow(g_cfg);
-    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
-  };
-  ota_pull::begin(oh);
+  // (updates: the page reads the feed and uploads the file, web/ota.js. The node's own HTTPS
+  // download went in 0.26.0, O-04: it took about 13% of the flash and 40 KB of memory to run)
 
   // The cluster link (after the Wi-Fi is started: it runs on the same radio)
   cluster_link::Hooks ch;
@@ -780,6 +773,7 @@ void setup() {
   };
   ch.saveSettings = [] { g_store.markDirty(millis()); };
   ch.dataSaved = [] { return !g_store.dirty() && !g_showStore.dirty(); };
+  ch.changes = [] { return g_store.changes() + g_showStore.changes(); };
   ch.sidusMoved = [] { g_sidusMoveWhy = "another member of the cluster uses the old one"; };
   ch.node = &g_node;
   ch.playback = &g_playback;
@@ -893,6 +887,7 @@ static void batteryLoop(uint32_t now) {
 void loop() {
   ota_guard::loop(millis(), g_net.up(), ota_trial::giveUpAfter(g_cfg.apFallbackS));  // on the network, or its access point open
   diag::loop(millis());
+  diag::stage(loop_stage::Console);  // (A-43: where the loop is, for a stuck report)
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {
@@ -935,6 +930,7 @@ void loop() {
   }
   if (g_pairingMode && static_cast<int32_t>(now - g_pairingUntil) >= 0) setPairingMode(false);
 
+  diag::stage(loop_stage::Network);
   g_net.loop();
   switch (wifi_trial::loop(g_cfg, WiFi.status() == WL_CONNECTED, now)) {
     case 1:
@@ -955,11 +951,14 @@ void loop() {
     g_netGen = g_net.generation();
     restartUdp();
     printNet();
-    g_ntpApplied.clear();  // new network: start NTP again
+    g_ntpStale = true;  // new network: start NTP again
   }
+  diag::stage(loop_stage::Clock);
   clockLoop(now);
   kept_show::loop(now, g_playback, g_node, g_cfg);  // (A-77)
+  diag::stage(loop_stage::Peers);
   peersLoop(now);
+  diag::stage(loop_stage::Cluster);
   cluster_link::loop();
   if (g_adoptedAt) {
     // A moment for the answer to go out (and again, if the adopting node asks again)
@@ -975,6 +974,7 @@ void loop() {
     }
     if (millis() - g_adoptedAt >= 1500) ESP.restart();
   }
+  diag::stage(loop_stage::Inputs);
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {
@@ -987,6 +987,7 @@ void loop() {
     }
   }
 
+  diag::stage(loop_stage::Playback);
   g_pairing.tick();
   g_console.syncPairedLights();
   syncPairedLights();
@@ -995,6 +996,7 @@ void loop() {
   g_node.tick();
   g_test.tick();
   sidus_mesh::setOutputWaiting(!g_driver.idle() || g_sidus.wants());  // (A-78: a battery read gives way)
+  diag::stage(loop_stage::Aputure);
   if (sidus_mesh::loop()) {  // otherwise an Aputure pairing or reset has the radio
     g_router.tick();
     radioWatch(now);
@@ -1025,10 +1027,12 @@ void loop() {
     }
   }
   batteryLoop(now);
+  diag::stage(loop_stage::Web);
   g_web.loop();
-  ota_pull::loop(now);
+  diag::stage(loop_stage::Store);
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);
+  diag::stage(loop_stage::Other);
   updateLed();
 
   static uint32_t lastDropped = 0;

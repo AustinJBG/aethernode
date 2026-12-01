@@ -30,7 +30,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 
 #include "by_light.h"
 #include "channel_map.h"
@@ -38,6 +37,7 @@
 #include "hal.h"
 #include "light_command.h"
 #include "output_driver.h"
+#include "ring.h"
 
 namespace aether {
 
@@ -51,6 +51,11 @@ struct BrMeshTunables {
   uint16_t refresh2Ms = 0;            // and again this long after that (0 = off)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
   uint16_t keepAliveMs = 0;           // idle: each settled light's value again this often (0 = off)
+  // A rush (O-10): once busyQueue or more lights are waiting, each new value's first send is this
+  // short (0 = off) until the queue has emptied; refresh1 repairs a light that missed it. A cue
+  // across 16 bulbs reached the last 0.9 s after the first, a visible ripple. Needs refresh1Ms.
+  uint16_t busyDurMs = 0;
+  uint8_t busyQueue = 4;
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
 
@@ -162,18 +167,22 @@ class BrMeshDriver : public OutputDriver {
   ByLight<Slot> slots_;
   ByLight<WhiteSource> white_{WhiteSource::Auto};
   ByLight<RgbWhite> tint_;
-  std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
+  // Light IDs with a pending value, in service order. A light is in it at most once (its slot's
+  // pending flag), so 256 places always do; fixed, so no heap on the radio path (O-09)
+  Ring<uint8_t, 256> order_;
 
   struct RawPacket {
     uint8_t payload[fastcon::kPayloadSize];
   };
   static constexpr size_t kMaxRaw = 32;
-  std::deque<RawPacket> raw_;
+  Ring<RawPacket, kMaxRaw> raw_;
   bool rawTurn_ = true;  // alternate raw and light sends when both are waiting
   void startRaw(uint32_t now);
 
   State state_ = State::Idle;
   uint32_t stateStartMs_ = 0;
+  uint32_t burstMs_ = 0;  // how long the send now on air lasts
+  bool rush_ = false;     // a rush of new values: short first sends (busyDurMs)
   bool begun_ = false;
   bool paused_ = false;
 

@@ -16,7 +16,11 @@ class SaveTimer {
   void markDirty(uint32_t nowMs) {
     dirty_ = true;
     dirtyAt_ = nowMs;
+    changes_++;
   }
+  // Moves with every change marked and every save (a save made without a mark, saveNow, counts
+  // too): what the cluster watches instead of writing everything out to compare (O-03)
+  uint32_t changes() const { return changes_; }
   void markClean() { dirty_ = false; }
   bool dirty() const { return dirty_; }
   // Failed saves in a row (0 = the last one worked): what the page warns about
@@ -32,6 +36,7 @@ class SaveTimer {
   void saved() {
     dirty_ = false;
     fails_ = 0;
+    changes_++;
   }
   void failed(uint32_t nowMs) {
     // Whatever asked for it, something is unsaved now: it is tried again. (A save that wasn't
@@ -46,6 +51,29 @@ class SaveTimer {
   uint32_t dirtyAt_ = 0;
   uint32_t fails_ = 0;
   uint32_t failAt_ = 0;
+  uint32_t changes_ = 0;
+};
+
+// When the cluster writes our settings and show out to see whether they changed (O-03). It did
+// every 2 s on every node: three JSON documents and four strings, 10-30 KB of heap each time.
+// Now only when the stores' change count moved, when asked to (more to publish), and every
+// kFullMs whatever (a change made without a mark is still found).
+class RecheckGate {
+ public:
+  static constexpr uint32_t kFullMs = 60000;
+  bool due(uint32_t changes, uint32_t nowMs, bool more) const {
+    return !built_ || more || changes != changes_ || nowMs - builtAt_ >= kFullMs;
+  }
+  // Written out and compared: `changes` is the count it was written at
+  void built(uint32_t changes, uint32_t nowMs) {
+    built_ = true;
+    changes_ = changes;
+    builtAt_ = nowMs;
+  }
+
+ private:
+  bool built_ = false;
+  uint32_t changes_ = 0, builtAt_ = 0;
 };
 
 }  // namespace aether

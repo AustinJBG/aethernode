@@ -8,6 +8,7 @@
 #include "aether/channel_map.h"
 #include "aether/console.h"
 #include "aether/light_tests.h"
+#include "aether/loop_stage.h"
 #include "aether/pairing.h"
 #include "aether/throughput_test.h"
 
@@ -285,8 +286,28 @@ void test_sweep_restores_tunables() {
   TEST_ASSERT_EQUAL(ThroughputTest::defaultGrid().size(), results);
 }
 
+// A-43: a stuck report names the part of the loop it stopped in, and the request it was answering
+static void test_stuck_report_names_the_stage() {
+  char b[96];
+  loop_stage::describe(b, sizeof b, loop_stage::Web, "POST /api/show");
+  TEST_ASSERT_EQUAL_STRING("It was in the web server (POST /api/show)", b);
+  loop_stage::describe(b, sizeof b, loop_stage::Cluster, "");
+  TEST_ASSERT_EQUAL_STRING("It was in the cluster link", b);
+  loop_stage::describe(b, sizeof b, loop_stage::Aputure, nullptr);
+  TEST_ASSERT_EQUAL_STRING("It was in the Aputure radio", b);
+  loop_stage::describe(b, sizeof b, loop_stage::None, "GET /");
+  TEST_ASSERT_EQUAL_STRING("Where in the loop isn't known", b);
+  loop_stage::describe(b, sizeof b, 200, nullptr);  // (kept memory from another firmware)
+  TEST_ASSERT_EQUAL_STRING("Where in the loop isn't known", b);
+  for (uint8_t s = 1; s < loop_stage::Count; s++) TEST_ASSERT_TRUE(loop_stage::name(s)[0] != 0);
+  char small[12];
+  loop_stage::describe(small, sizeof small, loop_stage::Web, "POST /api/show");  // cut, still ended
+  TEST_ASSERT_EQUAL(11, strlen(small));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_stuck_report_names_the_stage);
   RUN_TEST(test_map_off_cases);
   RUN_TEST(test_map_color_and_brightness);
   RUN_TEST(test_map_white_only);

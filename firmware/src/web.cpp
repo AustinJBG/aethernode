@@ -24,6 +24,7 @@
 #include "aether/api_args.h"
 #include "aether/board_marker.h"
 #include "aether/light_tests.h"
+#include "aether/live_key.h"
 #include "aether/web_guard.h"
 #include "backup.h"
 #include "board.h"
@@ -31,7 +32,6 @@
 #include "ota_guard.h"
 #include "esp32_advertiser.h"
 #include "kept_show.h"
-#include "ota_pull.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
 #include "diag.h"
@@ -282,7 +282,15 @@ String reqPath(unsigned i) {
 // Another node's page (a private address or a .local name): may read the answer
 bool corsOrigin(const String &o) { return access::privateOrigin(o.c_str()); }
 
+// The request being answered, kept for a stuck report (A-43). Every API handler starts with
+// addCors() or allow(), so they note it.
+void noteRoute() {
+  const HTTPMethod m = g_server.method();
+  diag::route(m == HTTP_GET ? "GET" : m == HTTP_POST ? "POST" : m == HTTP_OPTIONS ? "OPTIONS" : "", g_server.uri().c_str());
+}
+
 void addCors() {
+  noteRoute();
   const String o = g_server.header("Origin");
   if (!corsOrigin(o)) return;
   g_server.sendHeader("Access-Control-Allow-Origin", o);
@@ -373,6 +381,7 @@ constexpr const char *kLockedMsg =
 // True if the request may go ahead; otherwise it has been answered. crossNode: a route another
 // node's page calls (Update all, Locate, adding a node to a cluster).
 bool allow(Level need, bool crossNode = false) {
+  if (!g_control) noteRoute();
   if (g_control) {
     // Passed on by a member (which checked its own login): the show's controls, nothing else
     if (need == Level::Control) return true;
@@ -604,7 +613,7 @@ void buildStatus(JsonDocument &d) {
   }
   if (g_ctx.net->apOn()) d["apSsid"] = g_ctx.net->apSsid(), d["apClients"] = WiFi.softAPgetStationNum();
   if (diag::crashed()) d["crashed"] = true;  // this boot followed a crash
-  if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
+  if (!diag::lastCrash().empty()) d["crashReport"] = true;  // the report itself: GET /api/events (A-41)
   if (diag::crashCount()) d["crashes"] = diag::crashCount();
   if (ota_guard::onTrial()) d["updateTrial"] = true;
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
@@ -620,6 +629,10 @@ void buildStatus(JsonDocument &d) {
   d["btSends"] = ds.sends;
   if (g_ctx.bluetoothUp && !*g_ctx.bluetoothUp) d["bluetoothOff"] = true;  // it failed to start: restart the node (A-82)
   d["btQueue"] = ds.queueDepth;
+  if (const uint32_t n = Esp32Advertiser::starts) {  // (O-20: how long a message's HCI commands take)
+    d["btStartUs"] = Esp32Advertiser::startUsTotal / n;
+    d["btStartUsMax"] = Esp32Advertiser::startUsMax;
+  }
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
   cluster::ShowState live;
@@ -754,6 +767,7 @@ void buildStatus(JsonDocument &d) {
       cl["version"] = k.version().counter;
       cl["synced"] = k.synced();
       cl["framesIn"] = k.framesIn();
+      if (const uint32_t dr = cluster_link::framesDropped()) cl["framesDropped"] = dr;
       cl["framesOut"] = k.framesOut();
       cl["rejected"] = k.rejected();
       // While it takes new firmware a node is out of the cluster, and what it knew of it is from
@@ -822,17 +836,14 @@ void buildStatus(JsonDocument &d) {
         }
       }
     }
-    // What happened to the nodes lately, newest last
+    // What happened to the nodes lately: how many so far, and whether a problem is recent. The
+    // list is GET /api/events, which the page asks for when the count moves (A-41: up to 24
+    // sentences rode in every status, four times a second, growing it from 2.5 to 6 KB)
     {
-      JsonArray ev = d["events"].to<JsonArray>();
+      d["eventCount"] = cluster_link::eventCount();
       const uint32_t now = millis();
-      for (const cluster_link::Event &e : cluster_link::events()) {
-        JsonObject o = ev.add<JsonObject>();
-        o["agoS"] = (now - e.atMs) / 1000;
-        if (e.at) o["at"] = e.at;
-        o["level"] = e.level;
-        o["text"] = e.text;
-      }
+      for (const cluster_link::Event &e : cluster_link::events())
+        if (e.level == 2 && now - e.atMs < 600000) d["eventProblem"] = true;
     }
     JsonObject ap = d["aputure"].to<JsonObject>();
     ap["state"] = state;
@@ -847,6 +858,7 @@ void buildStatus(JsonDocument &d) {
     ap["used"] = c.sidusUsed.size();      // addresses the cluster's nodes have sent from, of 255
     ap["radioError"] = Esp32Advertiser::lastError;
     if (const uint32_t sf = sidus_mesh::sequenceStoreFails()) ap["seqStoreFails"] = sf;  // A-138: nothing goes out
+    if (const int sf = sidus_mesh::taskStackFree(); sf >= 0) ap["taskStackFree"] = sf;  // (O-02: to size it)
     if (!g_removing.empty()) {
       JsonArray rm = ap["removing"].to<JsonArray>();
       for (uint8_t id : g_removing) {
@@ -957,6 +969,25 @@ void handleStatus() {
   addCors();
   JsonDocument d;
   buildStatus(d);
+  sendJson(200, d);
+}
+
+// What happened lately (newest last) and the last crash's report: asked for by the page when the
+// status's eventCount moves, not sent in every status (A-41)
+void handleEvents() {
+  addCors();
+  JsonDocument d;
+  JsonArray ev = d["events"].to<JsonArray>();
+  const uint32_t now = millis();
+  for (const cluster_link::Event &e : cluster_link::events()) {
+    JsonObject o = ev.add<JsonObject>();
+    o["agoS"] = (now - e.atMs) / 1000;
+    if (e.at) o["at"] = e.at;
+    o["level"] = e.level;
+    o["text"] = e.text;
+  }
+  d["count"] = cluster_link::eventCount();
+  if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
   sendJson(200, d);
 }
 
@@ -1305,7 +1336,20 @@ void handleRelease() {
 }
 
 // Sidus diagnostics: POST /api/sidus?cmd=selftest|scan runs a "sidus" command, GET returns the output
-void handleSidusGet() { g_server.send(200, "text/plain", sidus_mesh::output().c_str()); }
+void handleSidusGet() {
+  // In pieces from the log itself (O-17: two more copies of up to 6 KB were made to send it). The
+  // log only grows until it is full, so the length said first is there to send.
+  const size_t n = sidus_mesh::outputSize();
+  g_server.setContentLength(n);
+  g_server.send(200, "text/plain", "");
+  char b[256];
+  for (size_t at = 0; at < n;) {
+    size_t got = sidus_mesh::outputPiece(at, b, std::min(sizeof b, n - at));
+    if (!got) got = std::min(sizeof b, n - at), memset(b, ' ', got);  // (couldn't read it: the length still holds)
+    g_server.sendContent(b, got);
+    at += got;
+  }
+}
 void handleSidusPost() {
   if (!adminOnly()) return;  // a diagnostic that takes the radio: not for the API token
   sidus_mesh::command(std::string("sidus ") + reqArg("cmd").c_str());
@@ -1828,10 +1872,6 @@ void handleUpdateChunk() {
     g_uploadFd = g_server.client().fd();
     // (what the lights were waiting for stays queued: the advertiser is paused for the upload, and if
     // it fails they get it. Clearing it here left them on the step before, A-147)
-    if (ota_pull::busy()) {  // a downloaded update is being written: this one waits
-      g_updateError = "the node is installing a downloaded update";
-      return;
-    }
     g_ctx.updating(true);
     liveUpdating(true);
     g_updatePaused = true;
@@ -2205,12 +2245,25 @@ bool passToLeader() {
 
 void liveBegin();  // the live-update server, below
 void liveLoop();
+
+// The page's validator: a hash of the page as built, so a firmware with a changed page is never
+// served from a stale copy. A reload of an unchanged page is answered 304, one small packet,
+// where the whole 44 KB used to go each time, on the loop, the lights waiting (O-07)
+const char *pageTag() {
+  static char tag[12] = "";
+  if (!tag[0]) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < kPageGzLen; i++) h = (h ^ kPageGz[i]) * 16777619u;
+    snprintf(tag, sizeof tag, "\"%08lx\"", static_cast<unsigned long>(h));
+  }
+  return tag;
+}
 }  // namespace
 
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
-  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode"};
-  g_server.collectHeaders(headers, 4);
+  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode", "If-None-Match"};
+  g_server.collectHeaders(headers, 5);
   diag::everySecond(uploadWatch);
 
   g_server.on("/", HTTP_GET, [] {
@@ -2218,6 +2271,10 @@ void Web::begin(const WebContext &ctx) {
     g_server.sendHeader("X-Frame-Options", "DENY");
     g_server.sendHeader("Content-Security-Policy", "frame-ancestors 'none'");
     g_server.sendHeader("X-Content-Type-Options", "nosniff");
+    // The browser may keep it, asking each time whether it changed (O-07)
+    g_server.sendHeader("Cache-Control", "no-cache");
+    g_server.sendHeader("ETag", pageTag());
+    if (g_server.header("If-None-Match").indexOf(pageTag()) >= 0) return g_server.send(304);
     g_server.sendHeader("Content-Encoding", "gzip");
     g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
   });
@@ -2227,6 +2284,7 @@ void Web::begin(const WebContext &ctx) {
     g_server.send_P(200, "application/json", reinterpret_cast<const char *>(kChangelogGz), kChangelogGzLen);
   });
   g_server.on("/api/status", HTTP_GET, handleStatus);
+  g_server.on("/api/events", HTTP_GET, handleEvents);
   g_server.on("/api/config", HTTP_GET, handleGetConfig);
   g_server.on("/api/config", HTTP_POST, handlePostConfig);
   g_server.on("/api/pairing", HTTP_POST, handlePairing);
@@ -2275,7 +2333,6 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
-  ota_pull::addRoutes(g_server, [](bool install) { return install ? risky(true) : allow(Level::Admin, true); }, addCors);  // pull updates
   g_server.onNotFound(handleNotFound);
   g_server.begin();
   liveBegin();
@@ -2302,7 +2359,7 @@ constexpr uint16_t kLivePort = 81;
 constexpr int kLiveClients = 3;
 WiFiServer g_live(kLivePort);
 WiFiClient g_liveC[kLiveClients];
-String g_liveLast;
+uint32_t g_liveKey = 0;  // what was sent last, without its counters (aether/live_key.h, O-08)
 uint32_t g_liveAt = 0, g_liveFullAt = 0;
 
 // A page that has connected and is still sending its request. The request is collected as it
@@ -2443,11 +2500,15 @@ void liveLoop() {
   g_liveAt = now;
   JsonDocument d;
   buildStatus(d);
-  String out;
-  serializeJson(d, out);
-  if (out == g_liveLast && now - g_liveFullAt < 2000) return;
-  g_liveLast = out;
+  // A change on stage goes at once; counters and memory alone once a second (O-08: the whole
+  // status went four times a second, as its counters never matched the copy kept to compare)
+  const uint32_t key = live_key::of(d.as<JsonVariantConst>());
+  if (key == g_liveKey && now - g_liveFullAt < 1000) return;
+  g_liveKey = key;
   g_liveFullAt = now;
+  String out;
+  out.reserve(static_cast<unsigned>(measureJson(d)) + 1);
+  serializeJson(d, out);
   for (WiFiClient &c : g_liveC)
     if (c && c.connected() && !wsSend(c, out)) c.stop();
 }

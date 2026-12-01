@@ -2,10 +2,13 @@
 // fairness, per-light minimum interval and repeats.
 #include <unity.h>
 
+#include <string>
+
 #include "../fakes.h"
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
 #include "aether/fastcon_codec.h"
+#include "aether/ring.h"
 
 using namespace aether;
 
@@ -422,6 +425,82 @@ static void test_clear_queue_owes_the_values() {
   TEST_ASSERT_EQUAL(4, r.adv.started.size());
 }
 
+// O-09: the send queues are fixed rings (no heap): order kept round the wrap, the front taken
+// back, a full ring refuses, and a removal from the middle keeps the rest in order
+static void test_ring() {
+  Ring<int, 4> q;
+  for (int round = 0; round < 1000; round++) {  // the head goes round 250 times
+    TEST_ASSERT_TRUE(q.push_back(round));
+    TEST_ASSERT_TRUE(q.push_back(round + 1));
+    TEST_ASSERT_EQUAL(round, q.front());
+    q.pop_front();
+    TEST_ASSERT_EQUAL(round + 1, q.front());
+    q.pop_front();
+    TEST_ASSERT_TRUE(q.empty());
+  }
+  q.push_back(1), q.push_back(2), q.push_front(0), q.push_back(3);
+  TEST_ASSERT_TRUE(q.full());
+  TEST_ASSERT_FALSE(q.push_back(9));
+  TEST_ASSERT_FALSE(q.push_front(9));
+  TEST_ASSERT_EQUAL(0, q[0]);
+  TEST_ASSERT_EQUAL(3, q[3]);
+  q.eraseAt(1);
+  int want[] = {0, 2, 3}, k = 0;
+  for (int v : q) TEST_ASSERT_EQUAL(want[k++], v);
+  TEST_ASSERT_EQUAL(3, k);
+  q.eraseAt(7);  // past the end: nothing
+  TEST_ASSERT_EQUAL(3, q.size());
+  q.clear();
+  TEST_ASSERT_TRUE(q.empty());
+}
+
+// O-09: more than a thousand sends through the light queue (its ring wraps several times), then a
+// start the radio refuses: that light goes again first, ahead of the others
+static void test_queue_wraps_and_retries_at_front() {
+  OrderRig r;
+  for (int round = 0; round < 400; round++) {
+    for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(1 + (round + id) % 250)), true);
+    r.run(200);
+  }
+  r.run(3000);
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 1100);
+  TEST_ASSERT_TRUE(r.drv.idle());
+  TEST_ASSERT_EQUAL(0, r.drv.queueDepth());
+  r.order.clear();
+  r.adv.failNext = true;
+  r.drv.send(1, LightCommand::on(7), true);
+  r.drv.send(2, LightCommand::on(7), true);
+  r.drv.send(3, LightCommand::on(7), true);
+  r.runTracking(400, {1, 2, 3});
+  TEST_ASSERT_TRUE(r.order.size() >= 3);
+  TEST_ASSERT_EQUAL(1, r.order[0]);
+  TEST_ASSERT_EQUAL(2, r.order[1]);
+  TEST_ASSERT_EQUAL(3, r.order[2]);
+}
+
+// O-10: 16 bulbs set at once reach the last one within 450 ms (60 ms a light made it 0.9 s), and
+// every one still gets its value 3 times within 3 s (the first send and two refreshes)
+static void test_a_rush_reaches_every_light_fast() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().busyDurMs = 20;
+  for (uint8_t id = 1; id <= 16; id++) r.drv.send(id, LightCommand::on(200), true);
+  r.run(3000);
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 48);
+  const uint32_t last = r.adv.started[15].at - r.adv.started[0].at;
+  TEST_ASSERT_TRUE_MESSAGE(last <= 450, std::to_string(last).c_str());
+  // the first sends were short, the refreshes full length
+  TEST_ASSERT_UINT32_WITHIN(1, 30, r.adv.started[1].at - r.adv.started[0].at);
+  TEST_ASSERT_TRUE(r.drv.idle());
+  // and a light changed on its own still gets the full burst
+  const size_t before = r.adv.started.size();
+  r.drv.send(1, LightCommand::on(10), true);
+  r.drv.send(2, LightCommand::on(10), true);
+  r.run(200);
+  TEST_ASSERT_EQUAL_UINT32(60, r.adv.started[before + 1].at - r.adv.started[before].at);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -446,5 +525,8 @@ int main(int, char **) {
   RUN_TEST(test_keep_alive_waits_its_turn);
   RUN_TEST(test_refused_starts_back_off);
   RUN_TEST(test_clear_queue_owes_the_values);
+  RUN_TEST(test_ring);
+  RUN_TEST(test_queue_wraps_and_retries_at_front);
+  RUN_TEST(test_a_rush_reaches_every_light_fast);
   return UNITY_END();
 }

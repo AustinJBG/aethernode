@@ -125,9 +125,12 @@ bool forEachModel(const uint8_t *comp, size_t len, Fn fn) {
 // and stored again when the margin is half used. A-138: a store that failed was taken as done, so
 // after the next restart numbers were used again and the lights ignored the node. Now a number is
 // handed out only below what was stored; a failed store is counted and tried again a second later.
+// O-18: stored 2048 ahead once half of that is used, so a flash write every 1024 messages (about
+// a minute of an Aputure fade) instead of every 64 (every 4 s, each a stall of the loop). A
+// restart skips at most 2048 of the 16.7 million numbers.
 // Not thread-safe: the caller locks around take() and due()/stored(), and stores outside its lock.
 struct SeqAlloc {
-  static constexpr uint32_t kBlock = 128, kMargin = 64, kRetryMs = 1000;
+  static constexpr uint32_t kBlock = 2048, kMargin = 1024, kRetryMs = 1000;
   uint32_t next = 1;
   uint32_t saved = 0;  // numbers below this are safe after a restart
   uint32_t fails = 0;

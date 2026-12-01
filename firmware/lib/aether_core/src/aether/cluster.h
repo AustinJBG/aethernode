@@ -38,6 +38,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -220,9 +221,16 @@ struct InputMsg {
   uint8_t kind = 0;  // SourceKind (sACN or Art-Net)
   uint8_t priority = 100;
   uint16_t offset = 0, total = 0;
-  std::string name;
+  // Fixed, so a frame read or sent takes nothing from the heap (A-42: a name past 15 characters
+  // was a heap block per frame, 33 a second per console)
+  char name[kInputName + 1] = {0};
   const uint8_t *slots = nullptr;
   size_t n = 0;
+  void setName(const char *s) {
+    strncpy(name, s ? s : "", kInputName);
+    name[kInputName] = '\0';
+  }
+  size_t nameLen() const { return strnlen(name, kInputName); }
 };
 
 struct Version {
@@ -396,6 +404,9 @@ class Core {
   void localChange(const std::string &blob);
   // A newer version arrived (once). After applying it, call setShared(v, <our copy of it>).
   bool takeReceived(Version &v, std::string &blob);
+  // Bytes the receive side still holds (what is being collected, and a finished version not yet
+  // taken): 0 once a version has been taken (O-14: a member used to keep a dead copy for good)
+  size_t receiveHeld() const { return rx_.capacity() + receivedBlob_.capacity() + rxGot_.capacity() / 8; }
 
   void onFrame(const uint8_t src[6], const uint8_t *frame, size_t n, int rssi);
 

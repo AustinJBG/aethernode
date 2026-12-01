@@ -786,7 +786,7 @@ static void test_show_frames() {
   a.core.onInput = [&](const InputMsg &m) {
     atA++;
     TEST_ASSERT_TRUE(m.from == b.id());
-    TEST_ASSERT_EQUAL_STRING("Console", m.name.c_str());
+    TEST_ASSERT_EQUAL_STRING("Console", m.name);
     TEST_ASSERT_EQUAL(400, m.total);
     memcpy(slots + m.offset, m.slots, m.n);
   };
@@ -794,8 +794,9 @@ static void test_show_frames() {
   uint8_t dmx[400];
   for (int i = 0; i < 400; i++) dmx[i] = static_cast<uint8_t>(i * 3);
   InputMsg m;
-  m.tag = 1, m.kind = 1, m.priority = 120, m.name = "Console", m.total = 400;
-  const size_t cap = kMaxBody - kInputHead - m.name.size();
+  m.tag = 1, m.kind = 1, m.priority = 120, m.total = 400;
+  m.setName("Console");
+  const size_t cap = kMaxBody - kInputHead - m.nameLen();
   for (size_t off = 0; off < 400; off += cap) {
     m.offset = static_cast<uint16_t>(off), m.slots = dmx + off, m.n = std::min<size_t>(cap, 400 - off);
     TEST_ASSERT_TRUE(b.core.sendInput(m));
@@ -1020,6 +1021,9 @@ static void test_refused_version_is_not_claimed_and_is_asked_for_again_later() {
   Version v;
   std::string blob;
   TEST_ASSERT_TRUE(b.core.takeReceived(v, blob));
+  // (O-14) once taken, nothing of the transfer is left held: the blob is the app's copy
+  TEST_ASSERT_TRUE(blob.size() >= 1000);
+  TEST_ASSERT_TRUE_MESSAGE(b.core.receiveHeld() < 32, std::to_string(b.core.receiveHeld()).c_str());
   b.core.refuse(v);
   TEST_ASSERT_EQUAL(0, b.core.version().counter);
   run(clock, air, 1500);

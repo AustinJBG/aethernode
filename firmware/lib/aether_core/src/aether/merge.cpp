@@ -132,19 +132,21 @@ void Merger::onPerAddressPriority(const SourceId &id, uint16_t universe, const u
   if (si < 0) return;
   Source &s = sources_[si];
   const uint32_t now = clock_.millis();
-  std::vector<uint8_t> p(prio, prio + std::min<size_t>(count, 512));
+  const size_t n = std::min<size_t>(count, 512);
+  size_t i = 0;
+  while (i < s.papUniverses.size() && s.papUniverses[i] != universe) i++;
+  if (i == s.papUniverses.size()) {  // a universe's first: its place, kept for the next ones
+    s.papUniverses.push_back(universe);
+    s.pap.emplace_back();
+    s.pap.back().reserve(512);
+    s.papSeenMs.push_back(now);
+  }
+  // Written in place: no heap per packet (A-42: a 512-byte vector each time)
+  std::vector<uint8_t> &p = s.pap[i];
+  p.assign(prio, prio + n);
   for (uint8_t &x : p)
     if (x > 200) x = 200;
-  for (size_t i = 0; i < s.papUniverses.size(); i++) {
-    if (s.papUniverses[i] == universe) {
-      s.pap[i] = p;
-      s.papSeenMs[i] = now;
-      return;
-    }
-  }
-  s.papUniverses.push_back(universe);
-  s.pap.push_back(p);
-  s.papSeenMs.push_back(now);
+  s.papSeenMs[i] = now;
 }
 
 void Merger::dropSource(int i) { sources_[i] = Source(); }

@@ -490,7 +490,7 @@ void test_a_failing_store_never_reuses_a_number() {
   lastGood = upTo;
   bool storesWork = true;
   size_t zeros = 0;
-  for (int i = 0; i < 1000; i++) {
+  for (int i = 0; i < 5000; i++) {
     if (i == 100) storesWork = false;  // the flash stops taking it
     if (s.due(now, upTo)) {
       s.stored(upTo, storesWork, now);
@@ -515,6 +515,33 @@ void test_a_failing_store_never_reuses_a_number() {
   TEST_ASSERT_TRUE(s.due(now, upTo));
   s.stored(upTo, true, now);
   TEST_ASSERT_EQUAL_UINT32(1, s.take());
+}
+
+// O-18: the count is stored ahead in big steps: 10,000 numbers take at most 10 writes, and a
+// restart from any stored count never hands out a number already used
+void test_sequence_numbers_are_stored_rarely() {
+  SeqAlloc s;
+  s.begin(0);
+  uint32_t upTo = 0, writes = 0, lastStored = 0, top = 0;
+  for (int i = 0; i < 10000; i++) {
+    if (s.due(0, upTo)) {
+      s.stored(upTo, true, 0);
+      lastStored = upTo, writes++;
+    }
+    const uint32_t n = s.take();
+    TEST_ASSERT_TRUE(n > top);
+    top = n;
+    if (i % 997 == 0) {  // a restart now, from what is stored: it starts above every number used
+      SeqAlloc after;
+      after.begin(lastStored);
+      uint32_t u = 0;
+      TEST_ASSERT_TRUE(after.due(0, u));
+      after.stored(u, true, 0);
+      TEST_ASSERT_TRUE(after.take() > top);
+    }
+  }
+  TEST_ASSERT_TRUE_MESSAGE(writes <= 10, std::to_string(writes).c_str());
+  TEST_ASSERT_TRUE(writes >= 5);
 }
 
 // ---- keys (A-80) -------------------------------------------------------------------------------------
@@ -573,6 +600,7 @@ int main(int, char **) {
   RUN_TEST(test_composition_walk);
   RUN_TEST(test_sequence_numbers_wait_for_a_store);
   RUN_TEST(test_a_failing_store_never_reuses_a_number);
+  RUN_TEST(test_sequence_numbers_are_stored_rarely);
   RUN_TEST(test_keys_wait_for_a_job);
   return UNITY_END();
 }

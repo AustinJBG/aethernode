@@ -29,6 +29,7 @@ class SettingsStore {
   void erase();
 
   void markDirty(uint32_t nowMs) { t_.markDirty(nowMs); }
+  uint32_t changes() const { return t_.changes(); }  // (O-03)
   // Writes pending changes once they've been quiet for `quietMs`. Call every loop.
   void loop(const NodeConfig &cfg, uint32_t nowMs, uint32_t quietMs = 3000);
   bool dirty() const { return t_.dirty(); }

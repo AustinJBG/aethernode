@@ -2,6 +2,8 @@
 // park, grand master and blackout.
 #include <unity.h>
 
+#include <cstdlib>
+#include <new>
 #include <vector>
 
 #include "../fakes.h"
@@ -9,6 +11,17 @@
 #include "aether/patch.h"
 
 using namespace aether;
+
+// Every heap allocation in this program is counted (A-42: per-packet ones fail on a fragmented
+// heap, and nothing catches std::bad_alloc on the node: it restarts)
+static size_t g_news = 0;
+void *operator new(size_t n) {
+  g_news++;
+  if (void *p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
 
 void setUp() {}
 void tearDown() {}
@@ -435,8 +448,33 @@ void test_effect_shapes() {
   TEST_ASSERT_EQUAL(0, fx.start(sp, 0));  // eight at most
 }
 
+// A-42: a console's packets and its per-address priority packets take nothing from the heap once
+// the source is in (a priority packet was a 512-byte block each time)
+void test_repeated_packets_take_no_heap() {
+  Rig r;
+  std::vector<uint8_t> pap(512, 150);
+  const char *name = "a console name past sixteen characters";
+  for (int warm = 0; warm < 2; warm++) {
+    r.set(0, 255, 1);
+    r.sacn(1, 100, name);
+    r.merger.onPerAddressPriority(cid(1), 1, pap.data(), pap.size());
+    r.step(1);
+  }
+  const size_t before = g_news;
+  for (int i = 0; i < 100; i++) {
+    r.set(0, 255, static_cast<uint8_t>(i));
+    pap[0] = static_cast<uint8_t>(100 + i);
+    r.sacn(1, 100, name);
+    r.merger.onPerAddressPriority(cid(1), 1, pap.data(), pap.size());
+    r.step(1);
+  }
+  TEST_ASSERT_EQUAL_MESSAGE(0, g_news - before, "heap blocks taken by 100 packets");
+  TEST_ASSERT_EQUAL(99, r.out(0).r);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_repeated_packets_take_no_heap);
   RUN_TEST(test_highest_priority_wins_per_fixture);
   RUN_TEST(test_ltp_at_equal_priority);
   RUN_TEST(test_htp_dimmer_option);

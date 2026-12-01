@@ -83,8 +83,43 @@ static void test_across_the_clock_wrap() {
   TEST_ASSERT_TRUE(t.due(0xFFFFFFF0u + 30000u, 3000));
 }
 
+// O-03: the cluster writes our data out to compare only when the stores' change count moved,
+// when it has more to publish, and once a minute whatever
+static void test_cluster_rechecks_only_after_a_change() {
+  SaveTimer cfg, show;
+  RecheckGate g;
+  auto changes = [&] { return cfg.changes() + show.changes(); };
+  uint32_t now = 1000, builds = 0;
+  auto check = [&](bool more = false) {
+    if (g.due(changes(), now, more)) g.built(changes(), now), builds++;
+  };
+  check();
+  TEST_ASSERT_EQUAL(1, builds);  // the first time
+  for (int i = 0; i < 20; i++) now += 2000, check();
+  TEST_ASSERT_EQUAL(1, builds);  // 40 s of nothing: no more
+  show.markDirty(now);
+  now += 2000, check();
+  TEST_ASSERT_EQUAL(2, builds);  // a show edit: exactly one
+  now += 2000, check();
+  TEST_ASSERT_EQUAL(2, builds);
+  cfg.saved();  // a save with no mark before it (saveNow) counts as a change too
+  now += 2000, check();
+  TEST_ASSERT_EQUAL(3, builds);
+  now += 2000, check(true);  // more to publish
+  TEST_ASSERT_EQUAL(4, builds);
+  now += RecheckGate::kFullMs, check();  // and once a minute whatever
+  TEST_ASSERT_EQUAL(5, builds);
+  // a build that didn't happen (no memory) is tried again at the next check
+  show.markDirty(now);
+  now += 2000;
+  TEST_ASSERT_TRUE(g.due(changes(), now, false));
+  now += 2000;
+  TEST_ASSERT_TRUE(g.due(changes(), now, false));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_cluster_rechecks_only_after_a_change);
   RUN_TEST(test_changes_are_batched);
   RUN_TEST(test_failed_save_waits_before_the_next_try);
   RUN_TEST(test_a_failed_save_is_tried_again_whoever_asked);

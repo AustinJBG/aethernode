@@ -17,6 +17,7 @@
 #include "aether/config.h"
 #include "aether/hci_parse.h"
 #include "aether/mesh_net.h"
+#include "aether/ring.h"
 #include "aether/hal.h"
 #include "aether/sidus.h"
 #include "esp32_hci.h"
@@ -29,7 +30,10 @@ namespace {
 // ---- output ------------------------------------------------------------------------------------
 
 SemaphoreHandle_t g_outLock = nullptr;
-std::string g_out;
+// The last 2 KB of what the pairing, scans and the self-test said, for GET /api/sidus. Fixed (O-17:
+// a string that grew to 6 KB with the first pairing and never gave it back, copied twice more to
+// send it).
+Ring<char, 2048> g_out;
 
 void say(const char *fmt, ...) {
   char buf[256];
@@ -39,8 +43,10 @@ void say(const char *fmt, ...) {
   va_end(ap);
   Serial.print(buf);
   if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(50)) == pdTRUE) {
-    g_out += buf;
-    if (g_out.size() > 6000) g_out.erase(0, g_out.size() - 5000);
+    for (const char *p = buf; *p; p++) {
+      if (g_out.full()) g_out.pop_front();  // (the oldest goes)
+      g_out.push_back(*p);
+    }
     xSemaphoreGive(g_outLock);
   }
 }
@@ -225,11 +231,17 @@ void loadSeq() {
   storeSeqIfDue();
 }
 
-// The next sequence number; 0 when none is safe to use (the count couldn't be stored)
+// The next sequence number; 0 when none is safe to use (the count couldn't be stored). The count
+// is stored ahead from loop(), between messages (O-18: it was written inside the encode); here
+// only when none is left.
 uint32_t nextSeq() {
+  portENTER_CRITICAL(&g_seqMux);
+  uint32_t s = g_seq.take();
+  portEXIT_CRITICAL(&g_seqMux);
+  if (s) return s;
   storeSeqIfDue();
   portENTER_CRITICAL(&g_seqMux);
-  const uint32_t s = g_seq.take();
+  s = g_seq.take();
   portEXIT_CRITICAL(&g_seqMux);
   return s;
 }
@@ -309,7 +321,7 @@ bool takeAir() {
     g_air.done();  // gave up: the light drivers carry on (it used to stay asked for, and they never ran again)
     return false;
   }
-  xQueueReset(g_rx);
+  if (g_rx) xQueueReset(g_rx);
   const uint8_t off[2] = {0, 0};
   const int s0 = hci::command(hci::kLeSetScanEnable, off, 2);
   const uint8_t p[7] = {0x00, 0x30, 0x00, 0x30, 0x00, 0x00, 0x00};  // passive, 30 ms of every 30 ms
@@ -1182,11 +1194,10 @@ void begin(Advertiser &adv) {
   g_adv = &adv;
   g_outLock = xSemaphoreCreateMutex();
   g_pairLock = xSemaphoreCreateMutex();
-  g_rx = xQueueCreate(32, sizeof(Rx));
   g_jobs = xQueueCreate(4, sizeof(Job));
   hci::onReport2(onReport);
   loadSeq();
-  xTaskCreatePinnedToCore(task, "sidus", 12288, nullptr, 1, nullptr, 1);
+  // (the task and its report queue start with the first job: O-02)
 }
 
 namespace {
@@ -1246,12 +1257,30 @@ bool loop() {
     afterKeys();
     say("Sidus keys: the new ones are in\n");
   }
+  storeSeqIfDue();  // (O-18: the count ahead, between messages)
   return g_air.loop([] { g_adv->stop(); });
 }
 
 void onAirBack(void (*fn)()) { g_airBack = fn; }
 
-static bool queueJob(const Job &j) { return g_jobs && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
+// The task that runs the jobs (pairing, battery reads, resets, the self-test) and its queue of
+// scan reports start with the first job: a node with no Aputure light never pays for them (O-02:
+// 12 KB of stack and 1.3 KB of queue on every node). Its stack's low-water mark is in the status
+// (aputure.taskStackFree) so it can be sized from a real reading.
+TaskHandle_t g_task = nullptr;
+constexpr uint32_t kTaskStack = 12288;
+
+static bool startTask() {
+  if (g_task) return true;
+  if (!g_rx) g_rx = xQueueCreate(32, sizeof(Rx));
+  if (!g_rx) return false;
+  if (xTaskCreatePinnedToCore(task, "sidus", kTaskStack, nullptr, 1, &g_task, 1) != pdPASS) return g_task = nullptr, false;
+  return true;
+}
+
+static bool queueJob(const Job &j) { return g_jobs && startTask() && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
+
+int taskStackFree() { return g_task ? static_cast<int>(uxTaskGetStackHighWaterMark(g_task)) : -1; }
 
 bool startPairing(uint16_t addr) {
   if (!g_jobs) return false;  // Bluetooth is off
@@ -1387,13 +1416,22 @@ bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs) {
   return ok;
 }
 
-std::string output() {
-  std::string s;
+size_t outputSize() {
+  size_t n = 0;
   if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(100)) == pdTRUE) {
-    s = g_out;
+    n = g_out.size();
     xSemaphoreGive(g_outLock);
   }
-  return s;
+  return n;
+}
+
+size_t outputPiece(size_t from, char *dst, size_t cap) {
+  size_t n = 0;
+  if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+    for (; n < cap && from + n < g_out.size(); n++) dst[n] = g_out[from + n];
+    xSemaphoreGive(g_outLock);
+  }
+  return n;
 }
 
 }  // namespace sidus_mesh

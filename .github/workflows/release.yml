@@ -2,7 +2,7 @@
 #   - a GitHub release with the full USB images, the Wi-Fi update files and the flash scripts
 #   - the GitHub Pages site (https://austinjbg.github.io/aethernode/): the web installer
 #     (installer/index.html) with its images, and the update feed nodes check (ota/latest.json
-#     plus each board's update file, see scripts/ota_feed.py and firmware/src/ota_pull.h)
+#     plus each board's update file, see scripts/ota_feed.py and firmware/web/ota.js: the page reads it)
 #
 # Run by hand (Actions > Release > Run workflow) on a branch, it builds everything and keeps it as
 # the run's artifacts without publishing: nodes only ever see firmware from a tag.

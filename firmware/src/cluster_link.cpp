@@ -1,5 +1,6 @@
 #include "cluster_link.h"
 
+#include "aether/save_timer.h"
 #include "aether/by_light.h"
 #include "aether/cluster_show.h"
 #include "aether/version.h"
@@ -12,6 +13,7 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/message_buffer.h>
 
 #include "diag.h"
 #include <esp_random.h>
@@ -145,11 +147,17 @@ AdoptCrypto g_adoptCrypto;
 adopt::NewNode *g_new = nullptr;
 adopt::Scout *g_scout = nullptr;
 cluster::Core *g_core = nullptr;
-QueueHandle_t g_rx = nullptr;
+// Frames from the radio for loop(), each its sender and its bytes, in 2 KB (O-15: a queue of 24
+// full-size frames held 6.2 KB for good, where most frames are short Hellos). One writer, the
+// radio's callback; one reader, loop(). Full: the frame is dropped (counted), the senders repeat.
+MessageBufferHandle_t g_rx = nullptr;
+constexpr size_t kRxBytes = 2048;
+volatile uint32_t g_rxDropped = 0;
 Preferences g_prefs;
 bool g_prefsOpen = false;
 uint32_t g_counterMark = 0;  // counters below this may have been used
 uint32_t g_lastHash = 0;
+RecheckGate g_recheck;  // when ours is written out to compare (O-03)
 uint32_t g_lastCheckMs = 0;
 uint64_t g_selfId = 0;
 
@@ -187,7 +195,7 @@ struct InSource {  // leader: a source a member passes on
   uint64_t from = 0;
   uint8_t tag = 0;
   SourceId id;
-  std::string name;
+  char name[64] = {0};  // "<member>: <its name>", rewritten only when it changes (A-42)
   uint8_t slots[512];
 };
 std::vector<InSource> g_in;
@@ -286,9 +294,9 @@ void forwardInput(uint32_t now) {
     m.tag = s.tag;
     m.kind = s.kind;
     m.priority = s.priority;
-    m.name = s.name;
+    m.setName(s.name);
     m.total = s.n;
-    const size_t cap = cluster::kMaxBody - cluster::kInputHead - m.name.size();
+    const size_t cap = cluster::kMaxBody - cluster::kInputHead - m.nameLen();
     for (size_t off = 0; off < m.total; off += cap) {
       m.offset = static_cast<uint16_t>(off);
       m.slots = s.slots + off;
@@ -335,9 +343,9 @@ void showLoop(uint32_t now) {
   }
   if (r != Role::Leader) {
     for (bool &v : g_sentValid) v = false;
-    g_in.clear();
+    if (g_in.capacity()) std::vector<InSource>().swap(g_in);  // (its memory back: only a leader uses it)
   }
-  if (r != Role::Member) g_fwd.clear();
+  if (r != Role::Member && g_fwd.capacity()) std::vector<FwdSource>().swap(g_fwd);
   g_wasLeader = r == Role::Leader;
   if (r == Role::Leader) leaderSend(now);
   if (r == Role::Member) forwardInput(now);
@@ -383,14 +391,14 @@ void onInputTap(const SourceId &id, SourceKind kind, const char *name, uint8_t p
     if (f.id == id) s = &f;
   if (!s) {
     if (g_fwd.size() >= 4) g_fwd.erase(g_fwd.begin());
+    g_fwd.reserve(4);  // (once: no heap per source or packet after the first, A-42)
     g_fwd.emplace_back();
     s = &g_fwd.back();
     s->id = id;
     s->tag = g_nextTag++;
   }
   // (only a change goes at once: O-05)
-  s->take(static_cast<uint8_t>(kind), prio, std::string(name ? name : "").substr(0, cluster::kInputName), slots,
-          std::min<size_t>(n, g_maxSlot), now);
+  s->take(static_cast<uint8_t>(kind), prio, name, slots, std::min<size_t>(n, g_maxSlot), now);
 }
 
 // Leader: a member's console input, merged as if it had come here
@@ -400,6 +408,7 @@ void onInput(const cluster::InputMsg &m) {
     if (x.from == m.from && x.tag == m.tag) s = &x;
   if (!s) {
     if (g_in.size() >= 6) g_in.erase(g_in.begin());
+    g_in.reserve(6);  // (once: A-42)
     g_in.emplace_back();
     s = &g_in.back();
     s->from = m.from;
@@ -411,10 +420,12 @@ void onInput(const cluster::InputMsg &m) {
     memset(s->slots, 0, sizeof(s->slots));
   }
   const cluster::Member *mem = std::as_const(*g_core).member(m.from);
-  s->name = (mem ? mem->name : std::string("member")) + ": " + m.name;
+  char nm[sizeof(s->name)];
+  snprintf(nm, sizeof nm, "%s: %s", mem ? mem->name.c_str() : "member", m.name);
+  if (strcmp(nm, s->name) != 0) memcpy(s->name, nm, sizeof nm);
   memcpy(s->slots + m.offset, m.slots, m.n);
   if (m.offset + m.n < m.total) return;  // the rest follows in the next frame
-  g_h.node->injectUniverse(s->id, static_cast<SourceKind>(m.kind), s->name.c_str(), m.priority, s->slots, m.total);
+  g_h.node->injectUniverse(s->id, static_cast<SourceKind>(m.kind), s->name, m.priority, s->slots, m.total);
 }
 
 volatile bool g_updating = false;
@@ -424,11 +435,10 @@ void onRecv(const uint8_t *mac, const uint8_t *data, int len) {
   if (!g_rx || g_updating || len < 4 || len > static_cast<int>(cluster::kMaxFrame) || data[0] != cluster::kMagic0 ||
       (data[1] != cluster::kMagic1 && data[1] != adopt::kMagic1))
     return;
-  RxFrame f;
-  memcpy(f.mac, mac, 6);
-  f.len = static_cast<uint8_t>(len);
-  memcpy(f.data, data, len);
-  xQueueSend(g_rx, &f, 0);  // full: dropped, the senders repeat themselves
+  uint8_t m[6 + cluster::kMaxFrame];
+  memcpy(m, mac, 6);
+  memcpy(m + 6, data, len);
+  if (!xMessageBufferSend(g_rx, m, 6 + static_cast<size_t>(len), 0)) g_rxDropped++;  // the senders repeat themselves
 }
 
 // What we hold has more in it than the version it came from (Sidus addresses only we knew were
@@ -569,6 +579,7 @@ void moveSidusAddress() {
 // ---- node health: what happened to each member, and why ---------------------------------------
 std::vector<Event> g_events;
 constexpr size_t kMaxEvents = 24;
+uint32_t g_eventCount = 0;  // every event so far: the page fetches the list when it moves (A-41)
 
 void addEvent(uint8_t level, const std::string &text) {
   Event e;
@@ -579,6 +590,7 @@ void addEvent(uint8_t level, const std::string &text) {
   e.text = text;
   if (g_events.size() >= kMaxEvents) g_events.erase(g_events.begin());
   g_events.push_back(e);
+  g_eventCount++;
   g_h.log->printf("%s%s\n", level ? "WARN " : "", text.c_str());
 }
 
@@ -714,7 +726,7 @@ void begin(const Hooks &h) {
   core.onInput = onInput;
   core.onControl = [](uint64_t, const std::string &cmd) { return g_h.control ? g_h.control(cmd) : 501; };
   h.node->inputTap = onInputTap;
-  g_rx = xQueueCreate(24, sizeof(RxFrame));
+  g_rx = xMessageBufferCreate(kRxBytes);
   g_prefsOpen = g_prefs.begin("cluster", false);
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -826,7 +838,13 @@ void loop() {
     startSettling(g_h.clock->millis());
   }
   RxFrame f;
-  for (int i = 0; i < 16 && xQueueReceive(g_rx, &f, 0) == pdTRUE; i++) {
+  uint8_t m[6 + cluster::kMaxFrame];
+  for (int i = 0; i < 16; i++) {
+    const size_t got = xMessageBufferReceive(g_rx, m, sizeof m, 0);
+    if (got < 6 + 4) break;
+    memcpy(f.mac, m, 6);
+    f.len = static_cast<uint8_t>(got - 6);
+    memcpy(f.data, m + 6, f.len);
     if (f.data[1] == adopt::kMagic1) {
       if (g_new) g_new->onFrame(f.data, f.len, f.rssi);
       if (g_scout) g_scout->onFrame(f.data, f.len, f.rssi);
@@ -901,8 +919,10 @@ void loop() {
     } else if (!g_core->behind() && g_settle.done()) {
       // (g_settled: not in the first seconds after a start. "Behind" only knows the members heard
       // so far, and a node that had heard none yet published over a newer version it hadn't seen.)
-      const std::string mine = buildBlob();
-      if (!mine.empty()) {  // "": no memory to write it out in full just now
+      const uint32_t changes = g_h.changes ? g_h.changes() : 0;
+      const std::string mine = g_recheck.due(changes, now, g_more || !g_h.changes) ? buildBlob() : std::string();
+      if (!mine.empty()) {  // "": not due, or no memory to write it out in full just now
+        g_recheck.built(changes, now);
         const uint32_t h = cluster::hash(mine);
         if (h != g_lastHash || g_more) {
           g_more = false;
@@ -938,7 +958,7 @@ bool isUpdating() { return g_updating; }
 void updating(bool on) {
   g_updating = on;
   if (on) g_updatingSinceMs = g_h.clock->millis();
-  if (!on && g_rx) xQueueReset(g_rx);  // failed: drop what came in before, the others repeat themselves
+  if (!on && g_rx) xMessageBufferReset(g_rx);  // failed: drop what came in before, the others repeat themselves
   if (!on) startSettling(g_h.clock ? g_h.clock->millis() : 0);  // and listen before acting (A-64)
   if (!g_core || !g_h.health) return;
   cluster::Health h = g_h.health(true);
@@ -954,6 +974,8 @@ void updating(bool on) {
 }
 
 const std::vector<Event> &events() { return g_events; }
+uint32_t eventCount() { return g_eventCount; }
+uint32_t framesDropped() { return g_rxDropped; }
 
 const adopt::NewNode &newNode() { return *g_new; }
 const adopt::Scout &scout() { return *g_scout; }

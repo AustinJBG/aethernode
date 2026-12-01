@@ -11,7 +11,7 @@ project_dir = env["PROJECT_DIR"]  # noqa: F821
 out = os.path.join(project_dir, "include", "web_page.gen.h")
 
 # Page parts kept in their own files, each run after index.html's script (so they can use its
-# helpers). web/ota.js: Setup > System > Updates (pull updates, see src/ota_pull.h).
+# helpers). web/ota.js: Setup > System > Updates (the page reads the update feed and installs from it).
 EXTRA_SCRIPTS = ["ota.js"]
 
 

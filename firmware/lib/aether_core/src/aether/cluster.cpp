@@ -656,14 +656,14 @@ void Core::handleControl(uint64_t from, const uint8_t *b, size_t n) {
 
 bool Core::sendInput(const InputMsg &m) {
   if (!active_) return false;
-  const size_t nl = std::min(m.name.size(), kInputName);
+  const size_t nl = m.nameLen();
   if (kInputHead + nl + m.n > kMaxBody) return false;
   uint8_t b[kMaxBody];
   b[0] = m.tag, b[1] = m.kind, b[2] = m.priority;
   put16(b + 3, m.offset);
   put16(b + 5, m.total);
   b[7] = static_cast<uint8_t>(nl);
-  memcpy(b + kInputHead, m.name.data(), nl);
+  memcpy(b + kInputHead, m.name, nl);
   if (m.n) memcpy(b + kInputHead + nl, m.slots, m.n);
   return sendFrame(Type::Input, b, kInputHead + nl + m.n);
 }
@@ -799,7 +799,8 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
         m.tag = body[0], m.kind = body[1], m.priority = body[2];
         m.offset = get16(body + 3);
         m.total = get16(body + 5);
-        m.name.assign(reinterpret_cast<const char *>(body + kInputHead), body[7]);
+        memcpy(m.name, body + kInputHead, body[7]);  // (body[7] <= kInputName: checked above)
+        m.name[body[7]] = '\0';
         m.slots = body + kInputHead + body[7];
         m.n = bn - kInputHead - body[7];
         if (m.total <= 512 && m.offset + m.n <= m.total) onInput(m);

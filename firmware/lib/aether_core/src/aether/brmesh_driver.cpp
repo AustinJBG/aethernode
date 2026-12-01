@@ -132,12 +132,12 @@ bool BrMeshDriver::queueRefresh(uint32_t now, uint32_t lateMs, bool first) {
 }
 
 bool BrMeshDriver::pickNext(uint32_t now, uint8_t &id) {
-  for (auto it = order_.begin(); it != order_.end(); ++it) {
-    const Slot &s = slots_[*it];
+  for (size_t i = 0; i < order_.size(); i++) {
+    const Slot &s = slots_[order_[i]];
     if (tun_.perLightMinIntervalMs == 0 || !s.everSent ||
         now - s.lastSendAtMs >= tun_.perLightMinIntervalMs) {
-      id = *it;
-      order_.erase(it);
+      id = order_[i];
+      order_.eraseAt(i);
       return true;
     }
   }
@@ -171,6 +171,11 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   }
   failStreak_ = 0, retryGapMs_ = 0;
 
+  // A rush: a new value's first send is short while it lasts (O-10)
+  if (tun_.busyDurMs && tun_.refresh1Ms && order_.size() >= tun_.busyQueue) rush_ = true;
+  const bool shortSend = rush_ && tun_.busyDurMs && tun_.refresh1Ms && !refresh && !s.keeping && !s.firstSendDone;
+  burstMs_ = shortSend ? std::min(tun_.busyDurMs, tun_.advDurationMs) : tun_.advDurationMs;
+
   sends_++;
   if (!refresh && busySlots_ < 255) busySlots_++;
   if (!s.firstSendDone) {
@@ -203,13 +208,14 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
 void BrMeshDriver::tick() {
   const uint32_t now = clock_.millis();
   // Fall through the states in one tick, so the next command starts exactly duration + gap later.
-  if (state_ == State::Advertising && now - stateStartMs_ >= tun_.advDurationMs) {
+  if (state_ == State::Advertising && now - stateStartMs_ >= burstMs_) {
     adv_.stop();
     state_ = State::Gap;
     stateStartMs_ = now;
   }
   if (state_ == State::Gap && now - stateStartMs_ >= (retryGapMs_ ? retryGapMs_ : tun_.gapMs)) state_ = State::Idle;
   if (state_ != State::Idle || paused_) return;
+  if (order_.empty()) rush_ = false;
   if (tun_.refresh1Ms || tun_.refresh2Ms) {
     if (order_.empty() && raw_.empty()) {
       busySlots_ = 0;
@@ -257,6 +263,7 @@ void BrMeshDriver::startRaw(uint32_t now) {
   }
   failStreak_ = 0, retryGapMs_ = 0;
   raw_.pop_front();
+  burstMs_ = tun_.advDurationMs;
   sends_++;
   if (busySlots_ < 255) busySlots_++;
   state_ = State::Advertising;

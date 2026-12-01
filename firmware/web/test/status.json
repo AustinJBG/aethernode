@@ -101,14 +101,7 @@
    }
   ]
  },
- "events": [
-  {
-   "agoS": 60,
-   "at": 0,
-   "level": 0,
-   "text": "This node joined the Wi-Fi"
-  }
- ],
+ "eventCount": 1,
  "aputure": {
   "state": "idle",
   "sends": 5,

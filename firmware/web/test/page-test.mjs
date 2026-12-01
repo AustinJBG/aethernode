@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -113,7 +114,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, seq: 40, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [], removeBodies: [],
+  status: leader, down: false, viaLeader: false, seq: 40, taken: null, posts: [], fixtureBodies: [], holdFixture: false, removeBodies: [],
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -176,14 +177,9 @@ g.fetch = async (u, o = {}) => {
     return b.force ? res(200, { ok: true }) : res(202, { ok: true, resetting: true });
   }
   if (u === '/api/status') return res(200, node.status);
+  if (u === '/api/events') { node.eventAsks = (node.eventAsks || 0) + 1; return res(200, { events: [{ agoS: 60, at: 0, level: 2, text: 'aethernode-0002 restarted: crash' }], count: node.status.eventCount, lastCrash: 'In loop at 0x400d1234' }); }
   if (u === '/api/nodes') return res(200, node.nodes);
   if (u === '/api/adopt') return res(200, node.adopt || { on: true, nearby: [] });
-  if (u.endsWith('/api/ota') && node.otaSeq.length) {  // an install being followed, one answer per look
-    const a = node.otaSeq.shift();
-    if (a === 'down') throw new Error('restarting');
-    return res(200, a);
-  }
-  if (u.endsWith('/api/ota')) return res(200, { state: 'up-to-date', current: '0.0.2', board: 'esp32dev', newer: false, latest: null });
   return res(200, { ok: true });
 };
 
@@ -331,18 +327,127 @@ check('the same change on the newest show is saved', node.show.lists[0].name == 
   await paint(node.status);
 }
 
-// A-56: an install whose "restarting" the page missed (a slow link) is still an install
+// O-04 (0.26.0): the page reads the update feed, downloads and checks the file, and uploads it.
+// These are the node's old feed tests (test_ota, test_feed_file), now against the page's reader.
 {
-  const dl = { state: 'downloading', current: '0.0.2 InDev', done: 500, total: 1000 };
-  node.otaSeq = [dl, 'down', 'down', { state: 'idle', current: '0.0.3 InDev' }];
-  const got = await run('otaInstallOn("","n","0.0.3 InDev",()=>{})');
-  check('a node back on the new version after a missed "restarting" counts as installed', got === '', String(got));
-  node.otaSeq = [dl, { state: 'idle', current: '0.0.2 InDev' }];
-  const bad = await run('otaInstallOn("","n","0.0.3 InDev",()=>{})');
-  check('one still on the old version does not', bad === 'idle', String(bad));
-  node.otaSeq = [{ state: 'up-to-date', current: '0.0.3 InDev' }];
-  check('and one that already ran it says so', (await run('otaInstallOn("","n","0.0.3 InDev",()=>{})')) === 'same');
-  node.otaSeq = [];
+  const F = run('otaFeed');
+  const V = t => F.ver(t);
+  // versions
+  const v = V('v1.2.3 InDev');
+  check('a version reads its numbers and stage', v && v.n.join() == '1,2,3' && v.stage == 'InDev');
+  check('with a dash, spaces round it, or no stage', V('0.11.0-Alpha').stage == 'Alpha' && F.str(V(' 0.16.0 InDev ')) == '0.16.0 InDev' && V('0.16.0').stage === '');
+  const notV = ['', '0.16', '0.16.', 'a.b.c', '0.16.0x', '0.16.0 In Dev', '99999.0.0', '0..1', '0.1.2 <b>'].filter(t => V(t));
+  check('and anything else is not a version', !notV.length, notV.join(' | '));
+  const gt = (a, b) => F.cmp(V(a), V(b)) > 0;
+  check('versions compare by number, not text', gt('0.17.0 InDev', '0.16.0 InDev') && gt('0.10.0', '0.9.2') && gt('1.0.0', '0.99.99') && gt('0.16.1', '0.16.0') && !gt('0.16.0 InDev', '0.17.0 InDev'));
+  check('then InDev < Alpha < Beta < a release, an unknown stage as InDev', gt('0.11.0 Alpha', '0.11.0 InDev') && gt('0.11.0 Beta', '0.11.0 Alpha') && gt('0.11.0', '0.11.0 Beta') &&
+    F.cmp(V('0.11.0 Nightly'), V('0.11.0 InDev')) == 0 && F.cmp(V('0.16.0 InDev'), V('v0.16.0 indev')) == 0 && gt('0.12.0 InDev', '0.11.0'));
+  // addresses
+  const feedUrl = 'https://h.example/fw/latest.json?x=1';
+  check('a file next to the feed, on its host, or elsewhere', F.url(feedUrl, 'a.bin') == 'https://h.example/fw/a.bin' && F.url(feedUrl, '/other/a.bin') == 'https://h.example/other/a.bin' &&
+    F.url(feedUrl, 'https://cdn.example/a.bin') == 'https://cdn.example/a.bin' && F.url('https://h.example', 'a.bin') == 'https://h.example/a.bin');
+  check('never over http', F.url(feedUrl, 'http://h.example/a.bin') === '' && F.url('http://h.example/latest.json', 'a.bin') === '' && F.url(feedUrl, '') === '');
+  check('the feed setting must be https with a host', F.https('https://nas.example:8443/a/latest.json') && !F.https('http://nas.local/l.json') && !F.https('https://') && !F.https('https:///x') && !F.https('https://a b/x'));
+  // the feed
+  const SHA = '00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF';
+  const bd = (name, url = 'a.bin', size = '1234567', sha = SHA) => '"' + name + '":{"url":"' + url + '","size":' + size + ',"sha256":"' + sha + '"}';
+  const feedJ = boards => '{"aethernode":1,"version":"0.17.0","stage":"InDev","date":"2026-11-28","notes":["Added: x","Fixed: y"],"boards":{' + boards + '}}';
+  const f = F.parse(feedJ(bd('esp32dev') + ',' + bd('wt32-eth01', 'https://x.example/e.bin', '99')));
+  check('a feed reads', F.str(f.version) == '0.17.0 InDev' && f.date == '2026-11-28' && f.notes.length == 2 && f.boards.esp32dev.size == 1234567 &&
+    f.boards.esp32dev.sha256 == SHA.toLowerCase() && f.boards['wt32-eth01'].size == 99 && !f.boards.esp32s3);
+  const one = F.parse('{"aethernode":1,"version":"1.0.0","notes":"Big one","boards":{' + bd('esp32dev') + '}}');
+  check('notes as one string; no stage is a release', F.str(one.version) == '1.0.0' && one.notes.length == 1);
+  const many = F.parse('{"aethernode":1,"version":"0.17.0","notes":[' + Array.from({ length: 100 }, (_, i) => '"' + 'n'.repeat(i == 0 ? 400 : 1) + '"').join(',') + '],"boards":{' + bd('esp32dev') + '}}');
+  check('at most 40 notes of 300 characters', many.notes.length == 40 && many.notes[0].length == 300);
+  const bad = [['not json', 'not JSON'], ['[1,2]', 'an array'], ['{"version":"0.17.0","boards":{' + bd('esp32dev') + '}}', 'no marker'],
+    ['{"aethernode":2,"version":"0.17.0","boards":{' + bd('esp32dev') + '}}', 'a newer format'], ['{"aethernode":1,"version":"seventeen","boards":{' + bd('esp32dev') + '}}', 'a bad version'],
+    [feedJ(''), 'no boards'], [feedJ(bd('esp32dev', '')), 'no url'], [feedJ(bd('esp32dev', 'a.bin', '0')), 'size 0'], [feedJ(bd('esp32dev', 'a.bin', '-5')), 'negative'],
+    [feedJ(bd('esp32dev', 'a.bin', '"12"')), 'size as text'], [feedJ(bd('esp32dev', 'a.bin', '99999999')), 'too big'], [feedJ(bd('esp32dev', 'a.bin', '10', 'abc')), 'short sha256'],
+    [feedJ(bd('esp32dev', 'a.bin', '10', 'zz' + SHA.slice(2))), 'sha256 not hex'], [feedJ(bd('esp32dev') + ',"wt32-eth01":{"url":"b.bin"}'), 'one bad board'], [' '.repeat(16385), 'too long']];
+  const passed = bad.filter(([t]) => { try { F.parse(t); return true } catch (e) { return !e.message } }).map(x => x[1]);
+  check('and a bad feed is refused, saying why', !passed.length, passed.join(', '));
+  // the sha256 the page computes (the node's page is http, where crypto.subtle isn't there)
+  const off = [0, 1, 3, 55, 56, 63, 64, 65, 119, 120, 1000, 100003].filter(n => { const b = crypto.randomBytes(n); return F.sha256(new Uint8Array(b)) != crypto.createHash('sha256').update(b).digest('hex') });
+  check('the page computes sha256 right, at every padding edge', !off.length, off.join(','));
+
+  // Installing: the feed and the file from a stand-in host, the upload to the stand-in node
+  const bin = new Uint8Array(crypto.randomBytes(3000)), served = { feed: '', bin, down: false }, uploads = [], got = [];
+  const hex = b => crypto.createHash('sha256').update(b).digest('hex');
+  const feedFor = (sha = hex(bin), size = bin.length) => '{"aethernode":1,"version":"9.0.0","stage":"InDev","notes":["Fixed: z"],"boards":{"esp32dev":{"url":"x.bin","size":' + size + ',"sha256":"' + sha + '"}}}';
+  const f0 = g.fetch, x0 = g.XMLHttpRequest;
+  g.fetch = async (u, o) => {
+    if (!String(u).startsWith('https://')) return f0(u, o);
+    got.push(u);
+    if (served.down) throw new TypeError('Failed to fetch');
+    if (u.endsWith('latest.json')) return { ok: true, status: 200, text: async () => served.feed };
+    if (u == 'https://feed.test/fw/x.bin') return new Response(served.bin);  // (read as a stream, as a browser does)
+    return { ok: false, status: 404 };
+  };
+  g.XMLHttpRequest = class {
+    constructor() { this.upload = {}; }
+    open(m, u) { this.u = u; }
+    setRequestHeader() {}
+    send(fd) { const file = fd.get('firmware'); file.arrayBuffer().then(a => { uploads.push({ u: this.u, bytes: new Uint8Array(a) }); this.status = 200; this.responseText = '{"ok":true}'; this.onload(); }); }
+  };
+  run('cfg=cfg||{};cfg.otaFeed="https://feed.test/fw/latest.json"');
+  const n = '{name:"n",board:"esp32dev",fw:"0.25.0 InDev"}';
+  served.feed = feedFor();
+  const e1 = await run('otaCheck()');
+  const r1 = await run('otaInstallOn("",' + n + ',()=>{})');
+  check('the page reads the feed, downloads the file and sends it to the node', e1 === '' && r1 === '' && uploads.length == 1 && uploads[0].u == '/api/update' && hex(uploads[0].bytes) == hex(bin), [e1, r1, uploads.length].join(' | '));
+  const r2 = await run('otaInstallOn("http://192.0.2.2",{name:"m",board:"esp32dev",fw:"0.1.0 InDev"},()=>{})');
+  check('a second node on that board gets the same file, downloaded once', r2 === '' && uploads.length == 2 && uploads[1].u == 'http://192.0.2.2/api/update' && got.filter(u => u.endsWith('x.bin')).length == 1, String(r2));
+  check('a node already on it is left alone', (await run('otaInstallOn("",{name:"n",board:"esp32dev",fw:"9.0.0 InDev"},()=>{})')) === 'same' && uploads.length == 2);
+  const r3 = await run('otaInstallOn("",{name:"n",board:"wt32-eth01",fw:"0.25.0 InDev"},()=>{})');
+  check('a board the feed has nothing for says so', /no firmware for wt32-eth01/.test(r3) && uploads.length == 2, String(r3));
+  served.feed = feedFor('0'.repeat(64));
+  await run('otaCheck()');
+  const r4 = await run('otaInstallOn("",' + n + ',()=>{})');
+  check("a file whose sha256 doesn't match the feed is never sent", /sha256 doesn't match/.test(r4) && uploads.length == 2, String(r4));
+  served.feed = feedFor(hex(bin), bin.length - 1);
+  await run('otaCheck()');
+  const r5 = await run('otaInstallOn("",' + n + ',()=>{})');
+  check('nor one bigger than the feed says', /bigger than the feed/.test(r5) && uploads.length == 2, String(r5));
+  served.down = true;
+  const e6 = await run('otaCheck()');
+  check('with no internet the page says the device needs it', /needs the internet/.test(e6), String(e6));
+  served.down = false;
+  g.fetch = f0;
+  g.XMLHttpRequest = x0;
+}
+
+// The feed CI writes (scripts/ota_feed.py), read as the page reads it: the writer and the reader
+// were only ever tested apart (T-05). CI's firmware job sets AETHER_FEED_DIR to the folder that
+// holds latest.json and the files; without it (an ordinary run) this is skipped.
+if (process.env.AETHER_FEED_DIR) {
+  const F = run('otaFeed'), dir = process.env.AETHER_FEED_DIR;
+  let feed = null, why = '';
+  try { feed = F.parse(fs.readFileSync(path.join(dir, 'latest.json'), 'utf8')); } catch (e) { why = e.message; }
+  check('the feed CI wrote reads as the page reads it', !!feed, why);
+  const vh = fs.readFileSync(path.join(web, '..', 'lib', 'aether_core', 'src', 'aether', 'version.h'), 'utf8');
+  const label = /AETHER_FW_VERSION "([^"]+)"/.exec(vh)[1] + ' ' + /AETHER_FW_STAGE "([^"]+)"/.exec(vh)[1];
+  check('its version is this build\'s', feed && F.str(feed.version) == label, feed && F.str(feed.version));
+  for (const b of ['esp32dev', 'wt32-eth01']) {
+    const e = feed && feed.boards[b], file = e && path.join(dir, e.url);
+    const data = file && fs.existsSync(file) ? fs.readFileSync(file) : null;
+    check(b + ': its file is there, with the size and sha256 the feed gives', !!data && data.length == e.size && F.sha256(new Uint8Array(data)) == e.sha256, e && e.url);
+  }
+}
+
+// A-41: the events and the crash report come from their own route, asked for when the count moves
+{
+  const asks0 = node.eventAsks || 0;
+  await paint(node.status);
+  await wait(20);
+  check('events are not asked for again while their count stays', (node.eventAsks || 0) === asks0, String(node.eventAsks));
+  node.status.eventCount++;
+  await paint(node.status);
+  await wait(20);
+  check('a new event fetches the list', node.eventAsks === asks0 + 1 && run('evts.length') === 1, String(node.eventAsks));
+  run('netOpen=true;renderNet()');
+  check('and the network panel lists it', String(els.netPanel ? els.netPanel.innerHTML : run('document.getElementById("netPanel").innerHTML')).includes('restarted: crash') || run('evts[0].text').includes('restarted'));
+  run('netOpen=false');
+  check('the crash report is there for Setup', run('crashText') === 'In loop at 0x400d1234');
 }
 
 // A-99: a status frame that changes nothing leaves the buttons alone

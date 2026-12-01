@@ -36,14 +36,15 @@ uint64_t ownerOf(uint64_t sentBy, uint64_t self, bool selfSettled, const Core &c
 constexpr uint32_t kForwardEveryMs = 30, kForwardKeepMs = 1000;
 struct Forward {
   uint8_t tag = 0, kind = 0, priority = 100;
-  std::string name;
+  char name[kInputName + 1] = {0};  // (fixed: no heap per packet, A-42)
   uint8_t slots[512];
   uint16_t n = 0;
   bool dirty = false;
   uint32_t sentMs = 0, heardMs = 0;
   Forward() { memset(slots, 0, sizeof(slots)); }
   // A packet came: true if it changed anything (it then goes at the next due())
-  bool take(uint8_t kind, uint8_t priority, const std::string &name, const uint8_t *s, size_t n, uint32_t now);
+  // The name is cut to kInputName
+  bool take(uint8_t kind, uint8_t priority, const char *name, const uint8_t *s, size_t n, uint32_t now);
   bool due(uint32_t now) const { return now - sentMs >= (dirty ? kForwardEveryMs : kForwardKeepMs); }
   void sent(uint32_t now) { dirty = false, sentMs = now; }
 };

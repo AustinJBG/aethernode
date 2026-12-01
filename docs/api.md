@@ -2,7 +2,7 @@
 
 A reference for scripting a node with curl, Companion, QLab or anything else that can send HTTP or
 OSC. It describes firmware **0.20.0 InDev** and was written from the code (`firmware/src/web.cpp`,
-`firmware/src/ota_pull.cpp`, and `access`, `web_guard`, `osc`, `playback`, `config` under
+`firmware/web/ota.js`, and `access`, `web_guard`, `osc`, `playback`, `config` under
 `firmware/lib/aether_core/src/aether/`). Where something could not be told from the code it says
 "not checked".
 
@@ -44,7 +44,7 @@ Every route has one of four levels. They are decided in `access.h` (`decide`) an
 Things to know:
 
 - **Open reads stay open when a password is set.** `GET /api/status`, `/api/config`, `/api/show`,
-  `/api/nodes`, `/api/adopt`, `/api/wifi/scan`, `/api/ota`, `/api/sidus` and the WebSocket need no
+  `/api/nodes`, `/api/adopt`, `/api/wifi/scan`, `/api/events`, `/api/sidus` and the WebSocket need no
   login. `/api/config` leaves the secrets out (it only says whether each is set).
 - **Admin login:** HTTP Basic auth, user `admin`, the admin password.
   `curl -u admin:<admin-password> ...`. A request that needs it and has none gets `401` with
@@ -121,7 +121,7 @@ JSON with `400`.
 With curl, add `-H "Content-Type: application/json"` whenever the body is JSON.
 
 A few values are only read from the query string or a form, never from JSON: `token`, `base`
-(`POST /api/show`), `version` (`POST /api/ota/install`), `level` (`GET /api/auth`) and `cmd`
+(`POST /api/show`), `level` (`GET /api/auth`) and `cmd`
 (`POST /api/sidus`). `POST /api/config`, `/api/show` and `/api/restore` take a JSON body only.
 
 **Targets.** Where a path has `{target}`: a light ID (`4`), a list (`1,2,5`), a group (`g2`), a
@@ -218,9 +218,15 @@ Columns: **Who** is the level above. **To leader** says whether a cluster member
 | GET | `/api/show` | | Open | No |
 | GET | `/api/nodes` | | Open | No |
 | GET | `/api/changelog` | | Open | No |
+| GET | `/api/events` | | Open | No |
 | GET | `/api/auth` | `level=admin` (optional) | Risky, or Admin with `level=admin`; x-node | No |
 
-- `/` is the control page (gzip).
+- `/` is the control page (gzip), with an `ETag` and `Cache-Control: no-cache`: a reload of the
+  same firmware's page is answered `304` with no body (0.26.0).
+- `/api/events` is what happened to the nodes lately: `events[]` (`agoS`, `at?`, `level`, `text`),
+  `count` (the same number as the status's `eventCount`) and `lastCrash?` (the saved crash report:
+  what the node was doing when it last crashed or froze). Before 0.26.0 the list was in every
+  status as `events[]`, and the report as `lastCrash`.
 - `/api/config` is the settings without secrets: `wifiPassSet`, `adminPassSet`, `meshKeySet` and
   `sidusKeysSet` say whether each exists. `503` if memory is short.
 - `/api/show` is the show file (format under [Show and looks](#show-and-looks)). Its
@@ -240,13 +246,14 @@ marked `?` are only present when they apply.
 | `name`, `builtIn`, `firmware` | The node's name, its fixed built-in name (`aethernode-xxxx`), and the version label, for example `0.20.0 InDev` |
 | `mode`, `ip`, `ssid`, `rssi`, `apSsid?`, `apClients?` | How it is connected |
 | `uptimeS`, `heap`, `heapMin`, `heapBlock`, `memoryLow?`, `allocFails?` | Uptime in seconds and free memory in bytes |
-| `resetReason`, `restart`, `crashed?`, `lastCrash?`, `crashes?` | Why it last restarted |
+| `resetReason`, `restart`, `crashed?`, `crashReport?`, `crashes?` | Why it last restarted. `crashReport` (true): a crash report is saved; read it with `GET /api/events` |
 | `configVersion`, `showVersion` | Change counters for the settings and the show. `showVersion` is the `base` for `POST /api/show` |
 | `storage?` | Text, when the stored settings or show can't be read or saved |
 | `updateTrial?`, `rolledBack?` | A new firmware is on trial, or the node went back to the previous one |
 | `noPassword?`, `apDefault?`, `meshKeySet` | Security state |
 | `receiving`, `sacnPackets`, `artnetPackets`, `otherUniverse`, `sources[]` | Console input. Each source: `name`, `kind` (`sacn`, `artnet`, `usb`, `local`, `park`, `identify`), `priority`, `lights` |
 | `btSends`, `btQueue`, `sendMs`, `localPriority` | Bluetooth output and two settings |
+| `btStartUs?`, `btStartUsMax?` | How long starting a Bluetooth message takes, in microseconds: the average and the longest so far |
 | `bluetoothOff` | Only there (`true`) when Bluetooth failed to start: no light gets anything until the node is restarted |
 | `master`, `blackout` | Grand master 0-1, blackout true or false |
 | `groupMasters[]` | `id`, `level` (0-255) |
@@ -256,10 +263,10 @@ marked `?` are only present when they apply.
 | `lights[]` | Per light: `id`, `name`, `address`, `last`, `personality`, `speed`, `white`, `rgbWhite`, `parked`, `control`, `source?`, `sentBy?`, `prog?`, and for Aputure lights `type`, `meshAddr`, `kelvin`, `colour`, `battery?`. Three value arrays, each `[dim, r, g, b, w, ct, gm, fx, fxRate]`: `out` (what the light gets, after the masters), `look` (before the masters), `local?` (what was set locally) |
 | `clock` | `set`, and `local` (`YYYY-MM-DD HH:MM:SS`) and `weekday` (0 = Sunday) once the clock is set |
 | `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`, `unsure?`: true when the bulb was still advertising at the end of its pairing, so it may not have taken the key; check it with Flash) |
-| `aputure` | Pairing `state` and `msg?`, the Aputure sender's counters, `seqStoreFails?` (how many times in a row the sequence count couldn't be stored; while it can't, nothing goes to the Aputure lights), and `removing[]?` (lights being removed: `id`, `state` `resetting` or `no answer`) |
-| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
+| `aputure` | Pairing `state` and `msg?`, the Aputure sender's counters, `seqStoreFails?` (how many times in a row the sequence count couldn't be stored; while it can't, nothing goes to the Aputure lights), `taskStackFree?` (bytes of the Aputure jobs task's stack never used; only once it has started, with the first pairing, battery read or reset), and `removing[]?` (lights being removed: `id`, `state` `resetting` or `no answer`) |
+| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters (`framesDropped?`: messages from other members dropped because the node was behind), `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
-| `events[]` | What happened to the nodes lately: `agoS`, `at?`, `level`, `text` |
+| `eventCount`, `eventProblem?` | How many things have happened to the nodes so far (it moves when there is a new one: read the list with `GET /api/events`), and true while a problem among them is less than 10 minutes old |
 | `adopt?`, `wifiTrial?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, Locate's seconds left, tests running |
 
 ### Playback and lights
@@ -405,7 +412,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `tz`, `ntp` | 1-63 characters each (a POSIX time zone string; a time server) |
   | `localPriority`, `sendMs` | 1-200; 20-100 |
   | `aputureSpeed`, `bulbSpeed` | 0-100 |
-  | `otaFeed`, `otaAutoCheck` | An `https://` address up to 255 characters, or empty; true or false |
+  | `otaFeed`, `otaAutoCheck` | An `https://` address up to 255 characters, or empty; true or false. The page uses them, not the node: see [Firmware update](#firmware-update) |
   | `pairGroup` | 1-255 |
   | `adminPass`, `apiToken` | Up to 64 characters each |
   | `clusterName`, `clusterChannel`, `clusterPriority` | Up to 32 characters; 1-13; 0-255 |
@@ -467,9 +474,6 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | Method | Path | Parameters | Who | To leader |
 | --- | --- | --- | --- | --- |
 | POST | `/api/update` | A form upload (`multipart/form-data`) with the firmware file | Risky; x-node | No |
-| GET | `/api/ota` | | Open | No |
-| POST | `/api/ota/check` | | Admin; x-node | No |
-| POST | `/api/ota/install` | `version` (optional; query or form) | Risky; x-node | No |
 
 - **`POST /api/update`** takes the `-ota.bin` file for the node's board as a form upload, and
   nothing else (`415` otherwise). The page and the docs name the field `firmware`; the handler
@@ -482,15 +486,12 @@ when `/api/fixture` sets it, so `dim` alone lights it.
     `no firmware file in the request`.
   - Without a valid login the upload is refused from its header and the connection closed (see
     [Answers and errors](#answers-and-errors)). Check the login first with `GET /api/auth`.
-- **`GET /api/ota`** is the pull-update state: `state` (`idle`, `checking`, `up-to-date`,
-  `available`, `downloading`, `restarting`, `failed`), `current`, `board` (`esp32dev` or
-  `wt32-eth01`), `feed`, `autoCheck`, `error?`, and after a check `latest` (`version`, `date?`,
-  `notes[]`, `size?`), `newer`, `checkedS`; while downloading `done` and `total` (bytes).
-- **Check** reads the update feed. **Install** reads it and, if it has something newer, downloads
-  it, checks its size and sha256, and restarts into it. With `version=<x>` it only installs if the
-  feed has exactly that version. Both answer at once with the same fields as `GET /api/ota` plus
-  `ok` or `error`; watch `GET /api/ota` for progress. `409` with the reason if it can't start (no
-  feed set, an upload in progress, not enough free memory).
+- **The update feed is read by the page, not the node** (0.26.0). The browser fetches the feed
+  (`otaFeed`), downloads the board's file, checks its size and sha256, and uploads it with
+  `POST /api/update`. The node never goes to the internet for an update, and doesn't look for one
+  by itself; `otaAutoCheck` makes the page look when it opens and every 6 hours while it stays
+  open. `GET /api/ota`, `POST /api/ota/check` and `POST /api/ota/install` are gone: the node's
+  HTTPS download needed a TLS connection's memory and about 210 KB of the firmware's space.
 
 ### Pairing and Aputure
 
@@ -535,8 +536,7 @@ held light but left the other tests sending).
 ### OPTIONS
 
 `OPTIONS` (the browser's preflight, answered `204` with the CORS headers) is registered on
-`/api/auth`, `/api/status`, `/api/update`, `/api/locate`, `/api/cluster/join`, `/api/wifi/try`,
-`/api/ota`, `/api/ota/check` and `/api/ota/install`.
+`/api/auth`, `/api/status`, `/api/update`, `/api/locate`, `/api/cluster/join` and `/api/wifi/try`.
 
 ## WebSocket: live status, port 81
 
@@ -544,9 +544,10 @@ held light but left the other tests sending).
 
 - **What it sends:** text frames, each one the complete status JSON, exactly what
   `GET /api/status` returns. There are no partial updates and no other message types.
-- **How often:** the node looks every 250 ms. It sends when the status text differs from the last
-  one sent, so at most 4 times a second, and at least once every 2 s when nothing changes. The
-  status includes the uptime and free memory, so in practice it changes most of the time.
+- **How often:** the node looks every 250 ms. It sends when something in the status changed, so
+  at most 4 times a second, and otherwise once a second. Counters and readings (uptime, free
+  memory, packet counts, signal strength, ages and the like) don't count as a change, so a quiet
+  node sends once a second (0.26.0; before, nearly every look sent).
 - **One way only.** Anything a client sends is ignored, except a close frame, which closes the
   connection. Pings are not answered.
 - **No login and no `Origin` check.** Anyone who can reach port 81 gets the status. The path is
@@ -659,7 +660,7 @@ effect, colour temperature, tint, built-in effects, clearing the programmer, or 
 | OSC packet | 512 bytes; 225 through a cluster member | `main.cpp`, `cluster::kMaxControl` |
 | WebSocket handshake | 1024 bytes, 600 ms | `web_guard::kWsMaxHeader`, `kWsHandshakeMs` |
 | Wi-Fi scan | One every 30 s; 20 networks listed | `kScanEveryMs`, `handleScan` |
-| Update feed | 16 KB; `https://` address up to 255 characters | `ota_feed::kMaxFeedBytes`, `validUrl` |
+| Update feed | `https://` address up to 255 characters (the page reads up to 16 KB of it) | `ota_feed::validUrl`, `ota.js` |
 
 The show and settings size limits are for the request. Whether a show near 128 KB fits the node's
 memory and storage: not checked.
@@ -712,12 +713,8 @@ curl -u admin:<admin-password> \
 
 The first line checks the login, because a refused upload is closed without being read. The
 upload answers `{"ok":true,"restart":true}`; then poll `GET /api/status` until `firmware` shows
-the new version. To have the node fetch the newest release itself:
-
-```sh
-curl -f -u admin:<admin-password> -X POST http://<node-ip>/api/ota/install
-curl -s http://<node-ip>/api/ota
-```
+the new version. The newest release's files are listed in the update feed,
+`https://austinjbg.github.io/aethernode/ota/latest.json`.
 
 ### Record a look, then recall it
 

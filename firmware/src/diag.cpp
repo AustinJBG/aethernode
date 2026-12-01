@@ -14,12 +14,13 @@
 #include <cstdio>
 #include <cstring>
 
+#include "aether/loop_stage.h"
 #include "aether/version.h"
 
 namespace diag {
 namespace {
 
-constexpr uint32_t kMagic = 0xAE7D1A62;  // (0xAE7D1A61 before radioStuck: its field would be read uninitialised)
+constexpr uint32_t kMagic = 0xAE7D1A63;  // (...61 before radioStuck, ...62 before stage and route: a new field would be read uninitialised)
 
 // Survives a crash or a watchdog restart (not a power cut)
 struct Kept {
@@ -35,6 +36,8 @@ struct Kept {
   uint32_t netStuck;  // netStuck() restarted it: nothing could be sent for this many s
   uint32_t netFree, netBlock;  // memory then
   uint32_t radioStuck, radioError;  // radioStuck() restarted it: every advertisement refused this many s, the last error
+  uint8_t stage;   // where the loop was (aether/loop_stage.h, A-43)
+  char route[40];  // and the request the web server was answering, "" when none
 };
 RTC_NOINIT_ATTR Kept g_kept;
 
@@ -59,7 +62,8 @@ void watchTask(void *) {
     const int32_t quiet = static_cast<int32_t>(millis() - beat);
     if (quiet < static_cast<int32_t>(kStuckMs)) continue;
     g_kept.stuck = quiet / 1000;
-    ets_printf("\nSTUCK: the main loop hasn't run for %u s: crashing on purpose to save where it is\n", (unsigned)(quiet / 1000));
+    ets_printf("\nSTUCK: the main loop hasn't run for %u s (in %s %s): crashing on purpose to save where it is\n", (unsigned)(quiet / 1000),
+               aether::loop_stage::name(g_kept.stage), g_kept.route);
     abort();
   }
 }
@@ -113,6 +117,14 @@ std::string report(int why) {
                       ? "Stuck: the main loop stopped for " + std::to_string(g_atBoot.stuck) + " s, so the node restarted itself"
                       : "Crashed";
   if (g_keptValid) r += " after " + duration(g_atBoot.upS);
+  if (g_keptValid && g_atBoot.stuck) {  // where the loop was: the dump below is the watchdog's own task (A-43)
+    char where[96];
+    char route[sizeof(g_atBoot.route) + 1];
+    memcpy(route, g_atBoot.route, sizeof(g_atBoot.route));
+    route[sizeof(g_atBoot.route)] = 0;
+    aether::loop_stage::describe(where, sizeof where, g_atBoot.stage, route);
+    r += std::string(". ") + where;
+  }
   char b[160];
   // Out of memory: an allocation failed within a few seconds of the crash
   if (g_keptValid && g_atBoot.fails && g_atBoot.upS - g_atBoot.failUpS <= 5) {
@@ -207,6 +219,19 @@ void begin() {
 void everySecond(void (*fn)()) { g_everySecond = fn; }
 
 void beat() { g_beatMs = millis(); }
+
+void stage(uint8_t s) {
+  g_kept.stage = s;
+  if (s != aether::loop_stage::Web) g_kept.route[0] = 0;
+}
+
+void route(const char *method, const char *uri) {
+  size_t i = 0;
+  for (const char *p = method; p && *p && i < sizeof(g_kept.route) - 2; p++) g_kept.route[i++] = *p;
+  if (i) g_kept.route[i++] = ' ';
+  for (const char *p = uri; p && *p && i < sizeof(g_kept.route) - 1; p++) g_kept.route[i++] = *p;
+  g_kept.route[i] = 0;
+}
 
 void netStuck(uint32_t seconds) {
   g_kept.netStuck = seconds ? seconds : 1;

@@ -333,13 +333,13 @@ Looks and cues are stored on the board and survive a restart.
   off the network each time), the node goes back to the previous firmware by itself. Lights hold
   their look while it restarts.
 - **Updates:** **Check for updates** asks the update feed for the newest firmware and shows its
-  version and notes; **Install** downloads it straight to the node (no file to upload), checks its
-  size and sha256 against the feed and restarts into it, on the same trial as an upload. Tick
-  **Check once a day** and the node looks by itself and shows "v… is out" at the top of the page;
-  it never installs on its own. It looks between 03:00 and 05:00 local time (once the clock is
-  set), never while a console is sending or a fade is running, and once a couple of minutes after
-  you tick it. The feed address (**Update feed**, an `https://` address; empty =
-  never look) is shared by a cluster. The node needs internet access for this.
+  version and notes; **Install** has your phone or computer download it, check its size and
+  sha256 against the feed and send it to the node, which restarts into it on the same trial as an
+  upload. So the device you're using needs internet access, not the node. Tick **Look for updates
+  when this page opens** and the page looks each time you open it (and every 6 hours while it
+  stays open) and shows "v… is out" at the top; it never installs on its own. The feed address
+  (**Update feed**, an `https://` address; empty = never look) is shared by a cluster. Before
+  0.26.0 the node downloaded updates itself and looked at night.
 - **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
   the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
   password. Keep a backup of every node, and the password.

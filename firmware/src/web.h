@@ -30,8 +30,8 @@
 //            Status "cluster": members, leader, version, synced. See cluster_link.h.
 //            POST /api/wifi/try {ssid,pass}: move to another Wi-Fi, back to the old one by itself
 //            if it isn't joined in 90 s (the page sends it to every member). Status "wifiTrial".
-// Updates:  POST /api/update (upload a .bin); GET /api/ota, POST /api/ota/check, /api/ota/install
-//            (pull one from the feed, see ota_pull.h).
+// Updates:  POST /api/update (upload a .bin). The page reads the update feed and uploads the
+//            board's file itself (web/ota.js): the node downloads nothing.
 // Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
 //            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
 // With an admin password set, every POST needs it (basic auth, user "admin"). The API token

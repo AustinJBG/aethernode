@@ -20,8 +20,15 @@ class Esp32Advertiser : public Advertiser {
   static volatile uint32_t lastError;
   // While an update is written to flash: nothing starts advertising
   static volatile bool paused;
+  // start() calls that worked, and how long they took in all and at most (microseconds): each is
+  // two or three HCI commands, the loop waiting on the controller for every one (O-20)
+  static volatile uint32_t starts, startUsTotal, startUsMax;
 
  private:
+  // The parameters the controller has: sent again only when they change (they never do: every
+  // message sent them, a quarter of the HCI round trips, O-20). One controller, so static.
+  static bool haveParams_;
+  static uint16_t paramMin_, paramMax_;
   bool advertising_ = false;
   int txLevel_ = -1;
 };

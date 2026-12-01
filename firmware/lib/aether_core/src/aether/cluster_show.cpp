@@ -20,12 +20,15 @@ uint64_t ownerOf(uint64_t sentBy, uint64_t self, bool selfSettled, const Core &c
   return m && !m->settling && now - m->lastSeenMs <= kOwnerQuietMs ? sentBy : core.leader();
 }
 
-bool Forward::take(uint8_t k, uint8_t prio, const std::string &nm, const uint8_t *s, size_t count, uint32_t now) {
+bool Forward::take(uint8_t k, uint8_t prio, const char *nm, const uint8_t *s, size_t count, uint32_t now) {
   heardMs = now;
+  if (!nm) nm = "";
   const uint16_t c = static_cast<uint16_t>(std::min<size_t>(count, sizeof(slots)));
-  const bool changed = k != kind || prio != priority || nm != name || c != n || memcmp(slots, s, c) != 0;
+  const bool changed = k != kind || prio != priority || strncmp(nm, name, kInputName) != 0 || c != n || memcmp(slots, s, c) != 0;
   if (!changed) return false;
-  kind = k, priority = prio, name = nm, n = c;
+  kind = k, priority = prio, n = c;
+  strncpy(name, nm, kInputName);
+  name[kInputName] = '\0';
   memcpy(slots, s, c);
   dirty = true;
   return true;

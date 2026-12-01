@@ -20,6 +20,10 @@ void loop(uint32_t nowMs);
 // heard for kStuckMs, a watchdog makes the node crash on purpose: the chip saves a crash dump with
 // every task's call stack (where the loop was stuck), and the node restarts instead of hanging.
 void beat();
+// Where the loop is now (aether/loop_stage.h) and, in the web server, the request it is answering:
+// kept over the restart, so a stuck report names them (A-43). No allocating: a store each.
+void stage(uint8_t s);
+void route(const char *method, const char *uri);
 // Called about once a second from the task that watches the main loop, so it runs while the loop
 // is stuck. It must not allocate, log or wait. (web.cpp cuts off a firmware upload that has gone
 // silent from here: the loop is inside the upload, waiting for bytes that will not come.)
