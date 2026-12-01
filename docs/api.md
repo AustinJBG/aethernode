@@ -143,7 +143,8 @@ mix (`1,g2`) or `all`. A part that names no light or group fails the whole reque
 ## Answers and errors
 
 Answers are JSON. Success is `{"ok":true}`, with `"restart":true` when the node is about to
-restart, and sometimes more (`id`, `showVersion`, `via`). An error is `{"error":"<text>"}` with one
+restart, and sometimes more (`id`, `showVersion`, `via`, `seq`). On a cluster member a command
+passed on to the leader answers `202` (see [Clusters](#clusters-what-a-member-passes-to-the-leader)). An error is `{"error":"<text>"}` with one
 of these codes:
 
 | Code | When |
@@ -177,15 +178,21 @@ How large requests are handled (`web_guard.h`), which explains some surprises:
 
 In a cluster the leader runs the show. A member (any node that isn't the leader) does not run the
 30 Control routes marked **Yes** in the "To leader" column itself. It checks the request against
-its own login, sends the command to the leader over the cluster link, and answers at once:
+its own login, sends the command to the leader over the cluster link, and answers at once with
+`202 Accepted` and the command's sequence number:
 
 ```json
-{"ok":true,"via":"leader"}
+{"ok":true,"via":"leader","seq":41}
 ```
 
-- The leader's result does not come back. A member answers `200` even if the leader then finds no
-  such look or cue, and a forwarded `record` or `effect` returns no `id`. Read the outcome from
-  the status (`GET /api/status` or the WebSocket) a moment later.
+- `202` means passed on, not done. What the leader answered shows a moment later in the status
+  (`GET /api/status` or the WebSocket) under `cluster.results`, the last 16 commands passed on
+  from this member: `{"seq":41,"code":200}`, the leader's own code (`404` no such look, `409`
+  refused, and so on), or `code` `0` when the leader never answered (it ran out of tries: the
+  command may not have run). A forwarded `record` or `effect` returns no `id`: read it from the
+  show. (Before 0.23.0 a member answered `200` and the leader's result was dropped.)
+- Commands from one member reach the leader in the order they were sent: the next one waits until
+  the leader has answered the one before (or it is given up, after about half a second).
 - The command (path, query string and body together) must fit in **226 bytes**, or the member
   answers `413` `too long to pass on to the cluster's leader`.
 - `503` `joining the cluster: try again in a moment` while the member is still starting, and `503`
@@ -250,7 +257,7 @@ marked `?` are only present when they apply.
 | `clock` | `set`, and `local` (`YYYY-MM-DD HH:MM:SS`) and `weekday` (0 = Sunday) once the clock is set |
 | `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`) |
 | `aputure` | Pairing `state` and `msg?`, and the Aputure sender's counters |
-| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, and `members[]` (the other members) |
+| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
 | `events[]` | What happened to the nodes lately: `agoS`, `at?`, `level`, `text` |
 | `adopt?`, `wifiTrial?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, Locate's seconds left, tests running |
@@ -709,7 +716,7 @@ curl -f -X POST -H "Authorization: Bearer <api-token>" \
   "http://<node-ip>/api/look/record?name=Warm&fade=3"
 ```
 
-Answers `{"ok":true,"id":4}` (on a cluster member `{"ok":true,"via":"leader"}`: read the new look
+Answers `{"ok":true,"id":4}` (on a cluster member `202` `{"ok":true,"via":"leader","seq":41}`: read the new look
 from `GET /api/show`). Recall it with a 2 s fade:
 
 ```sh

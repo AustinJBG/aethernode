@@ -53,14 +53,15 @@ size_t chunkCount(size_t total) { return total ? (total + kChunkData - 1) / kChu
 uint64_t macId(const uint8_t mac[6]) { return get48(mac); }
 void idMac(uint64_t id, uint8_t mac[6]) { put48(mac, id); }
 
-uint32_t hash(const std::string &s) {
+uint32_t hash(const char *p, size_t n) {
   uint32_t h = 2166136261u;
-  for (unsigned char c : s) {
-    h ^= c;
+  for (size_t i = 0; i < n; i++) {
+    h ^= static_cast<unsigned char>(p[i]);
     h *= 16777619u;
   }
   return h;
 }
+uint32_t hash(const std::string &s) { return hash(s.data(), s.size()); }
 
 void Core::setSelf(uint64_t id, const std::string &name, uint8_t priority, uint16_t sidusAddr) {
   self_.id = id;
@@ -75,7 +76,12 @@ void Core::setActive(bool on) {
   members_.clear();
   seen_.clear();
   peers_.clear();
-  if (on) session_ = crypto_.random32() | 1;  // a new one each time (never 0: "none")
+  others_.clear();
+  stale_.clear();
+  if (on) {
+    session_ = crypto_.random32() | 1;  // a new one each time (never 0: "none")
+    ctlSeq_ = static_cast<uint16_t>(crypto_.random32());  // and commands numbered from anywhere (A-123)
+  }
   rxCount_ = rxHave_ = 0;
   rxVersion_ = Version();
   passesLeft_ = 0;
@@ -164,7 +170,7 @@ bool Core::sendFrame(Type t, const uint8_t *body, size_t n) {
   uint8_t f[kMaxFrame];
   f[0] = kMagic0;
   f[1] = kMagic1;
-  f[2] = kFormat;
+  f[2] = format_;
   f[3] = static_cast<uint8_t>(t);
   const uint32_t c = counter_++;
   put32(f + 4, c);
@@ -183,6 +189,7 @@ constexpr size_t kHelloHead = 30;
 constexpr size_t kLeadBytes = 6;
 constexpr uint8_t kLeadMark = 0xE1;
 constexpr uint8_t kLeadSessions = 4;  // flags bit 2 (0.22.2): I send Session frames, take my frames only once I echo yours
+constexpr uint8_t kLeadSettling = 8;  // flags bit 3 (0.23.0): I'm still listening, don't count on me to send to lights yet
 
 // Where a Hello's lead block starts (after the name, the health and the battery lights), or 0 if it
 // has none (firmware before 0.19.16). The caller has checked n >= kHelloHead + b[29].
@@ -200,9 +207,13 @@ constexpr uint8_t kSessionFormat = 1;
 constexpr size_t kSessionHead = 6;
 constexpr size_t kMaxEcho = 2 * kMaxMembers;
 
+// ... then (0.23.0) how many follow (1), and for each: a node's ID (6) and the last frame counter
+// we had from it (4). Older firmware reads only as many sessions as the count says.
+constexpr size_t kMaxStale = 4, kStaleEntry = 10;
+
 void Core::sendSession() {
   if (!active_ || legacy_ || !session_) return;
-  uint8_t b[kSessionHead + 4 * kMaxEcho];
+  uint8_t b[kSessionHead + 4 * kMaxEcho + 1 + kStaleEntry * kMaxStale];
   b[0] = kSessionFormat;
   put32(b + 1, session_);
   size_t k = 0;
@@ -210,7 +221,18 @@ void Core::sendSession() {
   for (const Peer &p : peers_)
     if (k < kMaxEcho && now - p.heardMs < kPeerSessionMs) put32(b + kSessionHead + 4 * k++, p.session);
   b[5] = static_cast<uint8_t>(k);
-  sendFrame(Type::Session, b, kSessionHead + 4 * k);
+  size_t n = kSessionHead + 4 * k;
+  // A node counting from the bottom again (its stored counter was wiped): where to go on from
+  size_t m = 0;
+  uint8_t *count = b + n++;
+  for (const Stale &s : stale_)
+    if (m < kMaxStale && now - s.atMs < kPeerSessionMs) {
+      put48(b + n, s.id);
+      put32(b + n + 6, s.counter);
+      n += kStaleEntry, m++;
+    }
+  *count = static_cast<uint8_t>(m);
+  sendFrame(Type::Session, b, m ? n : n - 1);
 }
 
 // Learns the sender's session and says whether it echoes ours
@@ -220,6 +242,17 @@ bool Core::handleSession(uint64_t from, uint32_t c, const uint8_t *b, size_t n) 
   const size_t k = std::min<size_t>(b[5], (n - kSessionHead) / 4);
   bool echoed = false;
   for (size_t i = 0; i < k; i++) echoed |= get32(b + kSessionHead + 4 * i) == session_;
+  // The counter we're to go on from, if it says one for us. Taken from a frame we can open even
+  // when we don't take the sender's frames yet: going up is always safe, and a recording can only
+  // say a counter this node really had.
+  const size_t at = kSessionHead + 4 * static_cast<size_t>(b[5]);
+  if (k == b[5] && n > at) {
+    const size_t m = std::min<size_t>(b[at], (n - at - 1) / kStaleEntry);
+    for (size_t i = 0; i < m; i++) {
+      const uint8_t *e = b + at + 1 + kStaleEntry * i;
+      if (get48(e) == self_.id && get32(e + 6) >= counter_) counter_ = get32(e + 6) + 16;
+    }
+  }
   // Only its newest frame says its session: an old one played back can't take its place
   const uint32_t now = clock_.millis();
   auto p = std::find_if(peers_.begin(), peers_.end(), [&](const Peer &x) { return x.id == from; });
@@ -239,6 +272,12 @@ bool Core::handleSession(uint64_t from, uint32_t c, const uint8_t *b, size_t n) 
   // our frames at once rather than at our next Hello
   if (fresh && s) sendSession();
   return echoed && s;
+}
+
+uint32_t Core::peerSession(uint64_t id) const {
+  for (const Peer &p : peers_)
+    if (p.id == id) return p.session;
+  return 0;
 }
 
 void Core::sendHello() {
@@ -263,10 +302,14 @@ void Core::sendHello() {
   put16(h + 5, s.crashes);
   size_t n = kHelloHead + nl + (s.known ? kHealthBytes : 0);
   if (s.known && !s.batteries.empty()) {  // then the battery lights: count, then 4 bytes each
-    const size_t c = std::min(s.batteries.size(), kMaxBatteries);
+    // More than fit: eight in each Hello, in turn (the ninth on used never to reach older nodes)
+    const size_t all = s.batteries.size(), c = std::min(all, kMaxBatteries);
+    if (batteryAt_ >= all) batteryAt_ = 0;
+    const size_t from = batteryAt_;
+    batteryAt_ = all > c ? (batteryAt_ + c) % all : 0;
     b[n++] = static_cast<uint8_t>(c);
     for (size_t i = 0; i < c; i++) {
-      const LightBattery &l = s.batteries[i];
+      const LightBattery &l = s.batteries[(from + i) % all];
       b[n++] = l.light;
       b[n++] = static_cast<uint8_t>((l.pct > 100 ? 100 : l.pct) | (l.cable ? 0x80 : 0));
       put16(b + n, l.minutes);
@@ -275,13 +318,93 @@ void Core::sendHello() {
   }
   if (!legacy_) {
     b[n++] = kLeadMark;
-    b[n++] = static_cast<uint8_t>((leading_ ? 1 : 0) | (alone_ ? 2 : 0) | kLeadSessions);
+    b[n++] = static_cast<uint8_t>((leading_ ? 1 : 0) | (alone_ ? 2 : 0) | kLeadSessions | (settling_ ? kLeadSettling : 0));
     put32(b + n, term_);
     n += 4;
   }
   // The Session first: a node that has just started then takes this Hello at once
   sendSession();
   sendFrame(Type::Hello, b, n);
+  sendBattery();
+}
+
+// Battery (0.23.0, A-125): format (1), count (1), then each light: ID, percent (top bit: on cable),
+// minutes left (2), the reading's age in seconds (2). Every light, where a Hello has room for 8.
+void Core::sendBattery() {
+  const std::vector<LightBattery> &bs = self_.health.batteries;
+  if (!active_ || legacy_ || !self_.health.known || bs.empty()) return;
+  uint8_t b[2 + kBatteryEntry * kMaxBatteryFrame];
+  const size_t c = std::min(bs.size(), kMaxBatteryFrame);
+  b[0] = 1;
+  b[1] = static_cast<uint8_t>(c);
+  for (size_t i = 0; i < c; i++) {
+    uint8_t *e = b + 2 + kBatteryEntry * i;
+    e[0] = bs[i].light;
+    e[1] = static_cast<uint8_t>((bs[i].pct > 100 ? 100 : bs[i].pct) | (bs[i].cable ? 0x80 : 0));
+    put16(e + 2, bs[i].minutes);
+    put16(e + 4, bs[i].ageS);
+  }
+  sendFrame(Type::Battery, b, 2 + kBatteryEntry * c);
+}
+
+void Core::handleBattery(uint64_t from, const uint8_t *b, size_t n) {
+  Member *m = member(from);
+  if (!m || n < 2 || b[0] != 1 || n < 2 + kBatteryEntry * static_cast<size_t>(b[1])) return;
+  m->health.batteries.clear();
+  for (size_t i = 0; i < b[1]; i++) {
+    const uint8_t *e = b + 2 + kBatteryEntry * i;
+    LightBattery l;
+    l.light = e[0], l.pct = e[1] & 0x7F, l.cable = (e[1] & 0x80) != 0;
+    l.minutes = get16(e + 2), l.ageS = get16(e + 4);
+    m->health.batteries.push_back(l);
+  }
+  m->batteriesAtMs = clock_.millis() | 1;
+}
+
+// A Hello in another format (see cluster.h): sealed as ours are, so a member on other firmware
+void Core::handleOtherFormat(uint64_t from, const uint8_t *f, size_t n) {
+  if (from == self_.id || static_cast<Type>(f[3]) != Type::Hello || member(from)) return;
+  const uint32_t c = get32(f + 4);
+  uint8_t nonce[13], body[kMaxBody];
+  makeNonce(nonce, from, c, f[3]);
+  const size_t bn = n - kHeader - kTag;
+  if (!crypto_.open(nonce, f + kHeader, n - kHeader, body)) {
+    rejected_++;  // another cluster's
+    return;
+  }
+  if (bn < kHelloHead || get48(body) != from || bn < kHelloHead + body[29]) return;
+  // The format byte isn't sealed: a recording of a frame we've had, sent with another one, isn't new
+  for (const Seen &s : seen_)
+    if (s.id == from && c <= s.counter) return;
+  const uint32_t now = clock_.millis();
+  auto it = std::find_if(others_.begin(), others_.end(), [&](const OtherFormat &o) { return o.id == from; });
+  if (it == others_.end()) {
+    if (others_.size() >= kMaxMembers) others_.erase(others_.begin());
+    others_.push_back(OtherFormat());
+    it = others_.end() - 1;
+    it->id = from;
+  } else if (c <= it->counter) {
+    return;
+  }
+  it->format = f[2];
+  it->counter = c;
+  it->heardMs = now;
+  it->name.assign(reinterpret_cast<const char *>(body + kHelloHead), body[29]);
+}
+
+std::vector<OtherFormat> Core::otherFormats() const {
+  std::vector<OtherFormat> r;
+  const uint32_t now = clock_.millis();
+  for (const OtherFormat &o : others_)
+    if (now - o.heardMs <= kMemberTimeoutMs) r.push_back(o);
+  return r;
+}
+
+bool Core::yielding() const {
+  const uint32_t now = clock_.millis();
+  for (const OtherFormat &o : others_)
+    if (o.format < format_ && now - o.heardMs <= kMemberTimeoutMs) return true;
+  return false;
 }
 
 Member *Core::member(uint64_t id) {
@@ -424,37 +547,98 @@ bool Core::sendState(const ShowState &s) {
   return sendFrame(Type::State, b, kStateLen + encodeStateMore(s, b + kStateLen, kMaxBody - kStateLen));
 }
 
-bool Core::sendControl(const std::string &cmd) {
-  if (!active_ || isLeader() || cmd.size() > kMaxControl) return false;
-  if (pending_.size() >= 16) pending_.erase(pending_.begin()), ctlLost_++;
-  PendingControl p;
-  p.seq = ++ctlSeq_;
-  p.cmd = cmd;
-  pending_.push_back(p);
-  sendControlFrame(pending_.back());
+// Timing: format (1), the fading look (2) and its time left (4), how many lists follow (1), then each:
+// list, flags (1 = follows, 2 = a cue waits for its delay), cue (2), the waiting cue (2), and the
+// fade's, the follow's and the delay's time left (4 each, ms)
+constexpr size_t kTimingHead = 8, kTimingEntry = 18;
+static_assert(kTimingHead + kTimingEntry * kMaxLists <= kMaxBody, "Timing: one frame");
+
+bool Core::sendTiming(const Timing &t) {
+  if (!active_) return false;
+  uint8_t b[kTimingHead + kTimingEntry * kMaxLists];
+  b[0] = 1;
+  put16(b + 1, t.scene);
+  put32(b + 3, t.sceneLeftMs);
+  size_t k = 0;
+  for (const CueTiming &c : t.lists) {
+    if (k == kMaxLists) break;
+    uint8_t *e = b + kTimingHead + kTimingEntry * k++;
+    e[0] = c.list;
+    e[1] = static_cast<uint8_t>((c.follow ? 1 : 0) | (c.pending >= 0 ? 2 : 0));
+    put16(e + 2, static_cast<uint16_t>(c.cue));
+    put16(e + 4, static_cast<uint16_t>(c.pending));
+    put32(e + 6, c.fadeLeftMs);
+    put32(e + 10, c.followLeftMs);
+    put32(e + 14, c.pendingLeftMs);
+  }
+  b[7] = static_cast<uint8_t>(k);
+  return sendFrame(Type::Timing, b, kTimingHead + kTimingEntry * k);
+}
+
+static bool decodeTiming(const uint8_t *b, size_t n, Timing &t) {
+  if (n < kTimingHead || b[0] != 1 || b[7] > kMaxLists || n < kTimingHead + kTimingEntry * static_cast<size_t>(b[7])) return false;
+  t.scene = get16(b + 1);
+  t.sceneLeftMs = get32(b + 3);
+  for (size_t i = 0; i < b[7]; i++) {
+    const uint8_t *e = b + kTimingHead + kTimingEntry * i;
+    CueTiming c;
+    c.list = e[0];
+    c.follow = e[1] & 1;
+    c.cue = static_cast<int16_t>(get16(e + 2));
+    c.pending = (e[1] & 2) ? static_cast<int16_t>(get16(e + 4)) : -1;
+    c.fadeLeftMs = get32(e + 6);
+    c.followLeftMs = get32(e + 10);
+    c.pendingLeftMs = get32(e + 14);
+    t.lists.push_back(c);
+  }
   return true;
 }
 
+uint16_t Core::sendControl(const std::string &cmd) {
+  if (!active_ || isLeader() || cmd.size() > kMaxControl) return 0;
+  if (pending_.size() >= 16) {
+    const uint16_t gone = pending_.front().seq;
+    pending_.erase(pending_.begin()), ctlLost_++;
+    controlDone(gone, 0);
+  }
+  PendingControl p;
+  if (!++ctlSeq_) ++ctlSeq_;  // (0 means none)
+  p.seq = ctlSeq_;
+  p.cmd = cmd;
+  pending_.push_back(p);
+  // Only the oldest is on the air: this one goes now if nothing is waiting before it
+  if (!pending_.front().tries) sendControlFrame(pending_.front());
+  return p.seq;
+}
+
 void Core::sendControlFrame(PendingControl &p) {
+  p.tries++;
+  p.atMs = clock_.millis();
   uint8_t b[kMaxBody];
   put48(b, leader());  // whoever leads now (it may have changed since the first try)
   put16(b + 6, p.seq);
   memcpy(b + kControlHead, p.cmd.data(), p.cmd.size());
+  // (p is not touched after this: where the answer arrives inside the send, as in the tests, it's gone)
   sendFrame(Type::Control, b, kControlHead + p.cmd.size());
-  p.tries++;
-  p.atMs = clock_.millis();
+}
+
+void Core::controlDone(uint16_t seq, int code) {
+  if (results_.size() >= 16) results_.erase(results_.begin());
+  results_.push_back(ControlResult{seq, static_cast<int16_t>(code)});
+  if (onControlResult) onControlResult(seq, code);
 }
 
 void Core::handleControl(uint64_t from, const uint8_t *b, size_t n) {
   if (n < kControlHead || get48(b) != self_.id || !member(from) || !isLeader() || !onControl) return;
   const uint16_t seq = get16(b + 6);
+  const uint32_t session = peerSession(from);
   int16_t code = 0;
   for (const DoneControl &d : done_)
-    if (d.from == from && d.seq == seq && d.code) code = d.code;  // done already: the answer was lost
+    if (d.from == from && d.session == session && d.seq == seq && d.code) code = d.code;  // done already: the answer was lost
   if (!code) {
     code = static_cast<int16_t>(onControl(from, std::string(reinterpret_cast<const char *>(b + kControlHead), n - kControlHead)));
     if (!code) code = 200;
-    done_[doneNext_] = DoneControl{from, seq, code};
+    done_[doneNext_] = DoneControl{from, session, seq, code};
     doneNext_ = (doneNext_ + 1) % (sizeof(done_) / sizeof(done_[0]));
   }
   uint8_t a[10];
@@ -479,7 +663,8 @@ bool Core::sendInput(const InputMsg &m) {
 }
 
 void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
-  if (!active_ || n < kHeader + kTag || f[0] != kMagic0 || f[1] != kMagic1 || f[2] != kFormat) return;
+  if (!active_ || n < kHeader + kTag || f[0] != kMagic0 || f[1] != kMagic1) return;
+  if (f[2] != format_) return handleOtherFormat(macId(src), f, n);
   const uint64_t from = macId(src);
   if (from == self_.id) return;
   const uint32_t c = get32(f + 4);
@@ -495,6 +680,19 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
   auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen &s) { return s.id == from; });
   if (it != seen_.end()) {
     if (c <= it->counter) {
+      // A replay, or a node whose stored counter was wiped (its flash erased, adopted again): it
+      // counts from the bottom, and was refused until this node restarted too. Our Sessions say
+      // where it's to go on from (a replay only makes us say what the sender knows already).
+      if (type == Type::Session || type == Type::Hello) {
+        const uint32_t now = clock_.millis(), last = it->counter;
+        auto s = std::find_if(stale_.begin(), stale_.end(), [&](const Stale &x) { return x.id == from; });
+        if (s == stale_.end()) {
+          if (stale_.size() >= kMaxStale) stale_.erase(stale_.begin());
+          stale_.push_back({from, last, now});
+        } else {
+          s->counter = last, s->atMs = now;
+        }
+      }
       rejected_++;
       return;
     }
@@ -569,13 +767,23 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
         onState(from == leader(), s);
       }
       break;
+    case Type::Timing:
+      if (member(from) && onTiming) {
+        Timing t;
+        if (decodeTiming(body, bn, t)) onTiming(from == leader(), t);
+      }
+      break;
+    case Type::Battery: handleBattery(from, body, bn); break;
     case Type::Control: handleControl(from, body, bn); break;
     case Type::Ack:
       if (bn >= 10 && get48(body) == self_.id) {
         const uint16_t seq = get16(body + 6);
-        pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
-                                      [&](const PendingControl &p) { return p.seq == seq; }),
-                       pending_.end());
+        auto it = std::find_if(pending_.begin(), pending_.end(), [&](const PendingControl &p) { return p.seq == seq; });
+        if (it != pending_.end()) {
+          pending_.erase(it);
+          controlDone(seq, get16(body + 8));  // (after: what it calls may send another)
+          if (!pending_.empty() && !pending_.front().tries) sendControlFrame(pending_.front());  // the next one in line
+        }
       }
       break;
     case Type::Input:
@@ -621,9 +829,11 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
     m->health.heapKB = get16(h + 2);
     m->health.resetReason = h[4];
     m->health.crashes = get16(h + 5);
-    m->health.batteries.clear();
+    // (its Battery frame has them all, with their ages: the Hello's eight are for older nodes)
+    const bool fromFrame = m->batteriesAtMs && clock_.millis() - m->batteriesAtMs < 3 * kHelloMs;
+    if (!fromFrame) m->health.batteries.clear(), m->batteriesAtMs = 0;
     const size_t at = kHelloHead + b[29] + kHealthBytes;
-    if (n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at])
+    if (!fromFrame && n > at && b[at] <= kMaxBatteries && n >= at + 1 + 4u * b[at])
       for (size_t i = 0; i < b[at]; i++) {
         const uint8_t *e = b + at + 1 + 4 * i;
         LightBattery l;
@@ -637,6 +847,7 @@ void Core::handleHello(uint64_t from, const uint8_t *b, size_t n, int rssi) {
     m->ext = at != 0;
     m->lead = m->ext && (b[at + 1] & 1);
     m->alone = m->ext && (b[at + 1] & 2);
+    m->settling = m->ext && (b[at + 1] & kLeadSettling);
     m->term = m->ext ? get32(b + at + 2) : 0;
     topTerm_ = std::max(topTerm_, m->term);
   }
@@ -746,17 +957,23 @@ void Core::tick() {
     lastHelloMs_ = now ? now : 1;
     sendHello();
   }
-  // Commands for the leader it hasn't answered yet
-  for (size_t i = 0; i < pending_.size();) {
-    PendingControl &p = pending_[i];
-    if (now - p.atMs < kControlRetryMs) {
-      i++;
-    } else if (p.tries >= kControlTries || isLeader()) {
-      pending_.erase(pending_.begin() + static_cast<long>(i));
+  others_.erase(std::remove_if(others_.begin(), others_.end(), [&](const OtherFormat &o) { return now - o.heardMs > 600000u; }),
+                others_.end());
+  // Commands for the leader it hasn't answered yet: the oldest, tried again until it's answered or
+  // given up, then the next
+  if (!pending_.empty() && isLeader()) {  // this node leads now: they were for the one before
+    std::vector<PendingControl> gone;
+    gone.swap(pending_);
+    for (const PendingControl &p : gone) ctlLost_++, controlDone(p.seq, 0);
+  } else if (!pending_.empty() && now - pending_.front().atMs >= kControlRetryMs) {
+    if (pending_.front().tries >= kControlTries) {
+      const uint16_t gone = pending_.front().seq;
+      pending_.erase(pending_.begin());
       ctlLost_++;
+      controlDone(gone, 0);
+      if (!pending_.empty() && !pending_.front().tries) sendControlFrame(pending_.front());
     } else {
-      sendControlFrame(p);
-      i++;
+      sendControlFrame(pending_.front());
     }
   }
   // The shared data goes out a chunk at a time, paced so the link stays light
@@ -846,12 +1063,17 @@ uint64_t Core::leader() const {
 }
 
 bool Core::isLeader() const {
+  if (yielding()) return false;
   if (anyLegacy()) return legacyLeader() == self_.id;
   return leading_ && leader() == self_.id;
 }
 
 // Takes or gives up the lead. Called every tick, before the Hello that says so.
 void Core::elect(uint32_t now) {
+  if (yielding()) {  // a member on an older format is heard: it leads, or another of its kind does
+    if (leading_) leading_ = false, alone_ = false, lastHelloMs_ = 0;
+    return;
+  }
   if (anyLegacy()) {
     // The old rule decides, and we say what it says: when the last old node is updated, whoever
     // led by it carries straight on

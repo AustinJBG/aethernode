@@ -113,7 +113,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [],
+  status: leader, down: false, viaLeader: false, seq: 40, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [],
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -143,7 +143,7 @@ g.fetch = async (u, o = {}) => {
         else if (!b.new) Object.assign(at, { name: b.name, fade: b.fade, lights: [] });  // as the leader does: without "new" a look with that number is replaced
         node.rev++;
       }, 8);
-      return res(200, { ok: true, via: 'leader' });
+      return res(202, { ok: true, via: 'leader', seq: ++node.seq });  // (0.23.0: accepted, run on the leader)
     }
     if (b.new && node.show.scenes.some(x => x.id == b.id)) return res(409, { error: 'look ' + b.id + ' already exists' });
     let id = 1;
@@ -164,6 +164,7 @@ g.fetch = async (u, o = {}) => {
       return res(200, { ok: true });
     }
   }
+  if (post && node.viaLeader && u === '/api/cue/go') return res(202, { ok: true, via: 'leader', seq: ++node.seq });
   if (u.startsWith('/api/fixture/')) {
     node.fixtureBodies.push(b);
     if (node.holdFixture) await new Promise(r => (node.release = r));  // a slow link: the answer waits
@@ -406,6 +407,32 @@ clearNotes();
 run('recordCue()');
 await wait(900);
 check('records a cue from a member', notes().includes('Recorded cue'), notes());
+{
+  // A-62: what the leader answered to a command passed on from here: a refusal, or no answer
+  clearNotes();
+  const go = await run('api("/api/cue/go",{})');
+  const refused = clone(member);
+  refused.cluster.results = [{ seq: go.seq, code: 409 }];
+  await paint(refused);
+  check('a command the leader refused is reported', notes().includes('The leader refused that (409)'), notes());
+  clearNotes();
+  const go2 = await run('api("/api/cue/go",{})');
+  const lost = clone(refused);
+  lost.cluster.results.push({ seq: go2.seq, code: 0 });
+  await paint(lost);
+  check("and one it never answered, once", notes().includes("didn't answer") && !notes().includes('refused'), notes());
+  clearNotes();
+  const done = clone(lost);
+  done.cluster.results.push({ seq: go2.seq + 1, code: 200 });
+  await paint(done);
+  check('an answer that worked adds nothing', !notes(), notes());
+  const other = clone(member);
+  other.cluster.otherFirmware = [{ id: '246f28000030', name: 'stage-left', format: 4 }];
+  other.cluster.yielding = true;
+  await paint(other);
+  check('a member on firmware this node cannot talk to is flagged', flags().includes('Needs the same firmware') && flags().includes('stage-left'), flags().slice(0, 400));
+  await paint(member);
+}
 
 // -- one tap is not enough for what can't be undone (Clear all sits beside Blackout)
 const posted = start => node.posts.some(u => u.startsWith(start));

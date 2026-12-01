@@ -101,7 +101,15 @@ void NewNode::setOn(bool on) {
     lastBeaconMs_ = lastHopMs_ = 0;
     anchored_ = false;
   }
-  on_ = on && ready_;
+  on_ = (on || adopted_) && ready_;
+}
+
+uint8_t NewNode::nextChannel() {
+  if (!home_) return static_cast<uint8_t>(channel_ % kMaxChannel + 1);
+  if (++beat_ % 4) return home_;
+  do away_ = static_cast<uint8_t>(away_ % kMaxChannel + 1);
+  while (away_ == home_);
+  return away_;
 }
 
 void NewNode::sendBeacon() {
@@ -124,9 +132,12 @@ void NewNode::tick() {
   if (anchored_ && now - lastHereMs_ >= kAnchorMs) anchored_ = false;  // they've gone quiet: look again
   if (!anchored_ && hopAllowed_ && (now - lastHopMs_ >= kDwellMs || !lastHopMs_)) {
     lastHopMs_ = now ? now : 1;
-    channel_ = static_cast<uint8_t>(channel_ % kMaxChannel + 1);
-    if (setChannel) setChannel(channel_);
-    lastBeaconMs_ = 0;  // say it on each channel at once
+    const uint8_t ch = nextChannel();
+    if (ch != channel_) {
+      channel_ = ch;
+      if (setChannel) setChannel(channel_);
+      lastBeaconMs_ = 0;  // say it on each channel at once
+    }
   }
   if (now - lastBeaconMs_ >= kBeaconMs || !lastBeaconMs_) {
     lastBeaconMs_ = now ? now : 1;

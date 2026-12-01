@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -264,6 +265,52 @@ static void test_wrong_key_and_others() {
   TEST_ASSERT_EQUAL(1u, r.got.size());
 }
 
+// A-124: the one Adopted answer is lost. The node already holds the settings it was sent, so it no
+// longer counts as new; it still answers the adopting node's next Adopt (it used to stop
+// listening, and the page said "no answer" for a node that had joined)
+static void test_answers_again_after_taking_the_settings() {
+  Rig r(6);
+  r.run(13 * kDwellMs + 2000);
+  r.air.dropType = static_cast<int>(Type::Adopted);
+  r.air.dropsLeft = 1;
+  TEST_ASSERT_TRUE(r.scout.adopt(0x1c8f572e6e7cULL, sample()));
+  for (int i = 0; i < 100 && r.got.empty(); i++) r.run(50);
+  TEST_ASSERT_EQUAL(1u, r.got.size());
+  r.fresh.setOn(false);  // (what the app does once its settings say it isn't new)
+  TEST_ASSERT_TRUE(r.fresh.on());
+  r.run(3000);
+  TEST_ASSERT_EQUAL(1u, r.got.size());  // taken once
+  TEST_ASSERT_TRUE(r.scout.job().state == Scout::State::Done);
+}
+
+// A-67: with its access point's channel set, hopping stays on it three visits in four, and still
+// looks at every other channel
+static void test_hopping_stays_mostly_home() {
+  FakeClock clock;
+  FakeCrypto crypto;
+  Port p;
+  Air air;
+  air.add(p, [](const uint8_t *, size_t) {});
+  NewNode n(p, crypto, clock);
+  TEST_ASSERT_TRUE(n.begin(0x1c8f572e6e7cULL, "aethernode-6e7c", "esp32dev", "0.23.0 InDev"));
+  n.setChannel = [&](uint8_t ch) { p.channel = ch; };
+  n.setHome(6);
+  n.setOn(true);
+  std::set<uint8_t> seen;
+  uint32_t home = 0, all = 0;
+  for (uint32_t t = 0; t < 60000; t += 50) {
+    clock.t += 50;
+    n.tick();
+    air.pump();
+    all++;
+    if (p.channel == 6) home++;
+    seen.insert(p.channel);
+  }
+  TEST_ASSERT_TRUE(home * 100 >= all * 72);
+  TEST_ASSERT_TRUE(home * 100 <= all * 80);
+  TEST_ASSERT_EQUAL(13, seen.size());
+}
+
 static void test_no_answer() {
   Rig r(6);
   r.run(13 * kDwellMs + 2000);
@@ -404,5 +451,7 @@ int main() {
   RUN_TEST(test_creds_limits);
   RUN_TEST(test_a_here_naming_another_channel);
   RUN_TEST(test_a_second_key_for_one_id);
+  RUN_TEST(test_answers_again_after_taking_the_settings);
+  RUN_TEST(test_hopping_stays_mostly_home);
   return UNITY_END();
 }

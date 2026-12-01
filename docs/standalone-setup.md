@@ -484,7 +484,10 @@ Members send their health in the cluster link's hello, so it works with no Wi-Fi
 **The leader runs the show.** It works out every light's level (looks, cues, the programmer,
 effects, masters and any console) and tells the other members, so the whole cluster shows one look.
 Each light is sent by one node: the leader, or the node picked under **Lights > Sent by** (pick one
-near the light). If that node goes, the leader sends to the light instead.
+near the light). A light paired on a node in a cluster is sent by that node from the start: it was in
+reach. If that node goes quiet for 3 s, the leader sends to the light instead, and it goes on doing so
+when the node comes back until that node has settled in again (a few seconds), so the light is never
+left without a sender.
 
 On any member, the page, Companion and OSC control the whole show. What you do there goes to the
 leader over the cluster's own link, not the Wi-Fi network, and is sent again until the leader
@@ -492,9 +495,16 @@ confirms it, so it keeps working with no router at all. The header shows **Leade
 and **Show on <name>** on the others. sACN or Art-Net that reaches a member is passed on to the
 leader too.
 
-If the leader goes (power, range), the next one carries on from the look it had a moment before,
-with the cue lists where they were. The schedule runs on the leader only. Every member must run the
-same firmware version: 0.15.0 doesn't talk to older nodes over the cluster link.
+If the leader goes (power, range), the next one carries on from the look it had a moment before:
+a fade carries on with the time it had left, a cue waiting for its delay or a follow comes on time,
+and the effects, submasters and parked lights are as they were. (Before 0.23.0 the look stopped
+mid-fade, effects stopped and every submaster went to full.) The programmer is not carried over:
+its lights hold their level. The schedule runs on the leader only.
+
+Every member must run the same firmware version. A node that hears a member on firmware with
+another cluster format shows **Needs the same firmware**; the one with the newer firmware neither
+leads nor sends to its lights until the others are updated, so two halves of a cluster never drive
+the lights at once. Update every node (Setup, System, Update all).
 
 ## 6. Companion
 

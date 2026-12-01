@@ -1,6 +1,7 @@
 #include "cluster_link.h"
 
 #include "aether/by_light.h"
+#include "aether/cluster_show.h"
 #include "aether/version.h"
 
 #include <Arduino.h>
@@ -160,32 +161,25 @@ uint64_t g_selfId = 0;
 constexpr uint32_t kOutputEveryMs = 25;       // changed values to the members, at most this often
 constexpr uint32_t kSnapshotEveryMs = 1000;   // every light again, its look, the show's state
 constexpr uint32_t kLeaderQuietMs = 3000;     // a member stops sending when the leader goes quiet
-constexpr uint32_t kSnapshotKeepMs = 20000;   // how old a snapshot can be to carry on from
-constexpr uint32_t kForwardEveryMs = 30;      // console input to the leader, at most this often
 
-enum class Role { Alone, Settling, Leader, Member };
+using cluster::Role;
 cluster::Settle g_settle;
 bool g_wasActive = false, g_wasLeader = false;
 uint8_t g_settleChannel = 0;
-// From the leader: each light's look (before the masters, for whoever leads next) and output
-ByLight<FixtureValues> g_snap, g_live;  // by light ID, for the lights heard about (256 entries each before)
-bool g_hasSnap[256] = {false}, g_hasLive[256] = {false};
-uint32_t g_snapAt = 0, g_leaderOutAt = 0, g_stateAt = 0;
-cluster::ShowState g_state;
+// From the leader: each light's look (before the masters), its show state and timing, for whoever
+// leads next (and the members' pages); and each light's output
+cluster::Carry g_carry;
+ByLight<FixtureValues> g_live;  // by light ID, for the lights heard about (256 entries each before)
+bool g_hasLive[256] = {false};
+uint32_t g_leaderOutAt = 0;
 // Leader: what went to the members last
 ByLight<FixtureValues> g_sent;
 bool g_sentValid[256] = {false};
 uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
 uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses
 
-struct FwdSource {  // member: a console source passed on to the leader
+struct FwdSource : cluster::Forward {  // member: a console source passed on to the leader
   SourceId id;
-  uint8_t tag = 0, kind = 0, priority = 100;
-  std::string name;
-  uint8_t slots[512];
-  uint16_t n = 0;
-  bool dirty = false;
-  uint32_t sentMs = 0, heardMs = 0;
 };
 std::vector<FwdSource> g_fwd;
 uint8_t g_nextTag = 0;
@@ -199,32 +193,24 @@ struct InSource {  // leader: a source a member passes on
 std::vector<InSource> g_in;
 
 Role roleNow(uint32_t now) {
-  if (!g_core || !g_core->active()) return Role::Alone;
-  if (!g_settle.settled(now, !g_core->members().empty())) return Role::Settling;
-  return g_core->isLeader() ? Role::Leader : Role::Member;
+  if (!g_core) return Role::Alone;
+  return cluster::roleOf(*g_core, g_settle, now);
 }
 
 void startSettling(uint32_t now) { g_settle.start(now); }
 
-bool aliveNode(uint64_t id) { return id == g_selfId || std::as_const(*g_core).member(id); }
-
-uint64_t owner(const FixtureConfig &f) { return f.sentBy && aliveNode(f.sentBy) ? f.sentBy : g_core->leader(); }
+uint64_t owner(const FixtureConfig &f) {
+  return cluster::ownerOf(f.sentBy, g_selfId, g_settle.done(), *g_core, g_h.clock->millis());
+}
 
 bool sameValues(const FixtureValues &a, const FixtureValues &b) { return a == b; }
 
-// Became the leader: carry on with the look the last leader had
+// Became the leader: carry on with the show the last leader had (aether/cluster_show.h)
 void takeOver(uint32_t now) {
-  if (!g_snapAt || now - g_snapAt > kSnapshotKeepMs) return;
-  Playback &pb = *g_h.playback;
-  pb.release();
-  size_t n = 0;
-  for (int id = 1; id < 256; id++)
-    if (g_hasSnap[id]) pb.hold(static_cast<uint8_t>(id), g_snap[id]), n++;
-  if (g_stateAt) {
-    for (uint8_t l = 0; l < cluster::kMaxLists; l++) pb.setCuePosition(l + 1, g_state.cues[l]);
-    if (g_h.setMaster) g_h.setMaster(g_state.master, g_state.blackout);
-  }
-  g_h.log->printf("Cluster: this node leads now, carrying on with the look (%u lights)\n", (unsigned)n);
+  const size_t n = cluster::takeOver(g_carry, now, *g_h.playback, *g_h.node);
+  if (!n) return;
+  if (g_carry.stateAt && g_h.setMaster) g_h.setMaster(g_carry.state.master, g_carry.state.blackout);
+  g_h.log->printf("Cluster: this node leads now, carrying on with the show (%u lights)\n", (unsigned)n);
 }
 
 // Fire counts: the last sent (leader), its sends left, and whose counts a member heard
@@ -269,10 +255,10 @@ void leaderSend(uint32_t now) {
     const int i = patch.indexOfLight(f.lightId);
     if (i < 0 || static_cast<size_t>(i) >= m.fixtureCount()) continue;
     const FixtureValues &v = m.merged(static_cast<size_t>(i));
-    // what was sent last: the leader keeps it where a member keeps the leader's (g_snap)
-    if (!full && g_hasSnap[f.lightId] && v == g_snap[f.lightId]) continue;
-    g_snap[f.lightId] = v;
-    g_hasSnap[f.lightId] = true;
+    // what was sent last: the leader keeps it where a member keeps the leader's (g_carry)
+    if (!full && g_carry.hasSnap[f.lightId] && v == g_carry.snap[f.lightId]) continue;
+    g_carry.snap[f.lightId] = v;
+    g_carry.hasSnap[f.lightId] = true;
     batch[bn++] = cluster::LightValue{f.lightId, v};
     if (bn == cluster::kMaxOutputEntries) flush(true);
   }
@@ -302,9 +288,11 @@ void leaderSend(uint32_t now) {
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount() && m.parked(static_cast<size_t>(i))) s.parked.push_back(f.lightId);
   }
   g_core->sendState(s);
+  g_core->sendTiming(cluster::timingOf(*g_h.playback));  // (A-61)
 }
 
-// Member: pass the console input on (each source at most every kForwardEveryMs)
+// Member: pass the console input on (each source when it changes, at most every kForwardEveryMs,
+// and once a second anyway: cluster::Forward)
 void forwardInput(uint32_t now) {
   for (size_t k = 0; k < g_fwd.size();) {
     FwdSource &s = g_fwd[k];
@@ -313,9 +301,8 @@ void forwardInput(uint32_t now) {
       continue;
     }
     k++;
-    if (!s.dirty || now - s.sentMs < kForwardEveryMs) continue;
-    s.dirty = false;
-    s.sentMs = now;
+    if (!s.due(now)) continue;
+    s.sent(now);
     cluster::InputMsg m;
     m.tag = s.tag;
     m.kind = s.kind;
@@ -342,6 +329,7 @@ void showLoop(uint32_t now) {
   }
   g_wasActive = act;
   const Role r = roleNow(now);
+  g_core->setSettling(r == Role::Settling);  // the leader goes on sending to our lights meanwhile
   NodeCore &node = *g_h.node;
   node.setRemote(r == Role::Member || r == Role::Settling);
   const bool leaderFresh = now - g_leaderOutAt < kLeaderQuietMs;
@@ -379,8 +367,8 @@ void showLoop(uint32_t now) {
 void onOutput(bool fromLeader, bool snapshot, const cluster::LightValue *v, size_t n) {
   const uint32_t now = g_h.clock->millis();
   if (snapshot) {
-    for (size_t i = 0; i < n; i++) g_snap[v[i].lightId] = v[i].v, g_hasSnap[v[i].lightId] = true;
-    g_snapAt = now;
+    for (size_t i = 0; i < n; i++) g_carry.snap[v[i].lightId] = v[i].v, g_carry.hasSnap[v[i].lightId] = true;
+    g_carry.snapAt = now;
     return;
   }
   if (!fromLeader) return;
@@ -397,8 +385,14 @@ void onOutput(bool fromLeader, bool snapshot, const cluster::LightValue *v, size
 
 void onState(bool fromLeader, const cluster::ShowState &s) {
   if (!fromLeader) return;
-  g_state = s;
-  g_stateAt = g_h.clock->millis();
+  g_carry.state = s;
+  g_carry.stateAt = g_h.clock->millis();
+}
+
+void onTiming(bool fromLeader, const cluster::Timing &t) {
+  if (!fromLeader) return;
+  g_carry.timing = t;
+  g_carry.timingAt = g_h.clock->millis();
 }
 
 // Member: console input for our universe goes to the leader too
@@ -414,15 +408,10 @@ void onInputTap(const SourceId &id, SourceKind kind, const char *name, uint8_t p
     s = &g_fwd.back();
     s->id = id;
     s->tag = g_nextTag++;
-    memset(s->slots, 0, sizeof(s->slots));
   }
-  s->kind = static_cast<uint8_t>(kind);
-  s->priority = prio;
-  s->name = std::string(name ? name : "").substr(0, cluster::kInputName);
-  s->n = static_cast<uint16_t>(std::min<size_t>(n, g_maxSlot));
-  memcpy(s->slots, slots, s->n);
-  s->dirty = true;
-  s->heardMs = now;
+  // (only a change goes at once: O-05)
+  s->take(static_cast<uint8_t>(kind), prio, std::string(name ? name : "").substr(0, cluster::kInputName), slots,
+          std::min<size_t>(n, g_maxSlot), now);
 }
 
 // Leader: a member's console input, merged as if it had come here
@@ -470,11 +459,14 @@ bool g_rebuild = false;  // the text of what we hold has to be written out again
 
 // The shared settings and show as one text. "" if there wasn't the memory to write either out in
 // full: nothing short is ever published.
+uint32_t g_cfgHash = 0, g_showHash = 0;  // of each half of the last text written out (O-06)
 std::string buildBlob() {
   const std::string c = sharedConfigJson(*g_h.cfg);
   if (c.empty()) return "";
   const std::string s = showToJson(*g_h.show);
   if (s.empty()) return "";
+  g_cfgHash = cluster::hash(c);
+  g_showHash = cluster::hash(s);
   const std::string head = std::to_string(c.size()) + "\n";
   // One block for the whole text, asked for where the answer can be "no" (see jsonTextOf)
   const size_t n = head.size() + c.size() + s.size();
@@ -539,9 +531,9 @@ void addEvent(uint8_t level, const std::string &text);
 // page shows it out of step. (It used to take the version number anyway, so the cluster looked
 // in step while this node ran something else, and could hand its own data out under that number.)
 void applyReceived(const cluster::Version &v, std::string &blob) {
-  const size_t nl = blob.find('\n');
-  const size_t n = nl == std::string::npos ? 0 : strtoul(blob.c_str(), nullptr, 10);
-  bool ok = nl != std::string::npos && nl + 1 + n <= blob.size();
+  // Which half changed (O-06): only that one is read, applied and saved
+  const cluster::Halves halves = cluster::compareBlob(blob, g_cfgHash, g_showHash);
+  bool ok = halves.ok;
   std::string err = ok ? "" : "damaged";
   if (ok && !cluster::roomToApply(blob.size(), ESP.getFreeHeap(), ESP.getMaxAllocHeap())) {
     ok = false;
@@ -549,20 +541,23 @@ void applyReceived(const cluster::Version &v, std::string &blob) {
   }
   if (ok) {
     g_core->dropBlob();  // ours is about to be replaced: its memory is needed for the new one
-    NodeConfig next = *g_h.cfg;
+    NodeConfig next;
     Show show;
     bool more = false;
-    ok = applySharedConfigJson(blob.substr(nl + 1, n), next, err, &more);
-    if (ok && more) g_more = true;
-    if (ok) ok = showFromJson(blob.data() + nl + 1 + n, blob.size() - nl - 1 - n, show, err);
+    if (halves.settings) {
+      next = *g_h.cfg;
+      ok = applySharedConfigJson(blob.substr(halves.cfgAt, halves.cfgLen), next, err, &more);
+      if (ok && more) g_more = true;
+    }
+    if (ok && halves.show) ok = showFromJson(blob.data() + halves.showAt, halves.showLen, show, err);
     std::string().swap(blob);
     if (ok) {
-      const bool inputs = networkChanged(*g_h.cfg, next);
-      *g_h.cfg = std::move(next);
-      *g_h.show = std::move(show);
-      g_h.log->printf("Cluster: took settings and show version %lu from %012llx\n", (unsigned long)v.counter,
-                      (unsigned long long)v.origin);
-      g_h.applied(inputs);
+      const bool inputs = halves.settings && networkChanged(*g_h.cfg, next);
+      if (halves.settings) *g_h.cfg = std::move(next);
+      if (halves.show) *g_h.show = std::move(show);
+      g_h.log->printf("Cluster: took version %lu from %012llx (%s)\n", (unsigned long)v.counter, (unsigned long long)v.origin,
+                      halves.settings && halves.show ? "settings and show" : halves.settings ? "settings" : halves.show ? "show" : "no change");
+      if (halves.settings || halves.show) g_h.applied(halves.settings, halves.show, inputs);
       std::string ours = buildBlob();
       if (ours.empty()) {
         g_core->setVersion(v);
@@ -643,7 +638,7 @@ void healthLoop(uint32_t now) {
   at = now;
   // This node's own network
   if (g_h.health) {
-    cluster::Health h = g_h.health();
+    cluster::Health h = g_h.health(false);
     if (g_selfLinkKnown && h.link != g_selfLink) {
       if (g_selfLink == cluster::Link::Wifi && h.link != cluster::Link::Wifi)
         addEvent(1, "This node lost the Wi-Fi" + std::string(g_core->active() ? " (the cluster link carries on over ESP-NOW)" : ""));
@@ -736,6 +731,7 @@ void begin(const Hooks &h) {
   g_core = &core;
   core.onOutput = onOutput;
   core.onState = onState;
+  core.onTiming = onTiming;
   core.onInput = onInput;
   core.onControl = [](uint64_t, const std::string &cmd) { return g_h.control ? g_h.control(cmd) : 501; };
   h.node->inputTap = onInputTap;
@@ -823,8 +819,14 @@ static void adoptLoop(uint32_t now) {
   bool hasShow = !g_h.show->scenes.empty() || !g_h.show->schedule.empty();
   for (const CueList &l : g_h.show->lists) hasShow = hasShow || !l.cues.empty();
   const bool fresh = adoptable(c, hasShow, net);
-  g_new->setOn(fresh);
-  g_new->setHopAllowed(!g_h.apClients || g_h.apClients() == 0);
+  g_new->setOn(fresh);  // (it stays on once adopted, to answer again: A-124)
+  // Not while a phone or laptop is on the access point, nor for a minute after one was (it may be
+  // joining again: A-67). Hopping otherwise mostly stays on the access point's own channel.
+  static uint32_t clientAt = 0;
+  if (g_h.apClients && g_h.apClients() > 0) clientAt = now ? now : 1;
+  g_new->setHopAllowed(!clientAt || now - clientAt >= 60000);
+  static bool homeSet = false;
+  if (fresh && !homeSet) homeSet = true, g_new->setHome(wifiChannel());
   g_scout->setOn(!fresh && (net || !c.clusterName.empty()));
   static uint32_t lastSelf = 0;
   if (now - lastSelf >= 1000 || !lastSelf) {
@@ -942,7 +944,7 @@ void loop() {
   if (now - lastNet >= 2000) {  // our address may change
     lastNet = now;
     if (g_h.health) {
-      cluster::Health h = g_h.health();
+      cluster::Health h = g_h.health(true);
       h.updating = g_updating;
       g_core->setHealth(h);
     }
@@ -960,7 +962,7 @@ void updating(bool on) {
   if (!on && g_rx) xQueueReset(g_rx);  // failed: drop what came in before, the others repeat themselves
   if (!on) startSettling(g_h.clock ? g_h.clock->millis() : 0);  // and listen before acting (A-64)
   if (!g_core || !g_h.health) return;
-  cluster::Health h = g_h.health();
+  cluster::Health h = g_h.health(true);
   h.updating = on;
   g_core->setHealth(h);
   if (!on) return;
@@ -1015,7 +1017,9 @@ uint64_t selfId() { return g_selfId; }
 
 bool forwardControl() { return g_core && g_core->active() && !g_core->isLeader(); }
 
-bool sendControl(const std::string &cmd) { return forwardControl() && g_core->sendControl(cmd); }
+uint16_t sendControl(const std::string &cmd) { return forwardControl() ? g_core->sendControl(cmd) : 0; }
+
+bool yielding() { return g_core && g_core->active() && g_core->yielding(); }
 
 const char *role() {
   if (!g_core || !g_h.clock) return "";
@@ -1041,14 +1045,14 @@ bool liveValue(uint8_t lightId, FixtureValues &out) {
 }
 
 bool liveLook(uint8_t lightId, FixtureValues &out) {
-  if (!forwardControl() || !g_hasSnap[lightId]) return false;
-  out = g_snap[lightId];
+  if (!forwardControl() || !g_carry.hasSnap[lightId]) return false;
+  out = g_carry.snap[lightId];
   return true;
 }
 
 bool liveState(cluster::ShowState &out) {
-  if (!forwardControl() || !g_stateAt) return false;
-  out = g_state;
+  if (!forwardControl() || !g_carry.stateAt) return false;
+  out = g_carry.state;
   return true;
 }
 

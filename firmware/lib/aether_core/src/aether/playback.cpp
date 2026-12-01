@@ -412,7 +412,62 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
     fadeTo(l.lightId, l.v, ms, s->curve);
     if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
   }
+  scene_ = id;
+  sceneAt_ = clock_.millis() + ms;
   return true;
+}
+
+namespace {
+uint32_t leftOf(uint32_t at, uint32_t now) { return static_cast<int32_t>(at - now) > 0 ? at - now : 0; }
+}  // namespace
+
+uint16_t Playback::fadingScene(uint32_t &leftMs) const {
+  leftMs = leftOf(sceneAt_, clock_.millis());
+  return leftMs && findScene(show_, scene_) ? scene_ : 0;
+}
+
+void Playback::resumeScene(uint16_t id, uint32_t leftMs) {
+  const Scene *s = findScene(show_, id);
+  if (!s) return;
+  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, leftMs, s->curve);
+  scene_ = id;
+  sceneAt_ = clock_.millis() + leftMs;
+}
+
+CueTiming Playback::timing(uint8_t list) const {
+  CueTiming t;
+  t.list = list;
+  if (list < 1 || list > kMaxLists) return t;
+  const ListState &l = lists_[list - 1];
+  const uint32_t now = clock_.millis();
+  t.cue = static_cast<int16_t>(currentCue(list));
+  if (l.pending >= 0 && cueWaiting(list)) t.pending = static_cast<int16_t>(l.pending), t.pendingLeftMs = leftOf(l.pendingAt, now);
+  t.fadeLeftMs = leftOf(l.fadeAt, now);
+  if (l.followArmed) t.follow = true, t.followLeftMs = leftOf(l.fadeEnd, now);
+  return t;
+}
+
+void Playback::resume(const CueTiming &t) {
+  ListState *st = state(t.list);
+  const std::vector<Cue> *cs = cues(t.list);
+  if (!st || !cs) return;
+  *st = ListState();
+  auto ok = [&](int i) { return i >= 0 && static_cast<size_t>(i) < cs->size(); };
+  st->cue = ok(t.cue) ? t.cue : -1;
+  const uint32_t now = clock_.millis();
+  if (ok(t.pending)) {  // still in its delay: it starts on time, from the look that's held
+    st->cue = st->pending = t.pending;
+    st->pendingAt = now + t.pendingLeftMs;
+    return;
+  }
+  if (st->cue < 0) return;
+  if (t.fadeLeftMs) {
+    const Cue &c = (*cs)[static_cast<size_t>(st->cue)];
+    if (const Scene *s = findScene(show_, c.sceneId))
+      for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, t.fadeLeftMs, s->curve);
+  }
+  st->fadeAt = now + t.fadeLeftMs;
+  if (t.follow) st->followArmed = true, st->fadeEnd = now + t.followLeftMs;
 }
 
 ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err) {
@@ -524,7 +579,8 @@ void Playback::applyCue(uint8_t list, size_t index) {
       fadeTo(l.lightId, l.v, ms, s->curve);
       if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
     }
-  st->fadeEnd = clock_.millis() + ms + c.followMs;
+  st->fadeAt = clock_.millis() + ms;
+  st->fadeEnd = st->fadeAt + c.followMs;
   st->followArmed = c.follow;
 }
 
@@ -577,6 +633,7 @@ void Playback::release() {
   editing_ = 0;
   merger_.releaseAll(SourceKind::Playback);
   for (ListState &l : lists_) l = ListState();
+  scene_ = 0;
 }
 
 bool Playback::runEvent(const ScheduleEvent &e) {

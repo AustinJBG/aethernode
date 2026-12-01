@@ -217,6 +217,9 @@ static void syncPairedLights() {
       for (FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id) {
           if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
+          // In a cluster, this node sends to it: it was in reach to pair (A-66: it was left to the
+          // leader, wherever that was)
+          if (!g_cfg.clusterName.empty() && !f.sentBy) f.sentBy = cluster_link::selfId();
           g_log.printf("LIGHT %u added at DMX %u-%u, universe %u\n", id,
                        f.address, f.address + footprint(f.personality) - 1, g_cfg.universe);
         }
@@ -447,6 +450,9 @@ static void aputurePaired() {
   if (!sidus_mesh::takePaired(p)) return;
   const uint8_t id = addAputureLight(g_cfg, p.addr, p.elements, p.devKey, p.uuid);
   if (!id) return g_log.write("WARN an Aputure light paired but there was no room to add it\n");
+  if (!g_cfg.clusterName.empty())  // in a cluster, this node sends to it: it was in reach to pair (A-66)
+    for (FixtureConfig &f : g_cfg.fixtures)
+      if (f.lightId == id) f.sentBy = cluster_link::selfId();
   g_log.printf("Aputure light paired as light %u (mesh %04x)\n", id, p.addr);
   configChanged();
   g_store.saveNow(g_cfg);
@@ -668,13 +674,18 @@ void setup() {
   ch.show = &g_show;
   ch.clock = &g_clock;
   ch.log = &g_log;
-  ch.applied = [](bool inputs) {
-    configChanged();
-    g_store.saveNow(g_cfg);
-    g_showStore.acceptLoss();  // the cluster's show replaces one this firmware couldn't read
-    g_showStore.markDirty(millis());  // so a save that fails here is tried again
-    g_showStore.saveNow(g_show);
-    if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
+  // Only the half that changed, and saved with the stores' own batching (O-06): every version
+  // used to rebuild the settings and write both files at once, inside the loop, on every node
+  ch.applied = [](bool settings, bool show, bool inputs) {
+    if (settings) {
+      configChanged();
+      g_store.markDirty(millis());
+    }
+    if (show) {
+      g_showStore.acceptLoss();  // the cluster's show replaces one this firmware couldn't read
+      g_showStore.markDirty(millis());
+      if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
+    }
     if (inputs) restartUdp();
   };
   ch.saveSettings = [] { g_store.markDirty(millis()); };
@@ -715,7 +726,7 @@ void setup() {
   };
   ch.board = kBoard;
   ch.firmware = AETHER_FW_LABEL;
-  ch.health = [] {
+  ch.health = [](bool batteries) {
     cluster::Health h;
     const Net::Mode m = g_net.mode();
     h.link = m == Net::Mode::Wifi       ? cluster::Link::Wifi
@@ -726,14 +737,17 @@ void setup() {
     h.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
     h.resetReason = static_cast<uint8_t>(diag::resetCode());
     h.crashes = static_cast<uint16_t>(diag::crashCount());
-    // The battery lights this node reads, while their reading is fresh
+    // The battery lights this node reads, while their reading is fresh, with its age (A-125: the
+    // ninth on never reached the others, and an old reading could win over a newer one)
     for (const FixtureConfig &f : g_cfg.fixtures) {
+      if (!batteries) break;
       sidus::Battery b;
       uint32_t age = 0;
       if (!f.aputure || !sidus_mesh::battery(f.meshAddr, b, age) || age > 5 * 60000u) continue;
-      if (h.batteries.size() >= cluster::kMaxBatteries) break;
+      if (h.batteries.size() >= cluster::kMaxBatteryFrame) break;
       cluster::LightBattery l;
       l.light = f.lightId, l.pct = b.pct, l.cable = b.cable(), l.minutes = b.minutes;
+      l.ageS = static_cast<uint16_t>(age / 1000);
       h.batteries.push_back(l);
     }
     return h;

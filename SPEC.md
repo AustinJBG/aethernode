@@ -247,6 +247,7 @@ Nodes can form a **cluster** and behave as one device: one patch, one look, and 
 
 - Nodes talk directly over ESP-NOW: peer to peer, with no access point or router, encrypted with the cluster key.
 - **No replays:** each frame carries the sender's counter, which only goes up (it is stored, so a restart doesn't reuse one). A node that has just started knows nobody's counter yet, so it takes another node's frames only once that node echoes the random session number it started with: a recording made before can't (0.22.2).
+- **One format at a time:** a node on firmware with another cluster frame format is listed as needing the same firmware, and the node with the newer format neither leads nor sends to lights while it hears one on an older format, so a cluster being updated never has two leaders (0.23.0).
 - What it carries: the merged look (only the fixtures that changed), cue and scene state, the leader's sequence counter, heartbeats, and config sync (patch, groups, scenes), so every member holds a full copy.
 - **Any node is a way in.** Input arriving at any member, whether network, USB, or its own web app over its own access point, is passed to the rest of the cluster over the link.
 - **Relay:** a node beyond Wi-Fi range gets its data from its neighbours, hopping node to node with a configurable hop limit.
@@ -259,7 +260,7 @@ Nodes can form a **cluster** and behave as one device: one patch, one look, and 
 | --- | --- |
 | Production Wi-Fi or AP down | The cluster runs on over the link. The leader keeps playback; a phone on any node's own access point, or a laptop on USB or Ethernet into any node, controls the whole cluster |
 | Lighting PC loses the network | If it has a direct cable (USB or Ethernet) to any node, Onyx keeps working: its sACN enters that node and travels the link to the rest |
-| Leader dies | The next member by priority takes over within a few seconds with the current look and cue position, because every member already holds the state |
+| Leader dies | The next member by priority takes over within a few seconds with the current look and cue position, because every member already holds the state. Fades, cue delays and follows carry on with the time they had left; effects, submasters and parks carry over (0.23.0) |
 | A member dies | The rest carry on. Lights only it could reach hold their last look, and the web app flags the gap |
 | Nothing left but power | The leader runs stored scenes and cues; Companion or a phone on a node's access point still triggers them |
 

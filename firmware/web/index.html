@@ -346,7 +346,12 @@ async function loginFor(u){const r=await fetch('/api/auth'+(u.startsWith('/api/r
 async function api(u,b,quiet){const body=JSON.stringify(b||{});if(body.length>2500){try{await loginFor(u)}catch(e){if(!quiet)note(e.message,true);throw e}}
  const c=new AbortController(),tm=setTimeout(()=>c.abort(),/^\/api\/(show|config|restore|cluster)/.test(u)?20000:4000);let r;
  try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body,signal:c.signal})}catch(e){if(!quiet)note('No answer from the node: that did not reach it',true);if(Date.now()-lastFrame>3000)setLost(true);const x=new Error('No answer from the node');x.status=0;throw x}finally{clearTimeout(tm)}
- const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status),true);const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();return j}
+ const j=await r.json().catch(()=>({}));if(!r.ok){if(!quiet)note(j.error||('Error '+r.status),true);const e=new Error(j.error||('Error '+r.status));e.status=r.status;throw e}lastPost=Date.now();if(r.status==202&&j.seq)passed.set(j.seq,{u,at:Date.now(),quiet});return j}
+// Commands this member passed on to the leader (202): what the leader answered comes in the status
+const passed=new Map();
+function checkPassed(c){const now=Date.now();for(const [q,p] of passed){const r=((c&&c.results)||[]).find(x=>x.seq==q);
+ if(r){passed.delete(q);if(!p.quiet&&(r.code==0||r.code>=400))note(r.code?'The leader refused that ('+r.code+'): '+p.u:"The leader didn't answer, so that may not have run: "+p.u,true)}
+ else if(now-p.at>15000)passed.delete(q)}}
 const saveCfg=b=>api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting...':'Saved'));
 function openTab(t){Q('nav button,.tab').forEach(x=>{x.classList.remove('on');x.removeAttribute('aria-current')});const nb=document.querySelector('nav [data-t='+t+']');nb.classList.add('on');nb.setAttribute('aria-current','page');$('t-'+t).classList.add('on');localStorage.tab=t;if(t=='setup'&&typeof loadNodes=='function')loadNodes()}
 Q('nav button').forEach(b=>b.onclick=()=>openTab(b.dataset.t));
@@ -590,7 +595,8 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>');
-  else if(c.role=='updating')f.push('<span class="chip warn" title="It takes no part in the cluster until it has restarted">Updating</span>')}
+  else if(c.role=='updating')f.push('<span class="chip warn" title="It takes no part in the cluster until it has restarted">Updating</span>');
+  if(c.otherFirmware&&c.otherFirmware.length)f.push('<span class="chip bad" title="'+esc(c.otherFirmware.map(o=>o.name||o.id).join(', ')+' runs firmware this node cannot talk to over the cluster link. '+(c.yielding?'Theirs is older, so this node neither leads nor sends to its lights until they are updated.':'This node carries on; they wait for it.')+' Update every node to the same version.')+'">Needs the same firmware</span>')}
  html($('flags'),f.join(''));renderNet()}
 // In a cluster: has what was just saved reached every member? They hold it when their version
 // of the settings and show is the cluster's newest. A change made from this page is followed
@@ -650,7 +656,7 @@ async function showConflict(why,mine,tries){
 // (it used to replace that page's look), and this page tries the next one.
 async function recNew(b){if(!viaLeader())return (await api('/api/scene/record',b)).id;
  for(let t=0;t<3;t++){const[f]=await fetchShow();let id=1;while(f.scenes.some(x=>x.id==id))id++;const name=b.name||('Look '+id);
-  await api('/api/scene/record',{...b,name,id,new:1});if(await waitScene(id,name))return id}
+  await api('/api/scene/record',{...b,name,id,new:1},true);if(await waitScene(id,name))return id}
  throw new Error('Not recorded: other pages kept taking the next look number. Try again.')}
 // Waits for the leader's new look to reach this node. true: it is here; false: that number went to another look
 async function waitScene(id,name){for(let i=0;i<24;i++){await sleep(500);let f;try{[f]=await fetchShow()}catch(e){continue}const s=f.scenes.find(x=>x.id==id);if(s)return s.name==name||name.startsWith(s.name)}
@@ -1077,7 +1083,7 @@ function wsOpen(){let me;try{me=ws=new WebSocket('ws://'+location.hostname+':81/
 function wsDrop(){const old=ws;ws=null;wsOk=false;if(old){try{old.close()}catch(e){}}setTimeout(wsOpen,3000)}
 const typingIn=q=>{const a=document.activeElement;return !!(a&&a.matches&&a.matches(q))};
 let painting=false,fw0=null;
-async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;
+async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;if(passed.size)checkPassed(st.cluster);
  // the node runs other firmware than the one this page came from: the page is reloaded (its script is the old one)
  if(fw0==null)fw0=st.firmware;else if(st.firmware!=fw0&&!restartText){location.reload();return}
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;

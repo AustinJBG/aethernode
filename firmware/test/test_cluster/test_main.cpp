@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "aether/cluster.h"
+#include "aether/cluster_show.h"
 #include "aether/config.h"
 
 using namespace aether;
@@ -96,12 +98,17 @@ struct Air {
   // Ack) shifts the count so that every copy of it lands on a lost slot, which a real link doesn't do
   std::map<const Node *, int> count;
   std::set<const Node *> away;  // out of radio range: nothing reaches them, nothing of theirs is heard
+  // Drops a frame when it says so (`to`: the receiver it's for)
+  std::function<bool(const Node *from, const uint8_t *f, size_t n)> drop;
+  const Node *to = nullptr;
   void deliver(Node *from, const uint8_t *f, size_t n) {
     if (away.count(from)) return;
-    for (Node *to : nodes) {
-      if (to == from || away.count(to)) continue;
-      if (dropEvery && ++count[to] % dropEvery == 0) continue;
-      to->core.onFrame(from->mac, f, n, -50);
+    for (Node *t : nodes) {
+      if (t == from || away.count(t)) continue;
+      if (dropEvery && ++count[t] % dropEvery == 0) continue;
+      to = t;
+      if (drop && drop(from, f, n)) continue;
+      t->core.onFrame(from->mac, f, n, -50);
     }
   }
 };
@@ -884,16 +891,13 @@ static void test_control_once() {
     TEST_ASSERT_TRUE(b.core.sendControl("/api/cue/go\n#" + std::to_string(i)));
     run(clock, air, 30);
   }
-  run(clock, air, 1000);
+  run(clock, air, 3000);
   air.dropEvery = 0;
   TEST_ASSERT_EQUAL(0, b.core.controlsWaiting());
   TEST_ASSERT_EQUAL(0, b.core.controlsLost());
   TEST_ASSERT_EQUAL(11, ran.size());
-  // Each exactly once. Not necessarily in order: a lost one is sent again 80 ms later
-  // (kControlRetryMs), after the ones sent behind it
-  for (int i = 0; i < 10; i++)
-    TEST_ASSERT_EQUAL_MESSAGE(1, std::count(ran.begin() + 1, ran.end(), "/api/cue/go\n#" + std::to_string(i)),
-                              ("command #" + std::to_string(i)).c_str());
+  // Each exactly once, and in order (0.23.0: only the oldest is on the air until it's answered)
+  for (int i = 0; i < 10; i++) TEST_ASSERT_EQUAL_STRING(("/api/cue/go\n#" + std::to_string(i)).c_str(), ran[1 + i].c_str());
   TEST_ASSERT_EQUAL(0, atC);
   // the leader is gone: given up after the tries, not run anywhere
   air.nodes.erase(air.nodes.begin());
@@ -955,7 +959,7 @@ static void test_health_in_hello() {
   TEST_ASSERT_TRUE(m->health.batteries[1].cable);
   TEST_ASSERT_EQUAL(100, m->health.batteries[1].pct);
   TEST_ASSERT_EQUAL(52, m->health.heapKB);  // and the rest as it was
-  // As many as fit (8): the Hello has room for them all
+  // More than a Hello has room for (8): every one, in the Battery frame (0.23.0)
   h.batteries.clear();
   for (uint8_t i = 0; i < 10; i++) {
     LightBattery l;
@@ -966,10 +970,11 @@ static void test_health_in_hello() {
   a.core.helloNow();
   run(clock, air, 50);
   m = std::as_const(b.core).member(a.id());
-  TEST_ASSERT_EQUAL(kMaxBatteries, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(10, m->health.batteries.size());
   TEST_ASSERT_EQUAL(8, m->health.batteries[7].light);
   TEST_ASSERT_EQUAL(57, m->health.batteries[7].pct);
   TEST_ASSERT_EQUAL(407, m->health.batteries[7].minutes);
+  TEST_ASSERT_EQUAL(10, m->health.batteries[9].light);
   // b sends none (like an older node): still a member, health unknown
   const Member *mb = std::as_const(a.core).member(b.id());
   TEST_ASSERT_NOT_NULL(mb);
@@ -1102,9 +1107,10 @@ static void test_fullest_hello_fits_its_frame() {
   TEST_ASSERT_NOT_NULL(m);
   TEST_ASSERT_EQUAL(32, static_cast<int>(m->name.size()));
   TEST_ASSERT_EQUAL_STRING(longName.substr(0, 32).c_str(), m->name.c_str());
-  TEST_ASSERT_EQUAL(kMaxBatteries, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(12, m->health.batteries.size());  // (the Battery frame: the Hello holds 8)
   TEST_ASSERT_EQUAL(247, m->health.batteries[7].light);
   TEST_ASSERT_EQUAL(65535, m->health.batteries[7].minutes);
+  TEST_ASSERT_EQUAL(251, m->health.batteries[11].light);
   TEST_ASSERT_EQUAL(65535, m->health.crashes);
   TEST_ASSERT_TRUE(m->health.updating);
   TEST_ASSERT_TRUE(m->ext);   // the leader's claim came after all of it
@@ -1384,6 +1390,261 @@ static void test_channel_finder_after_a_rest() {
   TEST_ASSERT_TRUE(go != 0);  // 10 s after they go quiet, not 60
 }
 
+// ---- 0.23.0 (batch 5 of the pre-Alpha review) ---------------------------------------------------
+
+// A-62, A-63: commands reach the leader in order even when the first is lost, and the member
+// learns what the leader answered (or that it never did)
+static void test_controls_in_order_with_their_results() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  std::vector<std::string> ran;
+  a.core.onControl = [&](uint64_t, const std::string &cmd) {
+    ran.push_back(cmd);
+    return cmd == "record" ? 409 : 200;
+  };
+  std::vector<std::pair<uint16_t, int>> told;
+  b.core.onControlResult = [&](uint16_t seq, int code) { told.push_back({seq, code}); };
+  // The first command's first two tries are lost; the second waits behind it
+  int lose = 2;
+  air.drop = [&](const Node *from, const uint8_t *f, size_t) {
+    return from == &b && f[3] == static_cast<uint8_t>(Type::Control) && lose-- > 0;
+  };
+  const uint16_t s1 = b.core.sendControl("master=10");
+  run(clock, air, 30);
+  const uint16_t s2 = b.core.sendControl("master=20");
+  TEST_ASSERT_TRUE(s1 && s2 && s1 != s2);
+  TEST_ASSERT_EQUAL(0, ran.size());
+  run(clock, air, 300);
+  TEST_ASSERT_EQUAL(2, ran.size());
+  TEST_ASSERT_EQUAL_STRING("master=10", ran[0].c_str());  // the older one first: the newer value stays
+  TEST_ASSERT_EQUAL_STRING("master=20", ran[1].c_str());
+  air.drop = nullptr;
+  // A refusal comes back with its code
+  const uint16_t s3 = b.core.sendControl("record");
+  run(clock, air, 50);
+  // The leader goes: given up after its tries, and said so
+  air.away.insert(&a);
+  const uint16_t s4 = b.core.sendControl("go");
+  run(clock, air, 1000);
+  TEST_ASSERT_EQUAL(4, told.size());
+  TEST_ASSERT_TRUE(told[0].first == s1 && told[0].second == 200);
+  TEST_ASSERT_TRUE(told[1].first == s2 && told[1].second == 200);
+  TEST_ASSERT_TRUE(told[2].first == s3 && told[2].second == 409);
+  TEST_ASSERT_TRUE(told[3].first == s4 && told[3].second == 0);
+  TEST_ASSERT_EQUAL(4, b.core.controlResults().size());
+  TEST_ASSERT_EQUAL(409, b.core.controlResults()[2].code);
+  TEST_ASSERT_EQUAL(0, b.core.controlResults()[3].code);
+}
+
+// A-123: a member that restarts with its frame counter 65,536 on (any multiple) used to number
+// its commands as before, and the leader acknowledged them as already run without running them
+static void test_a_restarted_member_s_commands_run() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  b.core.setCounter(5000);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  int ran = 0;
+  a.core.onControl = [&](uint64_t, const std::string &) { return ran++, 200; };
+  for (int i = 0; i < 3; i++) TEST_ASSERT_TRUE(b.core.sendControl("go"));
+  run(clock, air, 100);
+  TEST_ASSERT_EQUAL(3, ran);
+  // b restarts (the same board, a new run) with its counter stored 65,536 on
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &b));
+  Node b2(0x20, 7, clock);
+  b2.core.setCounter(5000 + 65536);
+  join(air, b2, "m1", 100);
+  run(clock, air, 2000);
+  TEST_ASSERT_TRUE(a.id() == b2.core.leader());
+  for (int i = 0; i < 3; i++) TEST_ASSERT_TRUE(b2.core.sendControl("go"));
+  run(clock, air, 100);
+  TEST_ASSERT_EQUAL(6, ran);
+}
+
+// A-65: a node on another frame format is listed, and the one with the newer format neither
+// leads nor sends while it hears one on an older format (two clusters used to drive the lights)
+static void test_another_format_is_seen_and_the_newer_gives_way() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), x(0x30, 9, clock);  // x: another cluster
+  b.core.setFormat(kFormat + 1);
+  x.core.setFormat(kFormat + 1);
+  join(air, a, "old", 100);
+  join(air, b, "new", 100);
+  join(air, x, "other", 100);
+  run(clock, air, 3000);
+  TEST_ASSERT_EQUAL(0, a.core.members().size());
+  const std::vector<OtherFormat> of = a.core.otherFormats();
+  TEST_ASSERT_EQUAL(1, of.size());  // b; not x, whose frames don't open
+  TEST_ASSERT_TRUE(of[0].id == b.id());
+  TEST_ASSERT_EQUAL(kFormat + 1, of[0].format);
+  TEST_ASSERT_EQUAL_STRING("new", of[0].name.c_str());
+  TEST_ASSERT_FALSE(a.core.yielding());
+  TEST_ASSERT_TRUE(a.core.isLeader());  // the old one carries on
+  TEST_ASSERT_EQUAL(1, b.core.otherFormats().size());
+  TEST_ASSERT_TRUE(b.core.yielding());
+  TEST_ASSERT_FALSE(b.core.isLeader());
+  Settle s;
+  s.start(0);
+  TEST_ASSERT_TRUE(roleOf(b.core, s, 20000) == Role::Settling);  // so it sends to no light
+  // a recording of a's Hello, sent again, doesn't keep b waiting once a has gone
+  std::vector<uint8_t> old;
+  for (const auto &f : a.sent)
+    if (f[3] == static_cast<uint8_t>(Type::Hello)) old = f;
+  air.away.insert(&a);
+  run(clock, air, kMemberTimeoutMs + 2000);
+  TEST_ASSERT_FALSE(b.core.yielding());
+  TEST_ASSERT_EQUAL(0, b.core.otherFormats().size());
+  b.core.onFrame(a.mac, old.data(), old.size(), -40);
+  TEST_ASSERT_FALSE(b.core.yielding());
+  run(clock, air, 2000);
+  TEST_ASSERT_TRUE(b.core.isLeader());
+}
+
+// A-66: one node sends to a light at each step: its chosen node while it's heard and settled,
+// else the leader (also while the chosen one, back, is still listening)
+static void test_one_sender_for_a_chosen_light() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "near", 100);
+  run(clock, air, 2000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  auto senders = [&](bool bSettled) {
+    int n = 0;
+    n += ownerOf(b.id(), a.id(), true, a.core, clock.t) == a.id();  // the leader sends for itself
+    n += bSettled && ownerOf(b.id(), b.id(), bSettled, b.core, clock.t) == b.id();
+    return n;
+  };
+  TEST_ASSERT_TRUE(ownerOf(b.id(), a.id(), true, a.core, clock.t) == b.id());
+  TEST_ASSERT_EQUAL(1, senders(true));
+  TEST_ASSERT_TRUE(ownerOf(0, a.id(), true, a.core, clock.t) == a.id());  // not chosen: the leader
+  // b goes: the leader sends after kOwnerQuietMs, not the 6 s it takes to drop b
+  air.away.insert(&b);
+  run(clock, air, kOwnerQuietMs + 100);
+  TEST_ASSERT_NOT_NULL(std::as_const(a.core).member(b.id()));
+  TEST_ASSERT_TRUE(ownerOf(b.id(), a.id(), true, a.core, clock.t) == a.id());
+  // b is back but still listening: the leader goes on
+  air.away.erase(&b);
+  b.core.setSettling(true);
+  run(clock, air, 1100);
+  TEST_ASSERT_TRUE(ownerOf(b.id(), a.id(), true, a.core, clock.t) == a.id());
+  TEST_ASSERT_EQUAL(1, senders(false));
+  // settled: b takes it
+  b.core.setSettling(false);
+  run(clock, air, 1100);
+  TEST_ASSERT_TRUE(ownerOf(b.id(), a.id(), true, a.core, clock.t) == b.id());
+  TEST_ASSERT_EQUAL(1, senders(true));
+}
+
+// A-125: every battery light reaches the others with its age; a node from before (no Battery
+// frames) gets eight in each Hello in turn, so it sees all of them too
+static void test_every_battery_light_arrives() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  Health h;
+  h.link = Link::Wifi;
+  for (uint8_t i = 0; i < 12; i++) {
+    LightBattery l;
+    l.light = static_cast<uint8_t>(i + 1), l.pct = static_cast<uint8_t>(40 + i), l.minutes = 100, l.ageS = static_cast<uint16_t>(i * 10);
+    h.batteries.push_back(l);
+  }
+  a.core.setHealth(h);
+  // c doesn't hear Battery frames, as firmware before 0.23.0 doesn't
+  air.drop = [&](const Node *, const uint8_t *f, size_t) { return f[3] == static_cast<uint8_t>(Type::Battery) && air.to == &c; };
+  run(clock, air, 2500);
+  std::set<uint8_t> atC;
+  for (int i = 0; i < 4; i++) {
+    run(clock, air, 1000);
+    for (const LightBattery &l : std::as_const(c.core).member(a.id())->health.batteries) atC.insert(l.light);
+  }
+  TEST_ASSERT_EQUAL(12, atC.size());
+  const Member *m = std::as_const(b.core).member(a.id());
+  TEST_ASSERT_EQUAL(12, m->health.batteries.size());
+  TEST_ASSERT_EQUAL(12, m->health.batteries[11].light);
+  TEST_ASSERT_EQUAL(110, m->health.batteries[11].ageS);
+  TEST_ASSERT_TRUE(m->batteriesAtMs != 0);
+  // Of two readings, the one taken last: 30 s old heard now beats 5 s old heard a minute ago
+  TEST_ASSERT_TRUE(fresherBattery(30, 100000, 5, 40000, 100000));
+  TEST_ASSERT_FALSE(fresherBattery(30, 100000, 5, 90000, 100000));
+}
+
+// A member whose stored counter was wiped (its flash erased, adopted again) counts from 1: the
+// others refused it as a replay until they restarted, and with sessions it couldn't hear them
+// either. Its Session, echoing theirs with a new session of its own, brings it back; a recording
+// of its Session from before doesn't.
+static void test_a_wiped_counter_is_heard_again() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  b.core.setCounter(100000);
+  join(air, a, "a", 10);
+  join(air, b, "b", 100);
+  run(clock, air, 2000);
+  TEST_ASSERT_EQUAL(1, a.core.members().size());
+  std::vector<uint8_t> oldSession;
+  for (const auto &f : b.sent)
+    if (f[3] == static_cast<uint8_t>(Type::Session)) oldSession = f;
+  TEST_ASSERT_FALSE(oldSession.empty());
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &b));
+  Node b2(0x20, 7, clock);  // counter 1
+  join(air, b2, "b", 100);
+  run(clock, air, 4000);
+  TEST_ASSERT_TRUE(b2.core.counter() > 100000);  // told where to go on from
+  TEST_ASSERT_NOT_NULL(std::as_const(a.core).member(b2.id()));
+  TEST_ASSERT_NOT_NULL(std::as_const(b2.core).member(a.id()));
+  TEST_ASSERT_TRUE(a.id() == b2.core.leader());
+  // b's Session from before it was wiped, played back: refused
+  const uint32_t before = a.core.rejected();
+  a.core.onFrame(b2.mac, oldSession.data(), oldSession.size(), -40);
+  TEST_ASSERT_EQUAL(before + 1, a.core.rejected());
+}
+
+// A-61: the leader's timing goes out, and a member reads it back
+static void test_timing_frames() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m", 100);
+  run(clock, air, 2000);
+  Timing got;
+  bool fromLeader = false;
+  b.core.onTiming = [&](bool fl, const Timing &t) { got = t, fromLeader = fl; };
+  Timing t;
+  t.scene = 7, t.sceneLeftMs = 4321;
+  for (uint8_t l = 1; l <= kMaxLists; l++) {
+    CueTiming c;
+    c.list = l, c.cue = static_cast<int16_t>(l * 3), c.follow = l % 2, c.fadeLeftMs = 100000u * l, c.followLeftMs = 7u * l;
+    if (l == 4) c.pending = 5, c.pendingLeftMs = 2500;
+    t.lists.push_back(c);
+  }
+  TEST_ASSERT_TRUE(a.core.sendTiming(t));
+  TEST_ASSERT_TRUE(fromLeader);
+  TEST_ASSERT_EQUAL(7, got.scene);
+  TEST_ASSERT_EQUAL(4321, got.sceneLeftMs);
+  TEST_ASSERT_EQUAL(kMaxLists, got.lists.size());
+  TEST_ASSERT_EQUAL(24, got.lists[7].cue);
+  TEST_ASSERT_EQUAL(800000u, got.lists[7].fadeLeftMs);
+  TEST_ASSERT_TRUE(got.lists[0].follow);
+  TEST_ASSERT_FALSE(got.lists[1].follow);
+  TEST_ASSERT_EQUAL(5, got.lists[3].pending);
+  TEST_ASSERT_EQUAL(2500, got.lists[3].pendingLeftMs);
+  TEST_ASSERT_EQUAL(-1, got.lists[2].pending);
+}
+
 static void test_show_state_more_than_fits() {
   ShowState s;
   for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
@@ -1477,5 +1738,12 @@ int main() {
   RUN_TEST(test_channel_finder_after_a_rest);
   RUN_TEST(test_show_state_more_than_fits);
   RUN_TEST(test_fullest_hello_fits_its_frame);
+  RUN_TEST(test_controls_in_order_with_their_results);
+  RUN_TEST(test_a_restarted_member_s_commands_run);
+  RUN_TEST(test_another_format_is_seen_and_the_newer_gives_way);
+  RUN_TEST(test_one_sender_for_a_chosen_light);
+  RUN_TEST(test_every_battery_light_arrives);
+  RUN_TEST(test_a_wiped_counter_is_heard_again);
+  RUN_TEST(test_timing_frames);
   return UNITY_END();
 }

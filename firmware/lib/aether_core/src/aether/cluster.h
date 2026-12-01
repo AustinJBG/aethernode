@@ -27,6 +27,13 @@
 // (Input). Frames of this kind are only taken from the leader, or, for Input, by it.
 // Control at a member (its page, Companion, OSC) goes to the leader as a Control frame, sent again
 // until the leader answers with an Ack, so the cluster works with no Wi-Fi network at all.
+//
+// Another format (0.23.0, A-65): a frame whose format byte isn't ours was dropped unseen, so at the
+// next format change every updated node led a cluster of its own beside the old one and the
+// lights fought. The header, the sealing and the start of the Hello stay as they are in every
+// format: a Hello of another format that opens with our key is a member on other firmware. It is
+// listed, and the node with the newer format doesn't lead or send to lights while it hears one
+// on an older format (older firmware can't know to give way).
 #pragma once
 
 #include <cstddef>
@@ -37,6 +44,7 @@
 
 #include "hal.h"
 #include "output_driver.h"
+#include "playback.h"
 
 namespace aether {
 namespace cluster {
@@ -127,7 +135,9 @@ class ChannelFinder {
 
 enum class Type : uint8_t {
   Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8,
-  Session = 9  // (0.22.2) older firmware ignores it
+  Session = 9,  // (0.22.2) older firmware ignores it
+  Timing = 10,  // (0.23.0) the cue lists' fades, delays and follows, as times left (see Timing)
+  Battery = 11  // (0.23.0) every battery light's reading, with its age (see LightBattery)
 };
 constexpr uint32_t kPeerSessionMs = 2 * kMemberTimeoutMs;  // a session not heard for this long isn't echoed
 constexpr size_t kMaxLists = 8;
@@ -184,6 +194,15 @@ struct ShowState {
 size_t encodeStateMore(const ShowState &s, uint8_t *out, size_t cap);
 bool decodeStateMore(const uint8_t *b, size_t n, ShowState &s);
 
+// Where the leader's show is in time, sent with the State (0.23.0, A-61): each cue list that has a
+// cue, and the last look recalled while its fade runs. A new leader used to hold the look where it
+// was mid-fade, and a follow never came.
+struct Timing {
+  std::vector<CueTiming> lists;
+  uint16_t scene = 0;  // 0 = none fading
+  uint32_t sceneLeftMs = 0;
+};
+
 struct LightValue {
   uint8_t lightId = 0;
   FixtureValues v;
@@ -234,8 +253,15 @@ struct LightBattery {
   uint8_t light = 0, pct = 0;
   bool cable = false;
   uint16_t minutes = 0;
+  uint16_t ageS = 0;  // how old the reading was when it was sent (Battery frames only)
 };
-constexpr size_t kMaxBatteries = 8;
+constexpr size_t kMaxBatteries = 8;  // in a Hello (a node with more puts eight in each, in turn)
+constexpr size_t kBatteryEntry = 6;   // light, percent and cable, minutes (2), age in s (2)
+constexpr size_t kMaxBatteryFrame = (kMaxBody - 2) / kBatteryEntry;  // in a Battery frame
+// Of two readings for one light, whether a was taken last (each was `age` s old when it was heard)
+inline bool fresherBattery(uint16_t ageA, uint32_t heardA, uint16_t ageB, uint32_t heardB, uint32_t now) {
+  return (now - heardA) + ageA * 1000ull < (now - heardB) + ageB * 1000ull;
+}
 struct Health {
   bool known = false;  // the node sent one (0.18 and later)
   Link link = Link::None;
@@ -267,12 +293,25 @@ struct Member {
   bool lead = false;
   uint32_t term = 0;
   bool alone = false;  // it leads with nobody else heard (0.19.21): it gives way to a leader that has members
+  // Still listening after it started or moved channel (0.23.0): the leader goes on sending to the
+  // lights it's chosen for until it has settled. Older firmware never says so.
+  bool settling = false;
+  uint32_t batteriesAtMs = 0;  // when its Battery frame came (0: its batteries are from its Hello)
+};
+
+// A cluster member heard on firmware with another frame format (see the top of the file)
+struct OtherFormat {
+  uint64_t id = 0;
+  std::string name;
+  uint8_t format = 0;
+  uint32_t counter = 0, heardMs = 0;
 };
 
 uint64_t macId(const uint8_t mac[6]);
 void idMac(uint64_t id, uint8_t mac[6]);
 // FNV-1a, to notice a change in the shared data
 uint32_t hash(const std::string &s);
+uint32_t hash(const char *p, size_t n);
 
 // A node that has just come onto the link (it started, its radio moved channel, or a firmware
 // upload to it failed) listens before it acts: until kSettleMs after it first hears another
@@ -313,7 +352,12 @@ class Core {
     if (active_) sendHello();
   }
   uint64_t selfId() const { return self_.id; }
-  void setCounter(uint32_t c) { counter_ = c, ctlSeq_ = static_cast<uint16_t>(c); }  // a restart never reuses a sequence
+  // (The command sequence used to start from this counter's low 16 bits, and could land on numbers
+  // the leader still remembered from before a restart: those commands were acknowledged and never
+  // run, A-123. It starts at random with each session now, and the leader remembers by session.)
+  void setCounter(uint32_t c) { counter_ = c; }
+  // Still listening before acting (see Settle): said in each Hello
+  void setSettling(bool s) { settling_ = s; }
   uint32_t counter() const { return counter_; }
   // Off: sends and takes nothing (not in a cluster, or the link is down)
   void setActive(bool on);
@@ -356,19 +400,37 @@ class Core {
   // Each sends what fits in one frame (kMaxOutputEntries lights; Input slots after the name).
   bool sendOutput(bool snapshot, const LightValue *v, size_t n);
   bool sendState(const ShowState &s);
+  bool sendTiming(const Timing &t);
   bool sendInput(const InputMsg &m);
   // What arrived (from the leader, or for the leader)
   std::function<void(bool fromLeader, bool snapshot, const LightValue *v, size_t n)> onOutput;
   std::function<void(bool fromLeader, const ShowState &s)> onState;
+  std::function<void(bool fromLeader, const Timing &t)> onTiming;
   std::function<void(const InputMsg &m)> onInput;
-  // Member: a command for the leader to run (up to kMaxControl bytes). False if it's too long or
-  // this node leads. Sent again until the leader answers; given up after kControlTries.
-  bool sendControl(const std::string &cmd);
+  // Member: a command for the leader to run (up to kMaxControl bytes). Returns its sequence number,
+  // 0 if it's too long or this node leads. Sent again until the leader answers; given up after
+  // kControlTries. In order: only the oldest one waiting is on the air, the others wait behind it
+  // (each used to be tried on its own timer, so a lost one could land after a later one, A-63).
+  uint16_t sendControl(const std::string &cmd);
   // Leader: run a member's command, return its result (an HTTP code). Each runs once, even when
   // it arrives again because the answer was lost.
   std::function<int(uint64_t from, const std::string &cmd)> onControl;
   size_t controlsWaiting() const { return pending_.size(); }
   uint32_t controlsLost() const { return ctlLost_; }
+  // Member: what the leader answered (0.23.0, A-62), the last 16: the code it ran each with, or 0
+  // if it never answered. A page that passed a command on can show that it failed.
+  struct ControlResult {
+    uint16_t seq = 0;
+    int16_t code = 0;
+  };
+  const std::vector<ControlResult> &controlResults() const { return results_; }
+  std::function<void(uint16_t seq, int code)> onControlResult;
+  // Members heard on another frame format (see the top of the file), and whether this node gives
+  // way to one (it has the newer format): it then doesn't lead, and the app doesn't send to lights
+  std::vector<OtherFormat> otherFormats() const;  // those heard within kMemberTimeoutMs
+  bool yielding() const;
+  // Tests: frames in this format (a node from before or after a format change)
+  void setFormat(uint8_t f) { format_ = f; }
   const Member *member(uint64_t id) const;
   void tick();
 
@@ -407,6 +469,9 @@ class Core {
   void handleChunk(const uint8_t *b, size_t n);
   void handleRequest(uint64_t from, const uint8_t *b, size_t n);
   void handleControl(uint64_t from, const uint8_t *b, size_t n);
+  void handleBattery(uint64_t from, const uint8_t *b, size_t n);
+  void handleOtherFormat(uint64_t from, const uint8_t *f, size_t n);
+  void sendBattery();
   struct PendingControl {
     uint16_t seq = 0;
     std::string cmd;
@@ -414,13 +479,17 @@ class Core {
     uint32_t atMs = 0;
   };
   void sendControlFrame(PendingControl &p);
+  void controlDone(uint16_t seq, int code);
   std::vector<PendingControl> pending_;
+  std::vector<ControlResult> results_;
   uint16_t ctlSeq_ = 0;
   struct DoneControl {
     uint64_t from = 0;
+    uint32_t session = 0;  // the member's session when it ran: a restarted member starts anew
     uint16_t seq = 0;
     int16_t code = 0;
   };
+  uint32_t peerSession(uint64_t id) const;
   DoneControl done_[16];
   size_t doneNext_ = 0;
   uint32_t ctlLost_ = 0;
@@ -444,6 +513,10 @@ class Core {
   uint32_t activeSinceMs_ = 0;
   uint32_t claimAfterMs_ = kClaimMs;
   bool legacy_ = false;
+  bool settling_ = false;
+  uint8_t format_ = kFormat;
+  std::vector<OtherFormat> others_;  // kept for 10 minutes: a recording sent again isn't new
+  size_t batteryAt_ = 0;  // the first battery light in the next Hello (more than eight: in turn)
   bool anyLegacy() const;
   uint64_t legacyLeader() const;
   void elect(uint32_t now);
@@ -457,6 +530,14 @@ class Core {
     uint64_t id;
     uint32_t session, counter, heardMs;
   };
+  // Senders whose frames were refused as too old lately, and the last counter we had from them:
+  // a node whose stored counter was wiped counts from the bottom again, and is told (in our
+  // Sessions) where to go on from
+  struct Stale {
+    uint64_t id;
+    uint32_t counter, atMs;
+  };
+  std::vector<Stale> stale_;
   std::vector<Peer> peers_;
   uint32_t session_ = 0;
   void sendSession();

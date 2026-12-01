@@ -25,9 +25,10 @@ struct Hooks {
   Show *show;
   const Clock *clock;
   LogSink *log;
-  // Another member's settings and show were applied over ours: rebuild, save. `inputs` = the
-  // network inputs changed (universe, sACN, Art-Net, OSC), so the listeners must restart.
-  std::function<void(bool inputs)> applied;
+  // Another member's settings and/or show were applied over ours: rebuild, save what changed (only
+  // that half: O-06). `inputs` = the network inputs changed (universe, sACN, Art-Net, OSC), so the
+  // listeners must restart.
+  std::function<void(bool settings, bool show, bool inputs)> applied;
   // The settings and the show are on the flash as they are in memory (nothing waiting to be
   // saved). The cluster version is only stored once they are: see g_versionDue.
   std::function<bool()> dataSaved;
@@ -51,7 +52,9 @@ struct Hooks {
   std::function<bool(const adopt::Creds &c)> adopted;
   std::string board, firmware;  // for the beacon
   // ---- node health ----
-  std::function<cluster::Health()> health;  // this node's, sent in each Hello
+  // This node's, sent in each Hello. batteries: with its battery lights' readings (only the link
+  // is needed once a second for the events)
+  std::function<cluster::Health(bool batteries)> health;
   // Seconds since this node heard that node's Wi-Fi heartbeat (by its name), -1 = not heard
   std::function<int(const std::string &name)> wifiAgeS;
 };
@@ -85,13 +88,17 @@ uint64_t selfId();
 // ---- release 2: the leader runs the show ----
 // Another node leads: control here (the page, Companion, OSC) goes to it, over the link
 bool forwardControl();
-// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. False if it's
-// too long for a frame (cluster::kMaxControl) or there's no leader to send it to.
-bool sendControl(const std::string &cmd);
+// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. Returns its
+// sequence number; 0 if it's too long for a frame (cluster::kMaxControl) or there's no leader to
+// send it to. What the leader answered shows in core().controlResults().
+uint16_t sendControl(const std::string &cmd);
 // "leader", "member", "starting" (listening before it may lead) or "" (not in a cluster)
 const char *role();
 // The node that sends to this light now (0 = not in a cluster)
 uint64_t ownerOf(uint8_t lightId);
+// This node gives way to a member on older firmware with another frame format (it neither leads
+// nor sends to lights): see cluster::Core::yielding
+bool yielding();
 // Member: what the leader's show is doing, for this node's page. False when this node leads,
 // isn't in a cluster, or hasn't heard the leader yet.
 bool liveValue(uint8_t lightId, FixtureValues &out);

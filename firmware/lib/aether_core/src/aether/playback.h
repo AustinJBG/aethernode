@@ -29,6 +29,15 @@ namespace aether {
 
 enum class FadeCurve : uint8_t { Linear, SCurve };
 
+// A cue list's place in time, as times left from now (a node's clock means nothing to another)
+struct CueTiming {
+  uint8_t list = 0;
+  int16_t cue = -1;      // its cue, -1 = none
+  int16_t pending = -1;  // a cue waiting for its delay, -1 = none
+  bool follow = false;   // the cue goes on to the next by itself
+  uint32_t fadeLeftMs = 0, followLeftMs = 0, pendingLeftMs = 0;
+};
+
 struct SceneLight {
   uint8_t lightId = 0;
   FixtureValues v;
@@ -153,6 +162,15 @@ class Playback {
   // put a cue list back at the cue it was on (-1 = none), without running anything
   void hold(uint8_t lightId, const FixtureValues &v) { fadeTo(lightId, v, 0, FadeCurve::Linear); }
   void setCuePosition(uint8_t list, int cue);
+  // Where a cue list is in time (0.23.0, A-61): what the leader sends, so whoever leads next
+  // carries on with its fade, delay and follow (they used to stop where they were)
+  CueTiming timing(uint8_t list) const;
+  // Carries on from the held look: the cue fades the rest of the way, then follows on time
+  void resume(const CueTiming &t);
+  // The last look recalled (not by a cue), while its fade runs: 0 when none
+  uint16_t fadingScene(uint32_t &leftMs) const;
+  // That look again over what's held, the rest of its fade (no one-shot effects fired again)
+  void resumeScene(uint16_t id, uint32_t leftMs);
 
   // Clear everything: the programmer, the looks and the cue lists. Every light goes back to the
   // network (playback stops controlling them).
@@ -209,8 +227,11 @@ class Playback {
     int pending = -1;          // cue waiting for its delay
     uint32_t pendingAt = 0;
     bool followArmed = false;  // current cue follows when its fade is done
-    uint32_t fadeEnd = 0;
+    uint32_t fadeEnd = 0;      // when it follows: the fade's end plus the cue's follow time
+    uint32_t fadeAt = 0;       // when the current cue's fade ends
   };
+  uint16_t scene_ = 0;  // the last look recalled by goScene, and when its fade ends
+  uint32_t sceneAt_ = 0;
   void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);
   void progTo(uint8_t lightId, const FixtureValues &v, uint32_t ms);
   void progRelease(uint8_t lightId, uint32_t ms);

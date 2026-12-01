@@ -85,10 +85,18 @@ class NewNode {
   // Makes the key pair. False if the crypto failed.
   bool begin(uint64_t id, const std::string &name, const std::string &board, const std::string &fw);
   // Beacon and listen only while on (a new node). Hopping only while allowed (no one on our
-  // access point: changing channel drops them).
+  // access point: changing channel drops them). Once adopted it stays on until the node restarts
+  // (0.23.0, A-124): the node that adopted it asks again if the one answer was lost, and the
+  // settings it now holds made it a node that's "not new" and stopped listening at once.
   void setOn(bool on);
   bool on() const { return on_; }
   void setHopAllowed(bool a) { hopAllowed_ = a; }
+  // Its setup access point's channel (0 = none). Hopping then stays there three visits in four
+  // and looks at the others in turn on the fourth (0.23.0, A-67): it moved every 450 ms, and a
+  // phone joining the access point found it on its channel one visit in 13.
+  void setHome(uint8_t ch) { home_ = ch >= 1 && ch <= kMaxChannel ? ch : 0; }
+  // The channel it moves to next, hopping
+  uint8_t nextChannel();
   void tick();
   void onFrame(const uint8_t *f, size_t n, int rssi);
 
@@ -114,6 +122,7 @@ class NewNode {
   uint8_t priv_[32] = {0}, pub_[kPub] = {0};
   bool ready_ = false, on_ = false, hopAllowed_ = true;
   uint8_t channel_ = 1;
+  uint8_t home_ = 0, away_ = 0, beat_ = 0;
   bool anchored_ = false;
   uint8_t pendingCh_ = 0;  // another channel a Here named, waiting for a second one (A-48)
   uint32_t pendingAtMs_ = 0;

@@ -738,6 +738,28 @@ void buildStatus(JsonDocument &d) {
       // restarted, after another node had taken the lead. (It sent nothing as leader then.)
       cl["role"] = cluster_link::isUpdating() ? "updating" : cluster_link::role();
       cl["controlsLost"] = k.controlsLost();
+      if (!k.controlResults().empty()) {
+        // What the leader answered to the commands passed on from here: code 0 = no answer
+        JsonArray rs = cl["results"].to<JsonArray>();
+        for (const cluster::Core::ControlResult &r : k.controlResults()) {
+          JsonObject o = rs.add<JsonObject>();
+          o["seq"] = r.seq;
+          o["code"] = r.code;
+        }
+      }
+      const std::vector<cluster::OtherFormat> others = k.otherFormats();
+      if (!others.empty()) {
+        // Members on firmware this node can't talk to (another frame format)
+        JsonArray of = cl["otherFirmware"].to<JsonArray>();
+        for (const cluster::OtherFormat &o : others) {
+          JsonObject x = of.add<JsonObject>();
+          snprintf(id, sizeof(id), "%012llx", (unsigned long long)o.id);
+          x["id"] = id;
+          x["name"] = o.name;
+          x["format"] = o.format;
+        }
+        if (cluster_link::yielding()) cl["yielding"] = true;  // it gives way: they have the older format
+      }
       for (const cluster::Member &m : k.members())
         if (m.id == k.leader()) {
           cl["leaderName"] = m.name;
@@ -823,10 +845,17 @@ void buildStatus(JsonDocument &d) {
       bool have = sidus_mesh::battery(f.meshAddr, b, age) && age <= 5 * 60000u;
       cluster::LightBattery lb;
       if (have) lb.pct = b.pct, lb.cable = b.cable(), lb.minutes = b.minutes;
-      else if (!c.clusterName.empty())
+      else if (!c.clusterName.empty()) {
+        // The freshest reading of the members' (A-125: the last one listed won, however old)
+        const uint32_t now = millis();
+        uint32_t at = 0;
         for (const cluster::Member &mem : cluster_link::core().members())
-          for (const cluster::LightBattery &x : mem.health.batteries)
-            if (x.light == f.lightId) lb = x, have = true;
+          for (const cluster::LightBattery &x : mem.health.batteries) {
+            const uint32_t heard = mem.batteriesAtMs ? mem.batteriesAtMs : mem.lastSeenMs;
+            if (x.light == f.lightId && (!have || cluster::fresherBattery(x.ageS, heard, lb.ageS, at, now)))
+              lb = x, at = heard, have = true;
+          }
+      }
       if (have) {
         JsonObject bo = o["battery"].to<JsonObject>();
         bo["pct"] = lb.pct;
@@ -2058,7 +2087,8 @@ bool passToLeader() {
   }
   cmd += '\n';
   if (g_server.hasArg("plain")) cmd += g_server.arg("plain");
-  if (!cluster_link::sendControl(std::string(cmd.c_str(), cmd.length()))) {
+  const uint16_t seq = cluster_link::sendControl(std::string(cmd.c_str(), cmd.length()));
+  if (!seq) {
     sendError(cmd.length() > cluster::kMaxControl ? 413 : 503,
               cmd.length() > cluster::kMaxControl ? "too long to pass on to the cluster's leader"
                                                   : "the cluster has no leader to pass this to");
@@ -2073,10 +2103,14 @@ bool passToLeader() {
       g_showAtLeaderRev = *g_ctx.showVersion;
     }
   }
+  // Accepted, not done (A-62: it answered 200 before the leader had run it, so a refused Record
+  // or a lost GO looked done). It runs on the leader: its result shows in the status under
+  // cluster.results with this sequence number, a moment later.
   JsonDocument d;
   d["ok"] = true;
-  d["via"] = "leader";  // runs there: its result shows in the status a moment later
-  sendJson(200, d);
+  d["via"] = "leader";
+  d["seq"] = seq;
+  sendJson(202, d);
   return true;
 }
 

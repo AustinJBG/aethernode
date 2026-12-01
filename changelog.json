@@ -1,6 +1,73 @@
 {
   "releases": [
     {
+      "version": "0.23.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A node on firmware the cluster can't talk to is shown, and doesn't start a second cluster",
+          "detail": "A node that heard a member on firmware with another cluster format dropped its frames without a word, so at a format change each updated node led a cluster of its own beside the old one and the lights fought. Such a member now shows as Needs the same firmware, and the node with the newer firmware neither leads nor sends to its lights while it hears one on an older format. No format change is planned; this makes the next one safe."
+        },
+        {
+          "type": "fixed",
+          "title": "A new leader carries on with the fades, follows, effects and submasters",
+          "detail": "When the leader went, the next one held every light where it was mid-fade, showed the cue as reached, never ran its follow, stopped every effect and put every submaster back to full. The leader now sends how long each fade, cue delay and follow has left, and the next leader carries them on from there, with the effects, submasters and parked lights as they were. The programmer still isn't carried over: its lights hold their level."
+        },
+        {
+          "type": "changed",
+          "title": "Control from a member's page says when the leader refused it or didn't answer",
+          "detail": "A member answered OK as soon as it had passed a command on, even when the leader then refused it (a full show, a bad value) or never got it. It now answers 202 with the command's number, the leader's answer comes back in the status, and the page shows a refusal or a lost command. API clients: see docs/api.md, Clusters."
+        },
+        {
+          "type": "fixed",
+          "title": "Commands from a member reach the leader in order",
+          "detail": "Each command passed on was tried again on its own timer, so on a busy radio an older one (a master drag, say) could land after a newer one and win. The next command now waits until the leader has answered the one before."
+        },
+        {
+          "type": "fixed",
+          "title": "A member's commands run after it restarts",
+          "detail": "A restarted member could number its commands as it had before, and the leader, which remembered those numbers, answered them without running them (about one restart in a hundred). Numbers start at random each time now, and the leader remembers them per run."
+        },
+        {
+          "type": "fixed",
+          "title": "A light paired on a node in a cluster is sent by that node",
+          "detail": "A paired light was left to the leader, which could be out of its Bluetooth range. The node that paired it now sends to it. When a light's node goes quiet the leader takes over after 3 s, not 6, and goes on until the node is back and has settled, so the light is never left without a sender."
+        },
+        {
+          "type": "fixed",
+          "title": "Console input is passed to the leader only when it changes",
+          "detail": "Every member that heard a console passed every packet on to the leader, about 33 times a second, on the radio the lights share. It now goes when something changes, and once a second otherwise."
+        },
+        {
+          "type": "fixed",
+          "title": "A change made anywhere saves only what changed",
+          "detail": "Every new version of the settings and show was applied and written to flash whole, on every node, at once inside the main loop, whatever was edited. Now only the half that changed is applied, and it's saved with the node's usual batching."
+        },
+        {
+          "type": "fixed",
+          "title": "Adopting a node no longer reports no answer when it joined",
+          "detail": "If the new node's one answer was lost, it had already taken the settings and stopped listening, so the page said no answer for a node that was joining. It answers again until it restarts."
+        },
+        {
+          "type": "fixed",
+          "title": "A new node's setup access point stays on its channel",
+          "detail": "Looking for other nodes, a new node moved its radio, and its setup access point with it, to another channel every 0.45 s, so a phone often couldn't join. It now stays on the access point's channel three quarters of the time, and not at all for a minute after a phone was on it. Not yet measured on hardware."
+        },
+        {
+          "type": "fixed",
+          "title": "Every battery light reaches the other nodes, freshest reading first",
+          "detail": "A node passed on the battery of eight lights at most, and a page took whichever member's reading came last, however old. All of them now go, with their age, and the newest reading is shown."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose memory was wiped is heard again by the cluster",
+          "detail": "A node erased and adopted again counted its frames from the start, and the others refused them as a replay until they were restarted. They now tell it where to carry on from."
+        }
+      ]
+    },
+    {
       "version": "0.22.3",
       "stage": "InDev",
       "date": "2026-12-01",
