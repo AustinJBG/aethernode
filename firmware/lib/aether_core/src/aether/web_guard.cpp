@@ -112,19 +112,55 @@ Head readHead(const char *p, size_t n) {
   std::string ct = headerValue(p, end, "content-type:");
   for (char &c : ct) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
   h.form = ct.compare(0, 10, "multipart/") == 0;
+  h.json = ct.compare(0, 16, "application/json") == 0;
+  h.encoded = ct.compare(0, 33, "application/x-www-form-urlencoded") == 0;
+  h.mark = headerCount(p, end, "x-aethernode:") > 0;
   h.authorization = headerValue(p, end, "authorization:");
   h.origin = headerValue(p, end, "origin:");
   h.host = headerValue(p, end, "host:");
   return h;
 }
 
+std::vector<std::pair<std::string, std::string>> headers(const char *p, size_t headLen) {
+  std::vector<std::pair<std::string, std::string>> out;
+  size_t line = 0;
+  bool first = true;
+  while (line < headLen) {
+    size_t end = line;
+    while (end < headLen && p[end] != '\n') end++;
+    size_t stop = end;
+    while (stop > line && (p[stop - 1] == '\r' || p[stop - 1] == ' ' || p[stop - 1] == '\t')) stop--;
+    if (!first && stop > line) {
+      size_t colon = line;
+      while (colon < stop && p[colon] != ':') colon++;
+      if (colon < stop && colon > line) {
+        size_t v = colon + 1;
+        while (v < stop && (p[v] == ' ' || p[v] == '\t')) v++;
+        out.emplace_back(std::string(p + line, colon - line), std::string(p + v, stop - v));
+      }
+    }
+    first = false;
+    line = end + 1;
+  }
+  return out;
+}
+
+Gate heldGate(const Head &h, size_t have, int &status, size_t window) {
+  status = 0;
+  if (!h.complete) return have >= window ? (status = 431, Gate::Refuse) : Gate::WaitHead;
+  if (h.bad) return status = 400, Gate::Refuse;
+  if (h.form) return status = 415, Gate::Refuse;
+  if (h.hasLength && h.headLen + h.length > window) return status = 413, Gate::Refuse;
+  if (h.hasLength && have < h.headLen + h.length) return Gate::WaitBody;
+  return Gate::Parse;
+}
+
 Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, int &status, size_t window) {
   status = 0;
-  if (!h.complete) {
-    // More header than can be seen from here: the server would read it for as long as it kept coming
-    if (n >= kPeek - 24) return status = 431, Gate::Refuse;
-    return Gate::WaitHead;
-  }
+  (void)n;
+  // The header isn't all in the first packet. If more is waiting, web.cpp collects it (heldGate);
+  // either way it is never handed to the server unfinished.
+  if (!h.complete) return Gate::WaitHead;
   if (h.bad) return status = 400, Gate::Refuse;
   if (h.form) {
     if (!lim.form) return status = lim.denied ? lim.denied : 415, Gate::Refuse;

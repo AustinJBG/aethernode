@@ -176,9 +176,9 @@ static void test_gate_large_body_only_where_it_is_allowed() {
 // read a header for as long as bytes kept coming, and it believes the LAST of a header given twice.
 static void test_gate_refuses_what_it_cannot_judge() {
   int st = 0;
+  // more header than the first packet holds: collected (heldGate), never handed over as it is
   const std::string longHead = "GET / HTTP/1.1\r\nCookie: " + std::string(kPeek, 'c');
-  TEST_ASSERT_TRUE(gate(longHead.substr(0, kPeek), 3000, Limits(), &st) == Gate::Refuse);
-  TEST_ASSERT_EQUAL(431, st);
+  TEST_ASSERT_TRUE(gate(longHead.substr(0, kPeek), 3000, Limits(), &st) == Gate::WaitHead);
   // bare newlines: the server's parser would wait a second at a time for the returns
   const std::string bareLf = "GET / HTTP/1.1\nHost: node\n\n";
   TEST_ASSERT_TRUE(gate(bareLf, bareLf.size()) == Gate::WaitHead);
@@ -218,6 +218,51 @@ static void test_head_is_read() {
   TEST_ASSERT_FALSE(readHead(r.data(), 30).complete);
 }
 
+// A controller that writes its request a line at a time: the header arrives in several packets,
+// and the gate (which sees the first) can't judge it. Before 0.19.20 it ran 2 s late; 0.19.20
+// dropped it. It is collected and served once whole, with the same limits as any small request.
+static void test_a_request_that_arrives_in_pieces() {
+  const std::string whole = "POST /api/cue/go?list=2 HTTP/1.1\r\nHost: 10.0.0.7\r\nContent-Type: application/json\r\nContent-Length: 9\r\n\r\n{\"a\":123}";
+  int st = 0;
+  for (size_t have = 1; have < whole.size(); have++) {
+    const Head h = readHead(whole.data(), have);
+    const Gate g = heldGate(h, have, st);
+    TEST_ASSERT_TRUE(g == Gate::WaitHead || g == Gate::WaitBody);  // never served short
+  }
+  const Head h = readHead(whole.data(), whole.size());
+  TEST_ASSERT_TRUE(heldGate(h, whole.size(), st) == Gate::Parse);
+  TEST_ASSERT_TRUE(h.json);
+  TEST_ASSERT_FALSE(h.encoded);
+  TEST_ASSERT_FALSE(h.mark);
+  const auto hs = headers(whole.data(), h.headLen);
+  TEST_ASSERT_EQUAL(3, static_cast<int>(hs.size()));  // not the request line, not the blank line
+  TEST_ASSERT_EQUAL_STRING("Host", hs[0].first.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.0.7", hs[0].second.c_str());
+  TEST_ASSERT_EQUAL_STRING("Content-Length", hs[2].first.c_str());
+  TEST_ASSERT_EQUAL_STRING("9", hs[2].second.c_str());
+  // what it won't take this way: an upload, anything over the window, a header with no end
+  const std::string form = "POST /api/update HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=b\r\n\r\n";
+  TEST_ASSERT_TRUE(heldGate(readHead(form.data(), form.size()), form.size(), st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(415, st);
+  const std::string big = "POST /api/show HTTP/1.1\r\nContent-Length: 5000\r\n\r\n";
+  TEST_ASSERT_TRUE(heldGate(readHead(big.data(), big.size()), big.size(), st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(413, st);
+  const std::string endless = "GET / HTTP/1.1\r\nCookie: " + std::string(kWindow, 'c');
+  TEST_ASSERT_TRUE(heldGate(readHead(endless.data(), endless.size()), endless.size(), st) == Gate::Refuse);
+  TEST_ASSERT_EQUAL(431, st);
+  const std::string twice = "POST /api/master HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 9\r\n\r\n1";
+  TEST_ASSERT_TRUE(heldGate(readHead(twice.data(), twice.size()), twice.size(), st) == Gate::Refuse);
+  // a header up to the window is fine here (the gate's one-packet limit doesn't apply)
+  const std::string longer = "GET / HTTP/1.1\r\nCookie: " + std::string(2000, 'c') + "\r\n\r\n";
+  TEST_ASSERT_TRUE(heldGate(readHead(longer.data(), longer.size()), longer.size(), st) == Gate::Parse);
+  // the other things the head says about how it was sent
+  const std::string marked = "POST /api/update HTTP/1.1\r\nx-aethernode: 1\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n";
+  const Head m = readHead(marked.data(), marked.size());
+  TEST_ASSERT_TRUE(m.mark);
+  TEST_ASSERT_TRUE(m.encoded);
+  TEST_ASSERT_FALSE(m.json);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_ws_silent_or_partial_is_not_ready);
@@ -232,5 +277,6 @@ int main() {
   RUN_TEST(test_gate_large_body_only_where_it_is_allowed);
   RUN_TEST(test_gate_refuses_what_it_cannot_judge);
   RUN_TEST(test_head_is_read);
+  RUN_TEST(test_a_request_that_arrives_in_pieces);
   return UNITY_END();
 }

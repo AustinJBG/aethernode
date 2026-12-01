@@ -29,7 +29,8 @@ async function load(base=''){const r=await fetch(base+'/api/ota',{cache:'no-stor
 async function refresh(){try{render(await load())}catch(e){}
  // A member does not ask the feed (the leader does, for the cluster): its notice comes from the leader
  try{const c=st&&st.cluster;if(c&&c.up&&c.role=='member'&&c.leaderIp&&!(ota&&ota.newer)){const j=await load('http://'+c.leaderIp);if(j.newer&&j.latest){flag.style.display='';flag.textContent='v'+j.latest.version.split(' ')[0]+' is out'}}}catch(e){}}
-async function post(base,path){const r=await fetch(base+path,{method:'POST',headers:fwAuth?{Authorization:fwAuth}:{}});let j={};try{j=await r.json()}catch(e){}return{status:r.status,j}}
+// (sent as JSON: a node only takes a change from another node's page when it couldn't have been a form on someone else's)
+async function post(base,path){const r=await fetch(base+path,{method:'POST',headers:Object.assign({'Content-Type':'application/json'},fwAuth?{Authorization:fwAuth}:{}),body:'{}'});let j={};try{j=await r.json()}catch(e){}return{status:r.status,j}}
 // Asks a node to install, follows its download; '' when it's restarting into the new one, 'same' if it already runs it, else what went wrong
 async function installOn(base,name,v,show){for(;;){let r;try{r=await post(base,'/api/ota/install?version='+encodeURIComponent(v))}catch(e){return "didn't answer"}
   if(r.status==401||r.status==403){const pw=await askText(name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});if(pw==null)return 'stopped: no password';fwAuth='Basic '+btoa('admin:'+pw);continue}

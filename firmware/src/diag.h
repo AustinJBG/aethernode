@@ -20,6 +20,10 @@ void loop(uint32_t nowMs);
 // heard for kStuckMs, a watchdog makes the node crash on purpose: the chip saves a crash dump with
 // every task's call stack (where the loop was stuck), and the node restarts instead of hanging.
 void beat();
+// Called about once a second from the task that watches the main loop, so it runs while the loop
+// is stuck. It must not allocate, log or wait. (web.cpp cuts off a firmware upload that has gone
+// silent from here: the loop is inside the upload, waiting for bytes that will not come.)
+void everySecond(void (*fn)());
 constexpr uint32_t kStuckMs = 20000;
 
 // On the Wi-Fi but nothing could be sent for this long (seen once: every send failed for lack of

@@ -58,7 +58,9 @@ class GatedServer : public WebServer {
       _currentStatus = HC_WAIT_READ;
       _statusChange = millis();
       firstData_ = 0;
+      holding_ = false;
     }
+    if (_currentStatus == HC_WAIT_READ && holding_) return serveHeld(millis());
     if (_currentStatus == HC_WAIT_READ && _currentClient.connected()) {
       const int avail = _currentClient.available();
       if (avail > 0) {
@@ -74,6 +76,13 @@ class GatedServer : public WebServer {
                                      h.complete && !h.bad ? limitsFor(h, _currentClient) : web_guard::Limits(), status);
         }
         if (g == web_guard::Gate::Refuse) return refuse(status, avail);
+        if (g == web_guard::Gate::WaitHead && n > 0 && avail > n) {
+          // More has arrived than the gate can look at (it sees the first packet): the header
+          // came in pieces. It is collected and served from here (see heldGate).
+          holding_ = true;
+          held_.clear();
+          return serveHeld(now);
+        }
         if (g != web_guard::Gate::Parse) {
           if (now - firstData_ < web_guard::kRequestMs) return;  // the rest is on its way
           // Its sender has gone, or is sending a byte at a time: dropped, not waited for. (A
@@ -93,7 +102,69 @@ class GatedServer : public WebServer {
     drop();
     _currentClient = WiFiClient();
     _currentStatus = HC_NONE;
+    holding_ = false;
+    std::string().swap(held_);
   }
+  // A request being collected off the socket (its header came in more than one packet)
+  void serveHeld(uint32_t now) {
+    char buf[512];
+    while (held_.size() <= web_guard::kWindow) {  // what has arrived, without waiting
+      const int r = lwip_recv(_currentClient.fd(), buf, sizeof(buf), MSG_DONTWAIT);
+      if (r <= 0) break;
+      held_.append(buf, static_cast<size_t>(r));
+    }
+    const web_guard::Head h = web_guard::readHead(held_.data(), held_.size());
+    int status = 0;
+    const web_guard::Gate g = web_guard::heldGate(h, held_.size(), status);
+    if (g == web_guard::Gate::Refuse) return refuse(status, 0);
+    if (g != web_guard::Gate::Parse) {
+      if (now - firstData_ >= web_guard::kRequestMs || !_currentClient.connected()) close();
+      return;
+    }
+    static const struct {
+      const char *name;
+      HTTPMethod m;
+    } kMethods[] = {{"GET", HTTP_GET}, {"POST", HTTP_POST}, {"OPTIONS", HTTP_OPTIONS}, {"PUT", HTTP_PUT}, {"DELETE", HTTP_DELETE}, {"HEAD", HTTP_HEAD}};
+    HTTPMethod m = HTTP_ANY;
+    for (const auto &k : kMethods)
+      if (h.method == k.name) m = k.m;
+    if (m == HTTP_ANY) return refuse(400, 0);
+    // What the server's own parser would have set up, from the collected text
+    _currentMethod = m;
+    _currentUri = h.path.c_str();
+    _currentVersion = 1;
+    _chunked = false;
+    _clientContentLength = h.hasLength ? static_cast<int>(h.length) : 0;
+    for (int i = 0; i < _headerKeysCount; ++i) _currentHeaders[i].value = String();
+    _hostHeader = h.host.c_str();
+    for (const auto &kv : web_guard::headers(held_.data(), h.headLen)) _collectHeader(kv.first.c_str(), kv.second.c_str());
+    const size_t bodyLen = h.hasLength ? static_cast<size_t>(h.length) : 0;
+    String body;
+    if (bodyLen) body = held_.substr(h.headLen, bodyLen).c_str();
+    String search = h.query.c_str();
+    if (h.encoded && bodyLen) search = search.length() ? search + "&" + body : body;
+    _parseArguments(search);  // (leaves room for one more)
+    if (!h.encoded && bodyLen) {
+      RequestArgument &arg = _currentArgs[_currentArgCount++];
+      arg.key = F("plain");
+      arg.value = body;
+    }
+    std::string().swap(held_);
+    RequestHandler *handler;
+    for (handler = _firstHandler; handler; handler = handler->next())
+      if (handler->canHandle(_currentMethod, _currentUri)) break;
+    _currentHandler = handler;
+    _currentClient.setTimeout(HTTP_MAX_SEND_WAIT / 1000);
+    _contentLength = CONTENT_LENGTH_NOT_SET;
+    _handleRequest();
+    _currentClient = WiFiClient();
+    _currentStatus = HC_NONE;
+    _currentUpload.reset();
+    _currentRaw.reset();
+    holding_ = false;
+  }
+  std::string held_;
+  bool holding_ = false;
   // Answers a request the gate won't hand over, and closes
   void refuse(int status, int waiting) {
     const char *reason = "Bad Request", *msg = "this request can't be read";
@@ -182,24 +253,14 @@ String reqPath(unsigned i) {
 
 // Lets another node's page (Nodes list, Update all) read our status and send us firmware:
 // only pages served from a private address or a .local name
-bool corsOrigin(const String &o) {
-  if (!o.startsWith("http://")) return false;
-  String h = o.substring(7);
-  const int colon = h.indexOf(':');
-  if (colon >= 0) h = h.substring(0, colon);
-  if (h.endsWith(".local") || h.startsWith("10.") || h.startsWith("192.168.")) return true;
-  if (h.startsWith("172.")) {
-    const int second = h.substring(4).toInt();
-    return second >= 16 && second <= 31;
-  }
-  return false;
-}
+// Another node's page (a private address or a .local name): may read the answer
+bool corsOrigin(const String &o) { return access::privateOrigin(o.c_str()); }
 
 void addCors() {
   const String o = g_server.header("Origin");
   if (!corsOrigin(o)) return;
   g_server.sendHeader("Access-Control-Allow-Origin", o);
-  g_server.sendHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  g_server.sendHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-AetherNode");
   g_server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   g_server.sendHeader("Vary", "Origin");
 }
@@ -246,7 +307,11 @@ bool tokenOk() {
 // The verdict on this request, without answering it. badOrigin: it came from another site's page.
 access::Verdict verdict(Level need, bool crossNode, bool &badOrigin) {
   const NodeConfig &c = *g_ctx.cfg;
-  badOrigin = !access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), crossNode);
+  access::How how;
+  how.reads = g_server.method() == HTTP_GET || g_server.method() == HTTP_OPTIONS || g_server.method() == HTTP_HEAD;
+  how.json = g_server.header("Content-Type").startsWith("application/json");
+  how.mark = g_server.hasHeader("X-AetherNode");
+  badOrigin = !access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), crossNode, how);
   access::Who w;
   w.passwordSet = !c.adminPass.empty();
   w.adminOk = w.passwordSet && g_server.authenticate("admin", c.adminPass.c_str());
@@ -306,7 +371,10 @@ web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client) {
                 String(h.authorization.c_str() + 6).equalsConstantTime(base64::encode(String("admin:") + c.adminPass.c_str()));
     w.ownAp = g_ctx.net->apOn() && client.localIP() == WiFi.softAPIP();
     const access::Verdict v = access::decide(b.need, w);
-    if (!access::originAllowed(h.origin.c_str(), h.host.c_str(), b.crossNode)) lim.denied = 403;
+    access::How how;
+    how.json = h.json;
+    how.mark = h.mark;
+    if (!access::originAllowed(h.origin.c_str(), h.host.c_str(), b.crossNode, how)) lim.denied = 403;
     else if (v == access::Verdict::Login) lim.denied = 401;
     else if (v == access::Verdict::Locked) lim.denied = 423;
     else lim.form = b.form, lim.maxBody = b.maxBody;
@@ -1528,6 +1596,21 @@ void liveUpdating(bool on);  // the live-update server, below
 constexpr size_t kMaxUploadBytes = 0x1E0000;      // the app slot: nothing bigger can be firmware
 constexpr uint32_t kMaxUploadMs = 4 * 60 * 1000;  // a good link takes under a minute
 uint32_t g_updateStartMs = 0;
+// The upload being read: its socket and when its last piece arrived. The server's form reader
+// waits for the next byte with no time limit, with the main loop inside it, so an upload from a
+// laptop that went to sleep or out of range held the node until its watchdog restarted it. The
+// watch task (diag::everySecond) shuts such a socket, which ends the read as "interrupted".
+volatile int g_uploadFd = -1;
+volatile uint32_t g_uploadBeatMs = 0;
+constexpr uint32_t kUploadSilentMs = 10000;
+void uploadWatch() {
+  const int fd = g_uploadFd;
+  if (fd < 0) return;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - g_uploadBeatMs) < static_cast<int32_t>(kUploadSilentMs)) return;
+  g_uploadFd = -1;
+  lwip_shutdown(fd, SHUT_RDWR);
+}
 
 void handleUpdateChunk() {
   // The server also calls this for a body that isn't a form upload, and then there is no upload
@@ -1555,6 +1638,8 @@ void handleUpdateChunk() {
     }
     esp_task_wdt_reset(), diag::beat();
     g_updateStartMs = millis();
+    g_uploadBeatMs = millis();
+    g_uploadFd = g_server.client().fd();
     g_ctx.drv->clearQueue();
     if (ota_pull::busy()) {  // a downloaded update is being written: this one waits
       g_updateError = "the node is installing a downloaded update";
@@ -1569,6 +1654,7 @@ void handleUpdateChunk() {
   } else if (u.status == UPLOAD_FILE_WRITE) {
     if (!g_updateAllowed) return;
     esp_task_wdt_reset(), diag::beat();
+    g_uploadBeatMs = millis();
     const bool tooBig = u.totalSize + u.currentSize > kMaxUploadBytes;
     if (tooBig || millis() - g_updateStartMs > kMaxUploadMs) {
       if (g_updateError.empty()) g_updateError = tooBig ? "the file is too big to be firmware" : "the upload took too long";
@@ -1583,10 +1669,12 @@ void handleUpdateChunk() {
                     (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(diag::largestBlock() / 1024));
     }
   } else if (u.status == UPLOAD_FILE_END) {
+    g_uploadFd = -1;
     if (g_updateAllowed) esp_task_wdt_reset(), diag::beat();
     if (g_updateAllowed && g_updatePaused && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
     if (g_updateAllowed) Serial.printf("UPDATE received %u KB%s%s\n", (unsigned)(u.totalSize / 1024), g_updateError.empty() ? "" : ": ", g_updateError.c_str());
   } else if (u.status == UPLOAD_FILE_ABORTED) {
+    g_uploadFd = -1;
     // Only an upload that began writing has anything to undo. (Update belongs to a pull
     // download while one is running: aborting it from here corrupted that.)
     if (!g_updatePaused) return;
@@ -1598,6 +1686,7 @@ void handleUpdateChunk() {
 }
 
 void handleUpdateDone() {
+  g_uploadFd = -1;
   addCors();
   const bool allowed = g_updateAllowed;
   g_updateAllowed = false;  // each upload earns it again (a POST with no file used to inherit the last one's)
@@ -1884,8 +1973,9 @@ void liveLoop();
 
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
-  static const char *headers[] = {"Authorization", "Origin"};
-  g_server.collectHeaders(headers, 2);
+  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode"};
+  g_server.collectHeaders(headers, 4);
+  diag::everySecond(uploadWatch);
 
   g_server.on("/", HTTP_GET, [] {
     g_server.sendHeader("Content-Encoding", "gzip");

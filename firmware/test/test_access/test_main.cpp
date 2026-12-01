@@ -74,21 +74,55 @@ static void test_private_origin() {
 // A page on another site open in the operator's browser can make it send requests to a node,
 // login and all. They carry that page's Origin, and are refused.
 static void test_origin_allowed() {
+  const How none, json = [] { How h; h.json = true; return h; }(), mark = [] { How h; h.mark = true; return h; }(),
+            reads = [] { How h; h.reads = true; return h; }();
   // no Origin: not a browser page (Companion, curl)
-  TEST_ASSERT_TRUE(originAllowed("", "10.0.20.207", false));
+  TEST_ASSERT_TRUE(originAllowed("", "10.0.20.207", false, none));
   // the node's own page, however it was reached
-  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.207", "10.0.20.207", false));
-  TEST_ASSERT_TRUE(originAllowed("http://aethernode-aa34.local", "AetherNode-AA34.local", false));
-  TEST_ASSERT_TRUE(originAllowed("http://192.168.4.1", "192.168.4.1:80", false));
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.207", "10.0.20.207", false, none));
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-aa34.local", "AetherNode-AA34.local", false, none));
+  TEST_ASSERT_TRUE(originAllowed("http://192.168.4.1", "192.168.4.1:80", false, none));
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-aa34", "aethernode-aa34", false, none));        // the router's name for it
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-aa34.lan", "aethernode-aa34.lan", false, none));
+  TEST_ASSERT_TRUE(originAllowed("http://8.8.8.8", "8.8.8.8", false, none));                        // any address, typed as one
   // another site's page
-  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", false));
-  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", true));
-  TEST_ASSERT_FALSE(originAllowed("null", "10.0.20.207", true));
-  TEST_ASSERT_FALSE(originAllowed("http://10.evil.example", "10.0.20.207", true));
+  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", false, json));
+  TEST_ASSERT_FALSE(originAllowed("https://evil.example", "10.0.20.207", true, json));
+  TEST_ASSERT_FALSE(originAllowed("null", "10.0.20.207", true, json));
+  TEST_ASSERT_FALSE(originAllowed("http://10.evil.example", "10.0.20.207", true, json));
+  // a site on the internet that pointed its own name at the node after its page loaded: Origin
+  // and Host match, and it is still not the node's own page
+  TEST_ASSERT_FALSE(originAllowed("http://evil.example", "evil.example", false, json));
+  TEST_ASSERT_FALSE(originAllowed("http://evil.example", "evil.example", true, json));
+  TEST_ASSERT_FALSE(originAllowed("http://aethernode-aa34.evil.example", "aethernode-aa34.evil.example", false, json));
+  TEST_ASSERT_FALSE(originAllowed("http://local.evil.example:80", "local.evil.example:80", false, none));
   // another node's page: only on the routes made for it
-  TEST_ASSERT_FALSE(originAllowed("http://10.0.20.165", "10.0.20.207", false));
-  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.165", "10.0.20.207", true));
-  TEST_ASSERT_TRUE(originAllowed("http://aethernode-c23c.local", "10.0.20.207", true));
+  TEST_ASSERT_FALSE(originAllowed("http://10.0.20.165", "10.0.20.207", false, json));
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.165", "10.0.20.207", true, json));
+  TEST_ASSERT_TRUE(originAllowed("http://aethernode-c23c.local", "10.0.20.207", true, json));
+  // and only sent as such a page sends it. A form on a page at a private address (anyone's laptop
+  // on the venue network) goes out with the operator's stored login: it can't be JSON and can't
+  // carry a header of its own, so that is what a change from another node's page must have.
+  TEST_ASSERT_FALSE(originAllowed("http://192.168.1.66", "10.0.20.207", true, none));
+  TEST_ASSERT_FALSE(originAllowed("http://anything.local", "10.0.20.207", true, none));
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.165", "10.0.20.207", true, mark));   // the firmware upload
+  TEST_ASSERT_TRUE(originAllowed("http://10.0.20.165", "10.0.20.207", true, reads));  // reading changes nothing
+}
+
+static void test_local_host() {
+  TEST_ASSERT_TRUE(localHost("10.0.20.207"));
+  TEST_ASSERT_TRUE(localHost("192.168.4.1:80"));
+  TEST_ASSERT_TRUE(localHost("aethernode-aa34.local"));
+  TEST_ASSERT_TRUE(localHost("AETHERNODE-AA34.LOCAL"));
+  TEST_ASSERT_TRUE(localHost("booth"));
+  TEST_ASSERT_TRUE(localHost("booth.home.arpa"));
+  TEST_ASSERT_TRUE(localHost("booth.internal"));
+  TEST_ASSERT_FALSE(localHost(""));
+  TEST_ASSERT_FALSE(localHost("evil.example"));
+  TEST_ASSERT_FALSE(localHost("booth.local.evil.example"));
+  TEST_ASSERT_FALSE(localHost("10.0.20.207.evil.example"));
+  TEST_ASSERT_FALSE(localHost("a b"));
+  TEST_ASSERT_FALSE(localHost(".local"));
 }
 
 static void test_text_from_the_network() {
@@ -191,6 +225,7 @@ int main() {
   RUN_TEST(test_with_password);
   RUN_TEST(test_private_origin);
   RUN_TEST(test_origin_allowed);
+  RUN_TEST(test_local_host);
   RUN_TEST(test_text_from_the_network);
   RUN_TEST(test_random_ap_password);
   RUN_TEST(test_adoptable);

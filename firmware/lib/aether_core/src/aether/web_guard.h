@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace aether {
 namespace web_guard {
@@ -30,10 +32,11 @@ Ws wsFeed(std::string &head, const char *data, size_t n, std::string &key);
 //   - a form upload is only read at the firmware route, from someone allowed to update, and that
 //     route takes nothing else (handed anything else, the server called the upload code with no
 //     upload: a crash, from one request with no login)
-//   - anything the gate can't judge is refused: a header that doesn't fit in what it can see, a
-//     length that isn't a number, a header given twice (the server takes the last one)
-// The header has to arrive in one piece (one network packet, at most kPeek bytes: a browser's is
-// about 600): the gate can only look at the first.
+//   - anything the gate can't judge is refused: a length that isn't a number, a header given
+//     twice (the server takes the last one)
+// The gate can only look at the first network packet. A header that came in more than one is
+// collected off the socket and served by web.cpp itself (heldGate, below), up to the window; an
+// upload or a large body has to have its header in the first packet, as every browser sends it.
 constexpr size_t kPeek = 1436;          // how much of the start web.cpp looks at (one packet)
 constexpr size_t kWindow = 4096;        // a request up to this size is waited for in full
 constexpr uint32_t kRequestMs = 2000;   // how long, from its first bytes
@@ -47,9 +50,15 @@ struct Head {
   bool hasLength = false;
   unsigned long length = 0;  // Content-Length
   bool form = false;         // a multipart form (an upload)
+  bool json = false;         // Content-Type: application/json
+  bool encoded = false;      // Content-Type: application/x-www-form-urlencoded
+  bool mark = false;         // an X-AetherNode header (another node's page sends it with an upload)
   std::string authorization, origin, host;
 };
 Head readHead(const char *peek, size_t n);
+// The header lines of a request whose head is `headLen` long: name and trimmed value, in order
+std::vector<std::pair<std::string, std::string>> headers(const char *p, size_t headLen);
+
 
 // What this request may bring: web.cpp decides from its path and who sent it
 struct Limits {
@@ -67,6 +76,12 @@ enum class Gate {
 };
 // `n`: how many bytes the head was read from (at most kPeek); `available`: how many are waiting in all
 Gate requestGate(const Head &h, size_t n, size_t available, const Limits &lim, int &status, size_t window = kWindow);
+
+// A request whose header came in more than one packet (a controller that writes it a line at a
+// time) can't be judged from the first packet. web.cpp takes what arrives off the socket and asks
+// this until it is whole, then serves it itself: the server's own parser never sees it. Small
+// requests only: no upload, nothing over the window. `have`: how much has been collected.
+Gate heldGate(const Head &h, size_t have, int &status, size_t window = kWindow);
 
 }  // namespace web_guard
 }  // namespace aether

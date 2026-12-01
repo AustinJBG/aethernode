@@ -864,9 +864,12 @@ function fwAllMsg(t,bad){const b=$('fwAll');b.style.display='block';b.textConten
 async function sendFw(base,f,onp){
  // The login is checked first: a node cuts off an upload it will refuse (nodes before 0.19.12 answer 404 here and are sent it as before)
  const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&(a.status==401||a.status==423))return{status:a.status,j:await a.json().catch(()=>({}))};
- return new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);
- x.upload.onprogress=e=>{if(!base)lostHold=Date.now()+20000;onp(e.loaded/e.total)};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(new Error('no answer'));
- x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);x.send(fd)})}
+ // To another node the upload carries a header of its own: a form on some other page can send a file with your stored login, but not a header (a node before 0.19.23 refuses the header, so that one is sent again without it)
+ const up=mark=>new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);let sent=false;
+ x.upload.onprogress=e=>{sent=true;if(!base)lostHold=Date.now()+20000;onp(e.loaded/e.total)};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(Object.assign(new Error('no answer'),{sent}));
+ x.open('POST',base+'/api/update');if(fwAuth)x.setRequestHeader('Authorization',fwAuth);if(mark)x.setRequestHeader('X-AetherNode','1');x.send(fd)});
+ if(!base)return up(false);
+ return up(true).catch(e=>{if(e.sent)throw e;return up(false)})}
 // Waits for a node to restart and end its trial (its health check). Returns what went wrong, or ''.
 async function waitHealthy(base,name){await sleep(8000);const until=Date.now()+240000;let back=false;
  while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();

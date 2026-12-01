@@ -33,11 +33,26 @@ Verdict decide(Level need, const Who &w);
 // A page's Origin that another node's page could have: http://<private IPv4>[:port] or
 // http://<name>.local[:port]. The address is read as numbers ("http://10.evil.example" is not one).
 bool privateOrigin(const std::string &origin);
+// A name a node can be reached by on a local network, as it arrives in the Host header: an IPv4
+// address, a name with no dot, or a name under .local, .lan, .home, .home.arpa, .internal or
+// .localdomain. Never a name from the public DNS: a site on the internet can point its own name
+// at a node's address after the page has loaded ("DNS rebinding"), and its requests then arrive
+// with matching Origin and Host.
+bool localHost(const std::string &host);
+// How a request was sent, as far as it matters for telling another node's page from a form on
+// someone else's page: a browser attaches the operator's stored login to a form it submits, but
+// a form can't send JSON or a header of its own, and a script that can gets no stored login.
+struct How {
+  bool reads = false;  // GET, HEAD or OPTIONS: changes nothing
+  bool json = false;   // Content-Type: application/json
+  bool mark = false;   // carries an X-AetherNode header
+};
 // Whether a request with this Origin header may change anything on a node reached as `host` (its
 // Host header). No Origin: not a browser page (Companion, curl), allowed. The node's own page:
-// allowed. Another node's page: only on the routes made for that (`crossNode`). Anything else is
-// some other site's page using the operator's browser, and is refused.
-bool originAllowed(const std::string &origin, const std::string &host, bool crossNode);
+// allowed, if the node was reached by a local name (localHost). Another node's page: only on the
+// routes made for that (`crossNode`), and only sent the way such a page sends it (How), not as a
+// form. Anything else is some other site's page using the operator's browser, and is refused.
+bool originAllowed(const std::string &origin, const std::string &host, bool crossNode, const How &how);
 
 // Text that arrived unauthenticated (node-list heartbeats, adopt beacons) before it's stored or
 // shown. hostText keeps what a node name or ID can hold (a-z, 0-9, '-', made lower case);

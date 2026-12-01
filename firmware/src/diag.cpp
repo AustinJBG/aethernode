@@ -46,10 +46,13 @@ uint32_t g_crashes = 0;
 volatile uint32_t g_fails = 0;
 volatile uint32_t g_beatMs = 0;
 
+void (*volatile g_everySecond)() = nullptr;
+
 // Watches the main loop from its own task (core 0, above the loop's priority)
 void watchTask(void *) {
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(1000));
+    if (void (*fn)() = g_everySecond) fn();
     const uint32_t beat = g_beatMs;  // first: a beat after millis() made it wrap (a false "stuck")
     const int32_t quiet = static_cast<int32_t>(millis() - beat);
     if (quiet < static_cast<int32_t>(kStuckMs)) continue;
@@ -186,6 +189,8 @@ void begin() {
     p.end();
   }
 }
+
+void everySecond(void (*fn)()) { g_everySecond = fn; }
 
 void beat() { g_beatMs = millis(); }
 

@@ -1,5 +1,7 @@
 #include "access.h"
 
+#include <cstring>
+
 #include <cctype>
 #include <cstdlib>
 
@@ -61,11 +63,27 @@ bool privateOrigin(const std::string &origin) {
   return true;
 }
 
-bool originAllowed(const std::string &origin, const std::string &host, bool crossNode) {
+bool localHost(const std::string &host) {
+  const std::string h = hostOf(host, false);
+  if (h.empty()) return false;
+  int a[4];
+  if (ipv4(h, a)) return true;
+  for (char c : h)
+    if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') return false;
+  if (h.find('.') == std::string::npos) return true;  // a bare name: the public DNS has none
+  static const char *const kLocal[] = {".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain"};
+  for (const char *s : kLocal) {
+    const size_t n = strlen(s);
+    if (h.size() > n && h.compare(h.size() - n, n, s) == 0) return true;
+  }
+  return false;
+}
+
+bool originAllowed(const std::string &origin, const std::string &host, bool crossNode, const How &how) {
   if (origin.empty()) return true;
   const std::string o = hostOf(origin, true);
-  if (!o.empty() && o == hostOf(host, false)) return true;
-  return crossNode && privateOrigin(origin);
+  if (!o.empty() && o == hostOf(host, false)) return localHost(o);
+  return crossNode && privateOrigin(origin) && (how.reads || how.json || how.mark);
 }
 
 std::string hostText(const std::string &s, size_t max) {

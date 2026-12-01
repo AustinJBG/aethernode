@@ -355,6 +355,11 @@ is already on the Wi-Fi with no password, hold **BOOT** for 3 seconds to start i
 join that, and set the password under **Setup > Security**. A node that joins a cluster or is
 adopted takes the cluster's password and needs none of this.
 
+A change sent from another node's page (Update all, Add to cluster, Locate) is only taken when it
+was sent the way those pages send it, which a form on someone else's page can't do. Because of
+that, a node's page from before 0.19.23 can't send firmware to a node on 0.19.23 or later: update
+from the newer node's page.
+
 Requests from a web page on another site are refused whatever the login (a page you happen to have
 open can't drive the node through your browser). Companion, scripts and the node's own pages are
 unaffected.
