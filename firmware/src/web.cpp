@@ -1639,6 +1639,7 @@ void handleRestore() {
   std::string err;
   esp_task_wdt_reset(), diag::beat();
   if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
+  keepSidusUsed(*g_ctx.cfg, cfg);  // the backup's list of used Aputure sender addresses is older than ours
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;
   g_ctx.store->acceptLoss();

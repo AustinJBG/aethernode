@@ -265,6 +265,38 @@ void saveSeq(uint32_t upTo) {
 uint32_t g_fp = 0;
 bool g_fpKnown = false;
 volatile bool g_spent = false;
+// The addresses this board has sent from with the network key it has now (SidusSent), and which
+// key that is. In NVS beside the count: the settings' list can be replaced under it by a restore.
+SidusSent g_sent;
+uint32_t g_sentKey = 0;
+
+uint32_t keyMark(const NodeConfig &cfg) {
+  if (!cfg.hasSidusKeys) return 0;
+  uint32_t h = 2166136261u;
+  for (uint8_t b : cfg.sidusNetKey) h = (h ^ b) * 16777619u;
+  return h | 1;
+}
+
+void saveSent() {
+  Preferences p;
+  if (!p.begin("sidus", false)) return;
+  p.putBytes("sent", g_sent.bits, sizeof(g_sent.bits));
+  p.putULong("sk", g_sentKey);
+  p.end();
+}
+
+// This board sends from `addr` with cfg's key: noted, once
+void noteSent(const NodeConfig &cfg, uint16_t addr) {
+  const uint32_t km = keyMark(cfg);
+  bool changed = false;
+  if (km != g_sentKey) {  // another network: nothing has been sent on it from here
+    g_sent.clear();
+    g_sentKey = km;
+    changed = true;
+  }
+  if (km && !g_sent.has(addr)) g_sent.add(addr), changed = true;
+  if (changed) saveSent();
+}
 
 uint32_t fingerprint(const NodeConfig &cfg) {
   if (!cfg.hasSidusKeys) return 0;
@@ -291,6 +323,10 @@ void loadSeq() {
   if (p.begin("sidus", true)) {
     s = p.getULong("seq", 0);
     if (p.isKey("fp")) g_fp = p.getULong("fp", 0), g_fpKnown = true;
+    if (p.getBytesLength("sent") == sizeof(g_sent.bits)) {
+      p.getBytes("sent", g_sent.bits, sizeof(g_sent.bits));
+      g_sentKey = p.getULong("sk", 0);
+    }
     p.end();
   }
   g_net.seq = s ? s : 1;
@@ -1406,7 +1442,10 @@ void setKeys(const NodeConfig &cfg) {
   else if (fp == g_fp) g_spent = false;
   else if (!fp) saveFp(0), g_spent = false;  // the keys are gone
   else g_spent = true;  // keys or an address from elsewhere: main.cpp takes a fresh address
+  if (fp && !g_spent) noteSent(cfg, cfg.sidusAddr);
 }
+
+void sentFrom(std::vector<uint16_t> &out) { g_sent.addTo(out); }
 
 bool addressSpent() { return g_net.have && (g_spent || sidusSeqSpent(g_net.seq)); }
 
@@ -1416,8 +1455,11 @@ void startAddress(const NodeConfig &cfg, bool fromOne) {
     g_net.seq = 1;
     portEXIT_CRITICAL(&g_seqMux);
   }
-  saveSeq(g_net.seq + kSeqBlock);
+  // The address first, then the count: a power cut between the two leaves a count that is too
+  // high for the new address (harmless), never one that starts over on the old
   saveFp(fingerprint(cfg));
+  noteSent(cfg, cfg.sidusAddr);
+  saveSeq(g_net.seq + kSeqBlock);
   g_spent = false;
 }
 

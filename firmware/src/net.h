@@ -49,7 +49,12 @@ class Net {
   bool haveKnown_ = false;  // where the Wi-Fi was last seen, for a quick try
   uint8_t lastChannel_ = 0;
   uint8_t lastBssid_[6] = {0};
-  NodeConfig cfg_;
+  NodeConfig cfg_;  // as at the start: the name and the network settings only change with a restart
+  // The settings as they are now, for what does change while running: the cluster's name, key
+  // and channel. The access point used the copy above, so after the cluster had followed the
+  // router to another channel a node that hadn't restarted since opened the cluster's access
+  // point on the old one, and the members split.
+  const NodeConfig *live_ = nullptr;
   Mode mode_ = Mode::Connecting;
   bool apOn_ = false;
   bool wifiTried_ = false;

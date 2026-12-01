@@ -52,6 +52,27 @@ WifiFallback::Do WifiFallback::step(const In &in) {
     return in.apOn ? Do::StopAp : Do::None;
   }
   if (!lostAt_) lostAt_ = in.nowMs ? in.nowMs : 1;
+  if (in.wired) {
+    if (!quiet_) {
+      // At a start the driver looks for the network as usual, for as long as the setting says
+      if (!joined_ && in.nowMs - lostAt_ < in.fallbackMs) return Do::None;
+      quiet_ = true;
+      trying_ = false;
+      lastTry_ = in.nowMs;
+      return Do::Quiet;
+    }
+    if (!trying_) {
+      if (in.nowMs - lastTry_ < kRetryBusyMs) return Do::None;
+      trying_ = true;
+      lastTry_ = in.nowMs;
+      tries_++;
+      return tries_ % 3 == 0 ? Do::TryAny : Do::TryKnown;
+    }
+    if (in.nowMs - lastTry_ < kTryBusyMs) return Do::None;
+    trying_ = false;
+    lastTry_ = in.nowMs;
+    return Do::StopTrying;
+  }
   if (!in.apOn) {
     const uint32_t grace = joined_ && kRejoinGraceMs > in.fallbackMs ? kRejoinGraceMs : in.fallbackMs;
     if (in.nowMs - lostAt_ >= grace) {

@@ -654,6 +654,12 @@ bool useSidusAddr(NodeConfig &cfg, uint16_t addr) {
   return true;
 }
 
+void keepSidusUsed(const NodeConfig &current, NodeConfig &restored) {
+  if (!current.hasSidusKeys || !restored.hasSidusKeys || memcmp(current.sidusNetKey, restored.sidusNetKey, sizeof(current.sidusNetKey)) != 0) return;
+  for (uint8_t a : current.sidusUsed) useSidusAddr(restored, a);
+  useSidusAddr(restored, current.sidusAddr);
+}
+
 uint16_t nextSidusAddress(const NodeConfig &cfg) {
   uint32_t a = 0x0100;
   for (const FixtureConfig &f : cfg.fixtures)

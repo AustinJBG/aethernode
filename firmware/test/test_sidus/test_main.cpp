@@ -900,6 +900,53 @@ static void test_fresh_sidus_address() {
   TEST_ASSERT_EQUAL(0, freshSidusAddr(full, {}));
 }
 
+// Restoring a backup replaced the settings' list of used sender addresses with the backup's older
+// one, so the node could move back to an address the lights had heard it count on, and start
+// from 1 there: the lights then ignored it for as long as it took to count past where it had
+// been. What the node knows is now kept through a restore, and each board keeps its own record.
+static void test_a_restore_keeps_the_used_addresses() {
+  NodeConfig backup;  // taken when the node sent from address 1
+  backup.hasSidusKeys = true;
+  backup.sidusNetKey[0] = 0x5A;
+  backup.sidusAddr = 1;
+  useSidusAddr(backup, 1);
+  NodeConfig now = backup;  // since then it moved to address 2 and counted up there
+  now.sidusAddr = 2;
+  useSidusAddr(now, 2);
+  NodeConfig restored = backup;
+  TEST_ASSERT_EQUAL(2, freshSidusAddr(restored, {}));  // what went wrong: 2 looked free again
+  keepSidusUsed(now, restored);
+  TEST_ASSERT_EQUAL(1, restored.sidusAddr);  // the backup's own settings stand
+  TEST_ASSERT_EQUAL(2, static_cast<int>(restored.sidusUsed.size()));
+  TEST_ASSERT_EQUAL(3, freshSidusAddr(restored, {}));
+  // a backup of another Sidus network is another matter: its addresses are its own
+  NodeConfig other = backup;
+  other.sidusNetKey[0] = 0x11;
+  keepSidusUsed(now, other);
+  TEST_ASSERT_EQUAL(1, static_cast<int>(other.sidusUsed.size()));
+  NodeConfig noKeys;
+  keepSidusUsed(now, noKeys);
+  TEST_ASSERT_EQUAL(0, static_cast<int>(noKeys.sidusUsed.size()));
+
+  // the board's own record: every address it has sent from, whatever the settings say
+  SidusSent sent;
+  TEST_ASSERT_FALSE(sent.has(2));
+  sent.add(2);
+  sent.add(255);
+  sent.add(0);    // not addresses a node can have
+  sent.add(256);
+  TEST_ASSERT_TRUE(sent.has(2));
+  TEST_ASSERT_TRUE(sent.has(255));
+  TEST_ASSERT_FALSE(sent.has(0));
+  TEST_ASSERT_FALSE(sent.has(1));
+  std::vector<uint16_t> inUse;
+  sent.addTo(inUse);
+  TEST_ASSERT_EQUAL(2, static_cast<int>(inUse.size()));
+  TEST_ASSERT_EQUAL(3, freshSidusAddr(backup, inUse));  // 1 is its own, 2 it has sent from before
+  sent.clear();
+  TEST_ASSERT_FALSE(sent.has(2));
+}
+
 // "sidus scan N" has the radio for N seconds and no light is sent to meanwhile: N is held to
 // 1-30 s (scan 2000000 used to stop a node's output for 23 days)
 static void test_scan_time_is_bounded() {
@@ -943,6 +990,7 @@ int main() {
   RUN_TEST(test_air_handoff_given_up);
   RUN_TEST(test_sequence_numbers_run_out);
   RUN_TEST(test_fresh_sidus_address);
+  RUN_TEST(test_a_restore_keeps_the_used_addresses);
   RUN_TEST(test_router_failing_sidus_lets_bulbs_go);
   return UNITY_END();
 }

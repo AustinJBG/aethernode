@@ -48,6 +48,12 @@ class WifiFallback {
     bool apOn = false;       // the node's own access point is up
     uint8_t apClients = 0;   // devices connected to it
     uint32_t fallbackMs = 30000;  // the setting: how long a node that has never joined waits
+    // The cable is up (a wired node that also has a Wi-Fi network set). The Wi-Fi is then a
+    // second way in and no access point is wanted, but the driver's non-stop search still has to
+    // be stopped: it used not to be, so where that network wasn't on air the node left the
+    // cluster's channel all the time and heard little of the cluster. The network is tried for
+    // kTryBusyMs every kRetryBusyMs instead.
+    bool wired = false;
   };
   enum class Do : uint8_t {
     None,

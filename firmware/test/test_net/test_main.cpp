@@ -109,6 +109,45 @@ static void test_on_the_access_point_it_keeps_trying() {
 }
 
 // Across the 49.7-day wrap of the millisecond clock
+// A wired node that also has a Wi-Fi network set. On the cable no access point is opened, and the
+// driver's own non-stop search is stopped all the same (it used not to be: where the network
+// wasn't on air the node was off the cluster's channel most of the time). The Wi-Fi is tried for
+// 8 s every 2 minutes.
+static void test_on_the_cable_the_wifi_is_tried_now_and_then() {
+  auto wired = [](uint32_t now, bool staUp) {
+    WifiFallback::In i = in(now, staUp, false);
+    i.wired = true;
+    return i;
+  };
+  WifiFallback f;
+  int quiet = 0, tries = 0, stops = 0;
+  uint32_t quietAt = 0, firstTry = 0, tryAt = 0, busyMs = 0;
+  for (uint32_t t = 1000; t < 1000 + 20 * 60000; t += 100) {  // 20 minutes with the network nowhere
+    const Do d = f.step(wired(t, false));
+    TEST_ASSERT_TRUE(d != Do::StartAp && d != Do::StopAp);
+    if (d == Do::Quiet) quiet++, quietAt = t;
+    if (d == Do::TryKnown || d == Do::TryAny) {
+      tries++, tryAt = t;
+      if (!firstTry) firstTry = t;
+    }
+    if (d == Do::StopTrying) stops++, busyMs += t - tryAt;
+  }
+  TEST_ASSERT_EQUAL(1, quiet);
+  TEST_ASSERT_EQUAL_UINT32(1000 + 30000, quietAt);  // after the usual 30 s of looking at a start
+  TEST_ASSERT_EQUAL_UINT32(quietAt + 120000, firstTry);
+  TEST_ASSERT_TRUE(tries >= 8 && tries <= 10);
+  TEST_ASSERT_EQUAL(tries, stops);
+  TEST_ASSERT_EQUAL_UINT32(8000u * stops, busyMs);  // 8 s in every 128: the cluster link has the radio the rest of the time
+  // it joins on one of the tries: nothing more to do, and no access point to close
+  TEST_ASSERT_TRUE(f.step(wired(2000000, true)) == Do::None);
+  // the Wi-Fi drops again: quiet at once, tried two minutes later
+  TEST_ASSERT_TRUE(f.step(wired(2100000, false)) == Do::Quiet);
+  TEST_ASSERT_TRUE(f.step(wired(2100000 + 119900, false)) == Do::None);
+  TEST_ASSERT_TRUE(f.step(wired(2100000 + 120000, false)) == Do::TryKnown);
+  // the cable comes out with the Wi-Fi still away: now it needs its access point
+  TEST_ASSERT_TRUE(f.step(in(2100000 + 181000, false, false)) == Do::StartAp);
+}
+
 static void test_across_the_clock_wrap() {
   WifiFallback f;
   f.step(in(1000, true, false));
@@ -191,6 +230,7 @@ int main() {
   RUN_TEST(test_a_drop_is_waited_out_with_quick_tries);
   RUN_TEST(test_back_on_the_wifi_during_the_wait);
   RUN_TEST(test_on_the_access_point_it_keeps_trying);
+  RUN_TEST(test_on_the_cable_the_wifi_is_tried_now_and_then);
   RUN_TEST(test_across_the_clock_wrap);
   RUN_TEST(test_ip4);
   RUN_TEST(test_fixed_address);

@@ -114,7 +114,9 @@ first password can only be set over the node's own access point (section 5).
 
 The WT32-ETH01 build joins a wired network on its own (DHCP, or the fixed address above): plug in
 Ethernet and find it at http://aethernode-xxxx.local. Once the cable has an address the node's own
-access point switches off; it comes back if the cable goes.
+access point switches off; it comes back if the cable goes. A wired node that also has a Wi-Fi
+network set uses the Wi-Fi as a second way in: if that network isn't there it looks for it for
+8 seconds every 2 minutes, and keeps the radio on the cluster's channel the rest of the time.
 
 ## 3. Pair lights
 

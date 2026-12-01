@@ -184,6 +184,10 @@ uint16_t freshSidusAddr(const NodeConfig &cfg, const std::vector<uint16_t> &inUs
 // Notes an address as sent from, never to be taken again. True if it wasn't there yet (0 and
 // anything over 255 are ignored).
 bool useSidusAddr(NodeConfig &cfg, uint16_t addr);
+// A backup is about to replace the settings: what this node knows about used sender addresses
+// goes into the restored settings too (its own address and its list), when the backup is for the
+// same Sidus network. A backup is older than the node it's restored onto.
+void keepSidusUsed(const NodeConfig &current, NodeConfig &restored);
 // Adds a paired Aputure light with a free light ID at the next free DMX address. Returns its ID,
 // or 0 if there's no room.
 uint8_t addAputureLight(NodeConfig &cfg, uint16_t meshAddr, uint8_t elements, const uint8_t devKey[16],

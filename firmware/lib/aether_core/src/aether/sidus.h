@@ -239,6 +239,25 @@ class AirHandoff {
 constexpr uint32_t kSidusSeqLimit = 0x1000000;
 inline bool sidusSeqSpent(uint32_t next) { return next >= kSidusSeqLimit - 256; }
 
+// The sender addresses (1-255) one board has sent from with one network key. Kept on the board
+// itself, beside its sequence count, as well as in the settings' list (NodeConfig::sidusUsed):
+// restoring a backup replaces the settings, and with them that list, so a node could be sent back
+// to an address the lights had already heard it count on, starting from 1.
+struct SidusSent {
+  uint8_t bits[32] = {0};
+  void add(uint16_t a) {
+    if (a >= 1 && a <= 255) bits[a >> 3] |= static_cast<uint8_t>(1 << (a & 7));
+  }
+  bool has(uint16_t a) const { return a >= 1 && a <= 255 && ((bits[a >> 3] >> (a & 7)) & 1); }
+  void clear() {
+    for (uint8_t &b : bits) b = 0;
+  }
+  void addTo(std::vector<uint16_t> &out) const {
+    for (uint16_t a = 1; a <= 255; a++)
+      if (has(a)) out.push_back(a);
+  }
+};
+
 // "sidus scan [seconds]": how long to listen, in ms. 10 s with no number, otherwise 1-30 s: the
 // scan has the radio, so no light gets anything until it ends (an unbounded one stopped a node's
 // output for days).

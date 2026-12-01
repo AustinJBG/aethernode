@@ -32,6 +32,7 @@ IPAddress ipOf(const std::string &s) {
 
 void Net::begin(const NodeConfig &cfg) {
   cfg_ = cfg;
+  live_ = &cfg;
   startMs_ = millis();
   WiFi.persistent(false);  // our own settings store holds the credentials
   WiFi.setHostname(cfg_.name.c_str());
@@ -86,9 +87,10 @@ void Net::startAp() {
   if (apOn_) return;
   WiFi.mode(wifiTried_ ? WIFI_AP_STA : WIFI_AP);
   // In a cluster: the cluster's network, on its channel (the cluster link shares the radio)
-  const bool cl = !cfg_.clusterName.empty();
-  apSsid_ = cl ? clusterApSsid(cfg_) : cfg_.name;
-  WiFi.softAP(apSsid_.c_str(), cl ? clusterApPass(cfg_).c_str() : cfg_.apPass.c_str(), cl ? cfg_.clusterChannel : 1);
+  const NodeConfig &now = live_ ? *live_ : cfg_;
+  const bool cl = !now.clusterName.empty();
+  apSsid_ = cl ? clusterApSsid(now) : cfg_.name;
+  WiFi.softAP(apSsid_.c_str(), cl ? clusterApPass(now).c_str() : now.apPass.c_str(), cl ? now.clusterChannel : 1);
   dns_.start(53, "*", WiFi.softAPIP());
   apOn_ = true;
   if (wifiTried_) {
@@ -132,9 +134,10 @@ void Net::loop() {
 #endif
 
   // The Wi-Fi came back, or went away (net_policy.h)
-  if (wifiTried_ && !cfg_.forceAp && !manualAp_ && !ethUp) {
+  if (wifiTried_ && !cfg_.forceAp && !manualAp_) {
     net_policy::WifiFallback::In in;
     in.nowMs = now;
+    in.wired = ethUp;  // on the cable: no access point, and the Wi-Fi is only tried now and then
     in.staUp = staUp;
     in.apOn = apOn_;
     in.apClients = apOn_ ? static_cast<uint8_t>(WiFi.softAPgetStationNum()) : 0;
@@ -149,7 +152,7 @@ void Net::loop() {
         startAp();
         break;
       case Do::StopAp:
-        stopAp();
+        if (!ethUp) stopAp();  // (on the cable the access point is handled above)
         break;
       case Do::TryKnown:
         if (haveKnown_) {

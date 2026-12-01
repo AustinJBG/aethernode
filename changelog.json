@@ -1,6 +1,28 @@
 {
   "releases": [
     {
+      "version": "0.19.22",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "The cluster's own access point opens on the channel the cluster is on",
+          "detail": "When the Wi-Fi is away for more than 3 minutes, every member opens the cluster's access point. A node that had been running since before the router changed channel opened it on the old channel, while a node restarted since opened it on the new one: the members could no longer hear each other, and one led on its own until the Wi-Fi came back. The access point now uses the channel, name and key the cluster has at that moment."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node with a Wi-Fi network set no longer drowns out the cluster link",
+          "detail": "A wired node that also had a Wi-Fi network in its settings (Use on every member puts one there) kept searching every channel for that network, without a pause, for as long as it wasn't on air: at a venue without that network the node heard little of the cluster and its lights stopped following. On the cable the Wi-Fi is now tried for 8 seconds every 2 minutes, and the radio stays on the cluster's channel the rest of the time. No access point is opened while the cable is in."
+        },
+        {
+          "type": "fixed",
+          "title": "Restoring a backup can no longer send a node back to a used Aputure address",
+          "detail": "Restoring a backup replaced the list of Aputure sender addresses already used with the backup's older list. A node that had since moved to a new address could be moved back to it later and start counting from 1 there, and the lights ignored it until it had counted past where it had been: minutes, or days. A restore now keeps what the node knows, and each board also keeps its own record of every address it has sent from, apart from the settings."
+        }
+      ]
+    },
+    {
       "version": "0.19.21",
       "stage": "InDev",
       "date": "2026-11-30",

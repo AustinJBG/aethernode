@@ -395,6 +395,7 @@ static void takeFreshSidusAddr(const char *why) {
   std::vector<uint16_t> inUse;
   if (!g_cfg.clusterName.empty())
     for (const cluster::Member &m : cluster_link::core().members()) inUse.push_back(m.sidusAddr);
+  sidus_mesh::sentFrom(inUse);  // and whatever this board has sent from before, whatever the settings say
   const uint16_t a = freshSidusAddr(g_cfg, inUse);
   static bool said = false;
   if (!a) {

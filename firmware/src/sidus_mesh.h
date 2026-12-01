@@ -58,6 +58,8 @@ bool addressSpent();
 // from, so the count starts again at 1; false: keys the node made itself, the count carries on.
 void startAddress(const NodeConfig &cfg, bool fromOne);
 uint32_t sequence();  // the next number, for the status page
+// The addresses this board has sent from with the keys it has now, added to `out` (see SidusSent)
+void sentFrom(std::vector<uint16_t> &out);
 
 // Battery lights: asks one for its battery (a job: the radio is ours for up to about a second).
 // False if a job is already running.
