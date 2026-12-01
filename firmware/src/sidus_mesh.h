@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "aether/sidus.h"
 
@@ -37,8 +38,12 @@ struct Paired {
 };
 // A light that finished pairing, once (for the settings)
 bool takePaired(Paired &out);
-// Sends a light Config Node Reset so it can be paired again (by the node or the Sidus app)
-void resetLight(uint16_t addr, const uint8_t devKey[16]);
+// Sends a light Config Node Reset so it can be paired again (by the node or the Sidus app). A job:
+// false if the queue is full. A-137: the settings keep the light until resetState says Done.
+bool resetLight(uint16_t addr, const uint8_t devKey[16]);
+enum class ResetState : uint8_t { None, Resetting, Done, NoAnswer };
+ResetState resetState(uint16_t addr);
+void forgetReset(uint16_t addr);
 
 // A light paired by the 0.10.0 test build, with its network keys, to bring into the settings
 bool legacyLight(Paired &out, uint8_t netKey[16], uint8_t appKey[16]);
@@ -58,6 +63,8 @@ bool addressSpent();
 // from, so the count starts again at 1; false: keys the node made itself, the count carries on.
 void startAddress(const NodeConfig &cfg, bool fromOne);
 uint32_t sequence();  // the next number, for the status page
+// How many times in a row the count couldn't be stored (A-138: nothing goes out until it can)
+uint32_t sequenceStoreFails();
 // The addresses this board has sent from with the keys it has now, added to `out` (see SidusSent)
 void sentFrom(std::vector<uint16_t> &out);
 
@@ -67,6 +74,9 @@ bool askBattery(uint16_t addr);
 // Its last reading and how old it is; false if none yet
 bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs);
 bool busy();  // a job is running or waiting
+// Called when a job gives the radio back, before the light drivers start again (A-81: a job's
+// scan ended the bulbs' pairing-mode scan; main.cpp starts it again)
+void onAirBack(void (*fn)());
 
 }  // namespace sidus_mesh
 }  // namespace aether

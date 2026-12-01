@@ -21,13 +21,14 @@ void BrMeshDriver::send(uint8_t lightId, const LightCommand &cmd, bool force) {
   Slot &s = slots_[lightId];
   const uint32_t now = clock_.millis();
 
-  if (!force) {
+  if (!force && !s.forceNext) {
     const bool same = s.pending ? (s.cmd == cmd) : (s.everSent && s.lastSent == cmd);
     if (same) {
       skipped_++;
       return;
     }
   }
+  s.forceNext = false;
 
   if (s.pending) {
     // Newest wins: replace in place, keep its place in the round-robin order.
@@ -42,8 +43,46 @@ void BrMeshDriver::send(uint8_t lightId, const LightCommand &cmd, bool force) {
   s.encoded = false;
   s.firstSendDone = false;
   s.refreshing = false;
+  s.keeping = false;
   s.refreshStage = 0;
   s.setAtMs = now;
+}
+
+void BrMeshDriver::resend(uint16_t id) {
+  if (id == 0 || id > 255) return;
+  if (Slot *s = slots_.find(static_cast<uint8_t>(id))) s->forceNext = true;
+}
+
+// Queues the next settled light whose last send is keepAliveMs old (round-robin from a cursor).
+// Only called when nothing else is waiting.
+bool BrMeshDriver::queueKeepAlive(uint32_t now) {
+  for (int n = 0; n < 255; n++) {
+    const uint8_t id = keepCursor_;
+    keepCursor_ = keepCursor_ == 255 ? 1 : keepCursor_ + 1;
+    Slot *sp = slots_.find(id);
+    if (!sp) continue;
+    Slot &s = *sp;
+    if (s.everSent && s.encoded && !s.pending && !s.refreshStage && now - s.lastSendAtMs >= tun_.keepAliveMs) {
+      s.pending = true;
+      s.keeping = true;
+      s.sendsLeft = 1;
+      order_.push_back(id);
+      keepAlives_++;
+      return true;
+    }
+  }
+  return false;
+}
+
+void BrMeshDriver::refused(uint32_t now) {
+  errors_++;
+  if (!failStreak_) failSince_ = now;
+  if (failStreak_ < 255) failStreak_++;
+  uint32_t gap = tun_.gapMs ? tun_.gapMs : 1;
+  for (uint8_t i = 1; i < failStreak_ && gap < kMaxRetryGapMs; i++) gap *= 2;
+  retryGapMs_ = gap < kMaxRetryGapMs ? gap : kMaxRetryGapMs;
+  state_ = State::Gap;
+  stateStartMs_ = now;
 }
 
 // A value's last transmission went out: schedule its next refresh, if any
@@ -107,7 +146,7 @@ bool BrMeshDriver::pickNext(uint32_t now, uint8_t &id) {
 
 void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   Slot &s = slots_[id];
-  const bool refresh = s.refreshing;
+  const bool refresh = s.refreshing || s.keeping;
 
   if (!s.encoded) {
     uint8_t payload[fastcon::kPayloadSize];
@@ -126,12 +165,11 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   p.intervalMin = tun_.advIntervalMin;
   p.intervalMax = std::max(tun_.advIntervalMin, tun_.advIntervalMax);
   if (!adv_.start(s.adv, s.advLen, p)) {
-    errors_++;
     order_.push_front(id);  // try again after the gap
-    state_ = State::Gap;
-    stateStartMs_ = now;
+    refused(now);
     return;
   }
+  failStreak_ = 0, retryGapMs_ = 0;
 
   sends_++;
   if (!refresh && busySlots_ < 255) busySlots_++;
@@ -147,7 +185,10 @@ void BrMeshDriver::startSend(uint8_t id, uint32_t now) {
   s.lastSent = s.cmd;
   s.lastSendAtMs = now;
 
-  if (s.sendsLeft > 1) {
+  if (s.keeping) {  // the value it had: its refreshes were done long ago
+    s.keeping = false;
+    s.pending = false;
+  } else if (s.sendsLeft > 1) {
     s.sendsLeft--;
     order_.push_back(id);  // repeat, interleaved with the other lights
   } else {
@@ -167,7 +208,7 @@ void BrMeshDriver::tick() {
     state_ = State::Gap;
     stateStartMs_ = now;
   }
-  if (state_ == State::Gap && now - stateStartMs_ >= tun_.gapMs) state_ = State::Idle;
+  if (state_ == State::Gap && now - stateStartMs_ >= (retryGapMs_ ? retryGapMs_ : tun_.gapMs)) state_ = State::Idle;
   if (state_ != State::Idle || paused_) return;
   if (tun_.refresh1Ms || tun_.refresh2Ms) {
     if (order_.empty() && raw_.empty()) {
@@ -177,6 +218,7 @@ void BrMeshDriver::tick() {
       busySlots_ = 0;  // new values have had their slots: this one is a well overdue refresh's
     }
   }
+  if (tun_.keepAliveMs && keepOk_ && order_.empty() && raw_.empty()) queueKeepAlive(now);
   const bool rawFirst = !raw_.empty() && (rawTurn_ || order_.empty());
   if (rawFirst) {
     rawTurn_ = false;
@@ -210,11 +252,10 @@ void BrMeshDriver::startRaw(uint32_t now) {
   params.intervalMin = tun_.advIntervalMin;
   params.intervalMax = std::max(tun_.advIntervalMin, tun_.advIntervalMax);
   if (!adv_.start(adv, len, params)) {
-    errors_++;
-    state_ = State::Gap;  // keep it queued and try again after the gap
-    stateStartMs_ = now;
+    refused(now);  // keep it queued and try again after the gap
     return;
   }
+  failStreak_ = 0, retryGapMs_ = 0;
   raw_.pop_front();
   sends_++;
   if (busySlots_ < 255) busySlots_++;
@@ -224,9 +265,10 @@ void BrMeshDriver::startRaw(uint32_t now) {
 
 void BrMeshDriver::clearQueue() {
   for (uint8_t id : order_) slots_[id].pending = false;
-  for (Slot &s : slots_) s.refreshStage = 0, s.refreshing = false;
+  for (Slot &s : slots_) s.refreshStage = 0, s.refreshing = false, s.keeping = false, s.forceNext = true;
   order_.clear();
   raw_.clear();
+  cleared_++;  // NodeCore sends every value again (forceNext: even the ones it had sent)
 }
 
 void BrMeshDriver::resetStats() {

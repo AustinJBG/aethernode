@@ -153,6 +153,7 @@ class NodeCore {
   // so a reboot with no source doesn't switch every light off
   std::vector<FixtureValues> pushed_;
   std::vector<bool> everPushed_;
+  uint32_t cleared_ = 0;  // the driver's cleared() when last seen
   // A light isn't sent anything until a live source has controlled it (after a restart, or when
   // it's new to the patch), except Blackout. The merger moves held values with their light since
   // 0.21.0, so a light already in the patch keeps its own.

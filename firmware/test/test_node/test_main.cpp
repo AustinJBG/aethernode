@@ -12,6 +12,7 @@
 #include "../fakes.h"
 #include "aether/artnet.h"
 #include "aether/backup_file.h"
+#include "aether/brmesh_driver.h"
 #include "aether/button.h"
 #include "aether/config.h"
 #include "aether/node_core.h"
@@ -419,6 +420,52 @@ void test_sacn_drives_lights() {
   r.sacnFrame(s, 2);
   r.run(20);
   TEST_ASSERT_EQUAL(n, r.drv.sets.size());
+}
+
+// A-147: values dropped from the driver's queue before they went out (clearQueue: a test start, a
+// console 'stop') reach the lights after all: NodeCore sends every value again. A light kept the
+// step before until its value changed.
+void test_values_cleared_from_the_queue_still_go_out() {
+  FakeClock clock;
+  FakeAdvertiser adv;
+  adv.clock = &clock;
+  BrMeshDriver drv(adv, clock);
+  drv.begin();
+  const uint8_t key[4] = {1, 2, 3, 4};
+  drv.setMeshKey(key);
+  NodeCore node(drv, clock);
+  NodeConfig cfg;
+  cfg.universe = 2;
+  cfg.aputureSpeed = cfg.bulbSpeed = 0;
+  addLight(cfg, 1);
+  addLight(cfg, 2);
+  node.applyConfig(cfg);
+  node.merger().config().crossfadeMs = 0;
+  std::vector<uint8_t> s(512, 0);
+  s[0] = 255, s[1] = 255, s[5] = 128, s[8] = 255;
+  uint8_t ip[4] = {10, 0, 0, 5}, reply[artnet::kPollReplySize];
+  auto p = e131(2, 100, 1, s);
+  node.onUdp(5568, p.data(), p.size(), ip, reply, sizeof(reply));
+  for (int i = 0; i < 3; i++) node.tick(), clock.ms += 10;
+  TEST_ASSERT_TRUE(drv.isPending(1) && drv.isPending(2));
+  drv.clearQueue();  // before either went out
+  for (int i = 0; i < 300; i++) {
+    node.tick();
+    drv.tick();
+    clock.ms++;
+  }
+  LightCommand a, b;
+  TEST_ASSERT_TRUE(drv.lastSent(1, a));
+  TEST_ASSERT_TRUE(drv.lastSent(2, b));
+  TEST_ASSERT_TRUE(a == mapBrMesh5ch(FixtureValues{255, 255, 0, 0, 0}, WhiteSource::Auto, RgbWhite{}));
+  TEST_ASSERT_TRUE(b == mapBrMesh5ch(FixtureValues{128, 0, 0, 255, 0}, WhiteSource::Auto, RgbWhite{}));
+  // O-19: a light taken back from another node goes out again though its value didn't change
+  const size_t n = adv.started.size();
+  node.setSends(2, false);
+  for (int i = 0; i < 100; i++) node.tick(), drv.tick(), clock.ms++;
+  node.setSends(2, true);
+  for (int i = 0; i < 100; i++) node.tick(), drv.tick(), clock.ms++;
+  TEST_ASSERT_EQUAL(n + 1, adv.started.size());
 }
 
 // Cluster: a light another node sends to isn't sent from here; remote mode sends the leader's
@@ -1168,6 +1215,7 @@ int main(int, char **) {
   RUN_TEST(test_nothing_sent_before_any_source);
   RUN_TEST(test_sacn_drives_lights);
   RUN_TEST(test_cluster_sends_remote_and_tap);
+  RUN_TEST(test_values_cleared_from_the_queue_still_go_out);
   RUN_TEST(test_other_universe_and_out_of_order_ignored);
   RUN_TEST(test_hold_last_look_when_source_stops);
   RUN_TEST(test_artnet_dmx_and_poll);

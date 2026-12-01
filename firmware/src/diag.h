@@ -33,6 +33,11 @@ constexpr uint32_t kNetStuckS = 60;
 [[noreturn]] void netStuck(uint32_t seconds);
 // The reset reason other nodes see: esp_reset_reason(), or this after netStuck()
 constexpr int kNetStuckReason = 32;
+// The Bluetooth controller stopped taking commands (A-108): every advertisement was refused for
+// kRadioStuckMs, so no light could be sent to. The node restarts, and the report says so.
+constexpr uint32_t kRadioStuckMs = 10000;
+[[noreturn]] void radioStuck(uint32_t seconds, uint32_t lastError);
+constexpr int kRadioStuckReason = 33;
 int resetCode();
 
 // This boot's cause, short: "power on", "crash", "stuck (watchdog)", "power dip", "restart", ...

@@ -113,7 +113,7 @@ const node = {
   rev: 5,
   show: { scenes: [{ id: 1, name: 'A', fade: 2, lights: [[1, 255, 255, 0, 0, 0]] }], lists: [{ id: 1, name: 'Main', cues: [] }], schedule: [], powerUpScene: 0 },
   cfg: { name: leader.name, groups: [{ id: 1, name: 'Front', lights: [1, 2] }], fixtures: [], universe: 1, startAddress: 1, tz: 'UTC0', aputureSpeed: 15, bulbSpeed: 15, sendMs: 60, localPriority: 100 },
-  status: leader, down: false, viaLeader: false, seq: 40, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [],
+  status: leader, down: false, viaLeader: false, seq: 40, taken: null, posts: [], fixtureBodies: [], holdFixture: false, otaSeq: [], removeBodies: [],
   nodes: { self: { name: leader.name, fw: leader.firmware, cluster: 'main', board: 'esp32dev', ip: leader.ip, id: 'a' },
     nodes: [{ name: 'aethernode-0002', fw: '0.0.1 InDev', cluster: 'main', board: 'esp32dev', ip: '192.0.2.2', id: 'b', mode: 'wifi', rssi: -50, uptimeS: 5, lights: 2 }] },
 };
@@ -171,6 +171,10 @@ g.fetch = async (u, o = {}) => {
     return res(200, { ok: true });
   }
   if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
+  if (u === '/api/aputure/remove') {  // (0.24.0: 202 while the light is reset; force: removed now)
+    node.removeBodies.push(b);
+    return b.force ? res(200, { ok: true }) : res(202, { ok: true, resetting: true });
+  }
   if (u === '/api/status') return res(200, node.status);
   if (u === '/api/nodes') return res(200, node.nodes);
   if (u === '/api/adopt') return res(200, node.adopt || { on: true, nearby: [] });
@@ -463,6 +467,27 @@ check('Restart and Remove password ask first too',
   check('Clear sel leaves out a light that is no longer there', /lights=\d+$/.test(sent) && sent.endsWith('lights=' + have[0]), sent);
   run('cardIds="";renderCards()');
   check('and the list of lights drops it from the selection', run('[...sel].join()') === String(have[0]), run('[...sel].join()'));
+}
+
+// -- an Aputure light being removed stays until it answers its reset (A-137)
+{
+  const s = clone(leader), ap = s.lights.find(l => l.type == 'aputure');
+  s.aputure.removing = [{ id: ap.id, state: 'resetting' }];
+  run('st=' + JSON.stringify(s) + ';lightsKey="";renderLights()');
+  const h1 = String(els.lights.innerHTML);
+  check('an Aputure light being removed says it is resetting', h1.includes('Resetting...') && !h1.includes('forget(' + ap.id + ')'), h1.slice(0, 300));
+  s.aputure.removing = [{ id: ap.id, state: 'no answer' }];
+  run('st=' + JSON.stringify(s) + ';renderLights()');
+  const h2 = String(els.lights.innerHTML);
+  check('and offers Remove anyway when it did not answer', h2.includes('forgetAnyway(' + ap.id + ')') && h2.includes('No answer'));
+  clearNotes();
+  node.removeBodies.length = 0;
+  run('__ask.push(true);forget(' + ap.id + ')');
+  await wait(20);
+  check('Remove says the light leaves once it answers', notes().includes('Resetting light ' + ap.id) && node.removeBodies.length == 1 && !node.removeBodies[0].force, notes());
+  run('__ask.push(true);forgetAnyway(' + ap.id + ')');
+  await wait(20);
+  check('Remove anyway asks, then forces it', notes().includes('ASK Remove light ' + ap.id + ' anyway?') && node.removeBodies.length == 2 && node.removeBodies[1].force == 1, JSON.stringify(node.removeBodies));
 }
 
 // -- Space is GO on the Cues tab, whatever button was clicked last

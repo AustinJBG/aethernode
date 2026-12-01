@@ -37,6 +37,10 @@ struct SeenBulb {
   uint8_t lightId;      // 0 = not assigned
   bool pairing;         // provision command being sent
   bool pairSent;        // a pairing run finished
+  // A-105: it was still advertising as unpaired at the end of its run, so it may not have taken
+  // the key. It's added anyway (whether a bulb that took it stops is still to be seen on real
+  // bulbs), and the page says to check it with Flash.
+  bool unsure;
   uint32_t pairStartMs, pairUntilMs, nextSendMs, provisionsSent;
   uint32_t lastHeardWhilePairingMs;
 };
@@ -59,7 +63,8 @@ class Pairing {
   bool pair(size_t index, uint8_t lightId);
   // Pair every listed bulb not yet paired, giving each the next free light ID. Returns how many.
   size_t pairAll();
-  // Pair every new bulb the moment it's heard
+  // Pair every new bulb the moment it's heard, and a bulb heard again after its run (A-106: power-
+  // cycled closer to the node after a first try that failed, it used to be ignored until a restart)
   void setAutoPair(bool on) { autoPair_ = on; }
   bool autoPair() const { return autoPair_; }
 

@@ -118,6 +118,10 @@ static void configChanged() {
   g_driver.tunables().advIntervalMax = 0x20;
   g_driver.tunables().refresh1Ms = 120;
   g_driver.tunables().refresh2Ms = 1000;
+  // Idle, every value again now and then: a light switched off and on mid-look comes back to it
+  // (A-107, O-19)
+  g_driver.tunables().keepAliveMs = 12000;
+  g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
                             RgbWhite{f.rgbWhite[0], f.rgbWhite[1], f.rgbWhite[2]});
@@ -231,23 +235,88 @@ static void syncPairedLights() {
   if (changed) configChanged();
 }
 
-// ---- pairing mode (BOOT press or setup page) ------------------------------------------------
+// ---- the radio --------------------------------------------------------------------------------
 
-static void setPairingMode(bool on) {
-  if (on && !g_driver.hasMeshKey()) {
-    g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
+// A-108: a controller that has stopped answering refuses every advertisement, each after its
+// timeouts; the driver backs off, and after diag::kRadioStuckMs of nothing but timeouts the node
+// restarts (nothing else brings it back). Not while an upload holds the radio (paused).
+static uint32_t g_radioRefusedSince = 0;
+static void radioWatch(uint32_t now) {
+  const bool refusing = g_bleUp && g_driver.failingForMs() > 0 && !Esp32Advertiser::paused &&
+                        (Esp32Advertiser::lastError & 0xFFFF) >= 0x100;
+  if (!refusing) {
+    g_radioRefusedSince = 0;
+  } else if (!g_radioRefusedSince) {
+    g_radioRefusedSince = now ? now : 1;
+    g_log.printf("WARN Bluetooth refuses to advertise (error %08lx): the node restarts if it goes on\n",
+                 (unsigned long)Esp32Advertiser::lastError);
+  } else if (now - g_radioRefusedSince >= diag::kRadioStuckMs) {
+    if (g_store.dirty()) g_store.saveNow(g_cfg);
+    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
+    diag::radioStuck((now - g_radioRefusedSince) / 1000, Esp32Advertiser::lastError);
+  }
+}
+
+// A-81: an Aputure job's scan replaces the bulbs' and ends it, so pairing mode heard nothing more.
+// Runs in the Sidus task as it gives the radio back (hci::command is locked).
+static void sidusAirBack() {
+  if (g_scanner.scanning()) g_scanner.start();
+}
+
+static void startSidus() {
+  sidus_mesh::onAirBack(sidusAirBack);
+  sidus_mesh::begin(g_adv);
+}
+
+// Bluetooth that didn't start at boot is tried again every 5 s for a minute (it was only logged,
+// and no light got anything until someone restarted the node)
+static void bluetoothRetry(uint32_t now) {
+  static uint32_t lastTry = 0;
+  static uint8_t tries = 0;
+  if (g_bleUp || tries >= 12 || now - lastTry < 5000) return;
+  lastTry = now;
+  tries++;
+  if (!g_driver.begin()) {
+    g_log.printf("Bluetooth: still not started (try %u of 12)\n", tries);
     return;
   }
-  g_pairingMode = on;
-  g_pairing.setAutoPair(on);
+  g_bleUp = true;
+  startSidus();
+  configChanged();  // the Aputure keys and lights, now there's a radio for them
+  g_log.write("Bluetooth: started on a later try\n");
+}
+
+// ---- pairing mode (BOOT press or setup page) ------------------------------------------------
+
+// Returns why it couldn't start, or nullptr
+static const char *setPairingMode(bool on) {
+  if (on && !g_driver.hasMeshKey()) {
+    g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
+    return "no mesh key on this node yet";
+  }
+  if (on && sidus_mesh::busy()) {  // A-81: its job has the radio's scan, and ending would stop ours
+    g_log.write("ERR pairing mode: an Aputure job has the radio, try again in a moment\n");
+    return "an Aputure light is being paired or read: try again in a moment";
+  }
   if (on) {
-    g_pairing.startScan();
+    // A-149: a scan the radio refused used to show pairing mode for 5 minutes, hearing nothing
+    if (!g_pairing.startScan() && !g_pairing.startScan()) {
+      g_log.printf("ERR pairing mode: the radio wouldn't listen (scan status %d)\n", g_scanner.startStatus());
+      g_pairingMode = false;
+      g_pairing.setAutoPair(false);
+      return "the radio wouldn't start listening for bulbs";
+    }
+    g_pairingMode = true;
+    g_pairing.setAutoPair(true);
     g_pairingUntil = millis() + kPairingModeMs;
     g_log.write("PAIRING MODE on for 5 minutes: power on the new bulbs\n");
   } else {
+    g_pairingMode = false;
+    g_pairing.setAutoPair(false);
     g_pairing.stopScan();
     g_log.write("PAIRING MODE off\n");
   }
+  return nullptr;
 }
 
 static uint32_t pairingSecondsLeft() {
@@ -570,7 +639,7 @@ void setup() {
 
   const bool ok = g_driver.begin();
   g_bleUp = ok;
-  if (ok) sidus_mesh::begin(g_adv);
+  if (ok) startSidus();
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
@@ -608,7 +677,7 @@ void setup() {
   ctx.node = &g_node;
   g_playback.onFire = [](uint8_t id) { g_node.fire(id); };
   ctx.drv = &g_driver;
-  ctx.bluetoothUp = g_bleUp;
+  ctx.bluetoothUp = &g_bleUp;  // (read live: a later try can start it)
   ctx.sidus = &g_sidus;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;
@@ -898,7 +967,13 @@ void loop() {
   g_playback.tick();
   g_node.tick();
   g_test.tick();
-  if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
+  if (sidus_mesh::loop()) {  // otherwise an Aputure pairing or reset has the radio
+    g_router.tick();
+    radioWatch(now);
+  } else {
+    g_radioRefusedSince = 0;  // (the light drivers aren't trying)
+  }
+  bluetoothRetry(now);
   aputurePaired();
   // Another member has our Sidus address, it has used all its sequence numbers, or the keys and
   // the address came from elsewhere: a fresh address. Not while a pairing or a battery read is

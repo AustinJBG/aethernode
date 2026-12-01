@@ -280,6 +280,16 @@ void SidusDriver::show(Light &l) {
   l.refreshDue = false;
 }
 
+void SidusDriver::resend(uint16_t id) {
+  Light *l = find(id);
+  if (!l) return;
+  l->power = -1;  // unknown: On (or Off asleep) first, then the state
+  l->haveState = false;
+  l->fxHave = false;
+  l->last = Item::None;
+  l->copiesLeft = 0;
+}
+
 void SidusDriver::fire(uint16_t id) {
   Light *l = find(id);
   if (!l || !l->set || l->asleep || l->want[9] != 0x87 || l->want[8] >= sidus::kEffects) return;
@@ -312,6 +322,51 @@ bool SidusDriver::due(const Light &l, uint32_t now) const {
   return it != Item::None || (l.refreshDue && now - l.lastSendMs >= tun_.refreshMs);
 }
 
+// Settled, nothing due, not an effect, and quiet for keepAliveMs
+bool SidusDriver::keepDue(const Light &l, uint32_t now) const {
+  return tun_.keepAliveMs && l.set && l.power >= 0 && !l.fxHave && !l.refreshDue && next(l) == Item::None &&
+         now - l.lastSendMs >= tun_.keepAliveMs;
+}
+
+bool SidusDriver::startKeepAlive() {
+  if (onAir_ || lights_.empty() || !tun_.keepAliveMs) return false;
+  const uint32_t now = clock_.millis();
+  if (holding_ && now - holdStart_ < tun_.retryMs) return false;
+  for (size_t k = 0; k < lights_.size(); k++) {
+    Light &l = lights_[(keepCursor_ + k) % lights_.size()];
+    if (!keepDue(l, now)) continue;
+    keepCursor_ = (keepCursor_ + k + 1) % lights_.size();
+    uint8_t p[sidus::kPayload];
+    if (l.power == 0) sidus::power(p, false);  // asleep: powered down
+    else memcpy(p, l.have, sidus::kPayload);
+    if (!put(l, p, now)) return false;
+    keepAlives_++;
+    return true;
+  }
+  return false;
+}
+
+// One message for this light on air. False (and the radio held a moment) if it couldn't go.
+bool SidusDriver::put(Light &l, const uint8_t p[sidus::kPayload], uint32_t now) {
+  uint8_t adv[31];
+  const size_t n = enc_.encode(l.cfg.addr, p, adv);
+  AdvParams prm;
+  prm.intervalMin = prm.intervalMax = 0x20;
+  if (!n || !adv_.start(adv, n, prm)) {
+    errors_++;
+    if (!n) encodeFails_++;
+    else radioFails_++;
+    holding_ = true;
+    holdStart_ = now;
+    return false;
+  }
+  sends_++;
+  onAir_ = true;
+  airStart_ = now;
+  l.lastSendMs = now;
+  return true;
+}
+
 bool SidusDriver::wants() const {
   const uint32_t now = clock_.millis();
   if (holding_ && now - holdStart_ < tun_.retryMs) return false;
@@ -337,22 +392,7 @@ bool SidusDriver::startNext() {
     else if (it == Item::On) sidus::power(p, true);
     else if (it == Item::FxStop) sidus::effectOff(p);
     else memcpy(p, l.want, sidus::kPayload);
-    uint8_t adv[31];
-    const size_t n = enc_.encode(l.cfg.addr, p, adv);
-    AdvParams prm;
-    prm.intervalMin = prm.intervalMax = 0x20;
-    if (!n || !adv_.start(adv, n, prm)) {
-      errors_++;
-      if (!n) encodeFails_++;
-      else radioFails_++;
-      holding_ = true;
-      holdStart_ = now;
-      return false;
-    }
-    sends_++;
-    onAir_ = true;
-    airStart_ = now;
-    l.lastSendMs = now;
+    if (!put(l, p, now)) return false;
     if (refresh) {
       l.refreshDue = false;
       return true;
@@ -403,11 +443,15 @@ DriverStatus SidusDriver::status() const {
 
 void RoutingDriver::tick() {
   sidus_.tick();
-  mesh_.setPaused(sidus_.onAir() || (sidusTurn_ && sidus_.wants()));
+  const bool sidusWants = sidus_.wants();
+  mesh_.setPaused(sidus_.onAir() || (sidusTurn_ && sidusWants));
+  mesh_.setKeepAliveOk(!sidusWants && !sidus_.onAir());  // a keep-alive never goes ahead of a real message
   const uint32_t before = mesh_.status().sends;
   mesh_.tick();
   if (mesh_.status().sends != before) sidusTurn_ = true;
   if (!mesh_.onAir() && !sidus_.onAir() && sidus_.startNext()) sidusTurn_ = false;
+  // Both idle: an Aputure keep-alive (the bulbs' go from mesh_.tick when it has nothing else)
+  if (!mesh_.onAir() && !sidus_.onAir() && mesh_.idle() && sidus_.startKeepAlive()) sidusTurn_ = false;
 }
 
 }  // namespace aether

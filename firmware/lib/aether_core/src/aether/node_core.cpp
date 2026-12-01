@@ -308,6 +308,9 @@ void NodeCore::setSends(uint8_t lightId, bool on) {
   if (!on) return;
   const int i = patch_.indexOfLight(lightId);
   if (i >= 0 && static_cast<size_t>(i) < everPushed_.size()) everPushed_[static_cast<size_t>(i)] = false;
+  // Another node was sending to it: what this driver last sent may not be what it shows (O-19: an
+  // unchanged value went nowhere)
+  drv_.resend(lightId);
 }
 
 size_t NodeCore::onArtPoll(uint8_t *reply, size_t cap) {
@@ -375,6 +378,10 @@ bool NodeCore::receiving(uint32_t withinMs) const {
 
 void NodeCore::tick() {
   const uint32_t now = clock_.millis();
+  if (drv_.cleared() != cleared_) {  // the driver dropped what it held: every value again (A-147)
+    cleared_ = drv_.cleared();
+    for (size_t i = 0; i < everPushed_.size(); i++) everPushed_[i] = false;
+  }
   for (size_t i = 0; i < identifyUntil_.size(); i++)
     if (identifyUntil_[i] && static_cast<int32_t>(now - identifyUntil_[i]) >= 0) {
       merger_.releaseDirect(SourceKind::Identify, i);

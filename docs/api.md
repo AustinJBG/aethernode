@@ -255,8 +255,8 @@ marked `?` are only present when they apply.
 | `programmer` | `count` (lights held), `editing` (look id, 0 = none), `editingName?` |
 | `lights[]` | Per light: `id`, `name`, `address`, `last`, `personality`, `speed`, `white`, `rgbWhite`, `parked`, `control`, `source?`, `sentBy?`, `prog?`, and for Aputure lights `type`, `meshAddr`, `kelvin`, `colour`, `battery?`. Three value arrays, each `[dim, r, g, b, w, ct, gm, fx, fxRate]`: `out` (what the light gets, after the masters), `look` (before the masters), `local?` (what was set locally) |
 | `clock` | `set`, and `local` (`YYYY-MM-DD HH:MM:SS`) and `weekday` (0 = Sunday) once the clock is set |
-| `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`) |
-| `aputure` | Pairing `state` and `msg?`, and the Aputure sender's counters |
+| `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`, `unsure?`: true when the bulb was still advertising at the end of its pairing, so it may not have taken the key; check it with Flash) |
+| `aputure` | Pairing `state` and `msg?`, the Aputure sender's counters, `seqStoreFails?` (how many times in a row the sequence count couldn't be stored; while it can't, nothing goes to the Aputure lights), and `removing[]?` (lights being removed: `id`, `state` `resetting` or `no answer`) |
 | `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters, `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
 | `events[]` | What happened to the nodes lately: `agoS`, `at?`, `level`, `text` |
@@ -497,14 +497,21 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | --- | --- | --- | --- | --- |
 | POST | `/api/pairing` | `on` (default 0) | Admin | No |
 | POST | `/api/aputure/pair` | | Admin | No |
-| POST | `/api/aputure/remove` | `id` (light ID) | Admin | No |
+| POST | `/api/aputure/remove` | `id` (light ID), `force` (default 0) | Admin | No |
 
 - **Pairing** turns BR Mesh pairing mode on or off. With no parameter it turns it **off**.
-  `409 no mesh key on this node yet`. Status `pairing` shows the bulbs seen and the seconds left.
+  `409` with the reason if it can't start: `no mesh key on this node yet`, `an Aputure light is
+  being paired or read: try again in a moment`, or `the radio wouldn't start listening for bulbs`
+  (before 0.24.0 that last one answered OK and pairing mode heard nothing). Status `pairing` shows
+  the bulbs seen and the seconds left.
 - **Aputure pair** starts pairing the nearest Aputure light; watch status `aputure.state` and
   `aputure.msg`. `409` with the reason if it can't start.
-- **Aputure remove** resets the light so it can be paired again, and removes it from the
-  settings. `404 no such Aputure light`.
+- **Aputure remove** resets the light so it can be paired again. It answers `202`
+  `{"ok":true,"resetting":true}` and the light stays in the settings until it answers the reset;
+  status `aputure.removing` shows it meanwhile, as `no answer` if it didn't. `force=1` removes it
+  from the settings at once whether or not it answered (it may then still be paired to this node's
+  network: reset it in its own menu). `404 no such Aputure light`, `409` if the node is busy with
+  other Aputure lights. Before 0.24.0 it removed the light at once, as the reset went out.
 
 ### Tests and diagnostics
 

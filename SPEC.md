@@ -61,8 +61,10 @@ written, apart from a few lines marked *(not built)* or *(built differently)*.
   for it.
 - **Status and settings (with the secrets left out) can always be read without a login.** It is
   not an option.
-- **Refresh:** a value is sent again 0.12 s and 1 s after its last send. Nothing is refreshed on
-  a timer after that.
+- **Refresh:** a value is sent again 0.12 s and 1 s after its last send. After that, when nothing
+  else is being sent, each settled light gets its value again in turn: a bulb every 12 s, an
+  Aputure light every 15 s, never an Aputure effect (0.24.0; before, nothing was refreshed on a
+  timer).
 - **Watchdog:** a software check of the main loop, 20 seconds, not a hardware watchdog. A node
   that is on the Wi-Fi but can't send for a minute also restarts.
 - **Update rollback:** new firmware runs on trial, and three starts without one healthy minute
@@ -398,7 +400,7 @@ Every failure should leave the lights in a known, sensible state, never dark by 
 | USB cable pulled | Same as above; the app warns at once and retries the port |
 | Wi-Fi drops | Holds the look, reconnects automatically, and starts its own access point after the timeout if it can't |
 | Node loses power or reboots | Power-up scene from config until a source arrives |
-| Bluetooth command lost | The next change resends full state, with an optional refresh of every light every few seconds to catch strays |
+| Bluetooth command lost | The next change resends full state, and an idle air resends each settled light's value every 12-15 s to catch strays (0.24.0) |
 | Two sources at once | Merged by priority (see Inputs and arbitration); the web app shows who is in control |
 | A light driven by two nodes | Normal inside a cluster (identical commands). Across clusters or standalone nodes it's blocked in the patch; optionally a node listens for an outside node driving its light IDs and flags it |
 | Firmware update fails | Dual-partition OTA rolls back to the previous firmware automatically |

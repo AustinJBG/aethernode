@@ -94,6 +94,10 @@ struct SidusTunables {
   uint16_t refreshMs = 1500; // and once more this long after it settles
   uint16_t retryMs = 250;    // after a message couldn't go out: wait this long (the radio is the bulbs')
   uint16_t copyGapMs = 100;  // a state's copy waits this long: a newer state (a fade's next step) goes instead
+  // Idle (O-19): a settled light's state again this often, in turn, when nothing else wants the
+  // radio, so a light switched off and on (a battery swap) or that missed every copy comes back
+  // to the look. Not an effect: sent again, it would start over. 0 = off.
+  uint16_t keepAliveMs = 0;
 };
 
 // What the Aputure side did, for the status page
@@ -101,6 +105,7 @@ struct SidusStats {
   uint32_t sends = 0;        // messages put on air
   uint32_t encodeFails = 0;  // couldn't build one (no Sidus keys loaded)
   uint32_t radioFails = 0;   // the radio didn't take one
+  uint32_t keepAlives = 0;   // idle re-sends (keepAliveMs)
 };
 
 // Schedules the lights' commands: newest state wins, lights served in turn, one message on air
@@ -121,13 +126,16 @@ class SidusDriver : public OutputDriver {
   DriverStatus status() const override;
   void fire(uint16_t id) override;  // its effect again (twice, as a new state), if it's on one
   void sleep(uint16_t id) override; // dark, then powered down; a new level wakes it
+  void resend(uint16_t id) override; // power and state go again, whatever was sent before
 
   bool onAir() const { return onAir_; }
   bool wants() const;  // a message is waiting
   bool startNext();    // puts the next message on air; false if none (or it couldn't)
+  // Puts the next keep-alive on air (the router calls it only when nothing else is waiting)
+  bool startKeepAlive();
 
   SidusTunables &tunables() { return tun_; }
-  SidusStats stats() const { return SidusStats{sends_, encodeFails_, radioFails_}; }
+  SidusStats stats() const { return SidusStats{sends_, encodeFails_, radioFails_, keepAlives_}; }
 
  private:
   enum class Item : uint8_t { None, Off, On, FxStop, State };
@@ -151,6 +159,10 @@ class SidusDriver : public OutputDriver {
   const Light *find(uint16_t id) const;
   Item next(const Light &l) const;
   bool due(const Light &l, uint32_t now) const;
+  bool keepDue(const Light &l, uint32_t now) const;
+  bool put(Light &l, const uint8_t p[sidus::kPayload], uint32_t now);  // on air, or held after a failure
+  size_t keepCursor_ = 0;
+  uint32_t keepAlives_ = 0;
   void show(Light &l);  // its state from its values (dark, still on, at 0)
 
   Advertiser &adv_;
@@ -188,6 +200,11 @@ class RoutingDriver : public OutputDriver {
   void sleep(uint16_t id) override {
     if (sidus_.handles(id)) sidus_.sleep(id);
   }
+  void resend(uint16_t id) override {
+    if (sidus_.handles(id)) sidus_.resend(id);
+    else mesh_.resend(id);
+  }
+  uint32_t cleared() const override { return mesh_.cleared(); }
   const SidusDriver &sidus() const { return sidus_; }
 
  private:

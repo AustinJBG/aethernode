@@ -150,11 +150,11 @@ struct Rig {
     drv.tunables().refreshMs = 0;
     drv.configure({SidusLight{10, 0x0100, 5600, false}, SidusLight{11, 0x0101, 3200, false}});
   }
-  // Runs the driver alone, as the router would with no bulbs
-  void run(uint32_t ms) {
+  // Runs the driver alone, as the router would with no bulbs (keep: and its keep-alives)
+  void run(uint32_t ms, bool keep = false) {
     for (uint32_t i = 0; i < ms; i++) {
       drv.tick();
-      if (!drv.onAir()) drv.startNext();
+      if (!drv.onAir() && !drv.startNext() && keep) drv.startKeepAlive();
       clock.ms++;
     }
   }
@@ -973,6 +973,90 @@ static void test_when_a_board_moves_address() {
 
 // "sidus scan N" has the radio for N seconds and no light is sent to meanwhile: N is held to
 // 1-30 s (scan 2000000 used to stop a node's output for 23 days)
+// A-107, O-19: a light that missed a message (out of range, switched on later) stayed wrong until
+// the value changed. A settled light now gets what it holds again when the air is quiet: its state,
+// or Off asleep; an effect never (sent again it could start over).
+static void test_keep_alive() {
+  Rig r;
+  r.drv.tunables().keepAliveMs = 15000;
+  r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  r.run(1000, true);
+  TEST_ASSERT_EQUAL(4, r.enc.sent.size());  // on, on, the state, the state
+  const std::vector<uint8_t> state = r.enc.sent[3].second;
+  r.run(60000, true);
+  const size_t ka = r.enc.sent.size() - 4;
+  TEST_ASSERT_TRUE(ka >= 3 && ka <= 4);  // one every 15 s
+  TEST_ASSERT_EQUAL_UINT32(ka, r.drv.stats().keepAlives);
+  for (size_t i = 4; i < r.enc.sent.size(); i++) {
+    TEST_ASSERT_EQUAL_HEX16(0x0100, r.enc.sent[i].first);  // light 11 was never set: nothing
+    TEST_ASSERT_TRUE(r.enc.sent[i].second == state);
+  }
+  // not while it's being sent to: a change goes out, and the next keep-alive is 15 s after it
+  r.drv.setFixture(10, fv(128, 0, 0, 0, 255));
+  r.run(14000, true);
+  const size_t n = r.enc.sent.size();
+  for (size_t i = n - 2; i < n; i++) TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(i));
+  TEST_ASSERT_FALSE(r.enc.sent[n - 1].second == state);
+  r.run(2000, true);
+  TEST_ASSERT_EQUAL(n + 1, r.enc.sent.size());
+  // asleep: Off again
+  r.drv.sleep(10);
+  r.run(1000, true);
+  const size_t s = r.enc.sent.size();
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(s - 1));
+  r.run(16000, true);
+  TEST_ASSERT_EQUAL(s + 1, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(s));
+  TEST_ASSERT_EQUAL(0, r.enc.byte8(s));
+  // an effect: never
+  Rig q;
+  q.drv.tunables().keepAliveMs = 15000;
+  FixtureValues v = fv(255, 0, 0, 0, 255);
+  v.setFx(4, 0);
+  q.drv.setFixture(10, v);
+  q.run(1000, true);
+  const size_t e = q.enc.sent.size();
+  q.run(40000, true);
+  TEST_ASSERT_EQUAL(e, q.enc.sent.size());
+  // and off (0): no keep-alive
+  Rig o;
+  o.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  o.run(1000, true);
+  o.run(60000, true);
+  TEST_ASSERT_EQUAL(4, o.enc.sent.size());
+}
+
+// O-19: a light whose sends were switched back on gets everything again, though nothing changed
+static void test_resend_sends_it_all_again() {
+  Rig r;
+  r.drv.setFixture(10, fv(255, 0, 0, 0, 255));
+  r.run(1000);
+  TEST_ASSERT_EQUAL(4, r.enc.sent.size());
+  const std::vector<uint8_t> state = r.enc.sent[3].second;
+  r.drv.setFixture(10, fv(255, 0, 0, 0, 255));  // the same: nothing
+  r.run(1000);
+  TEST_ASSERT_EQUAL(4, r.enc.sent.size());
+  r.drv.resend(10);
+  r.run(1000);
+  TEST_ASSERT_EQUAL(8, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(4));
+  TEST_ASSERT_EQUAL(1, r.enc.byte8(4));
+  TEST_ASSERT_EQUAL_HEX8(0x82, r.enc.type(6));
+  TEST_ASSERT_TRUE(r.enc.sent[7].second == state);
+  // asleep: powered down again
+  r.drv.sleep(10);
+  r.run(1000);
+  const size_t n = r.enc.sent.size();
+  r.drv.resend(10);
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
+  TEST_ASSERT_EQUAL_HEX8(0x8C, r.enc.type(n));
+  TEST_ASSERT_EQUAL(0, r.enc.byte8(n));
+  r.drv.resend(99);  // not one of its lights
+  r.run(1000);
+  TEST_ASSERT_EQUAL(n + 2, r.enc.sent.size());
+}
+
 static void test_scan_time_is_bounded() {
   TEST_ASSERT_EQUAL_UINT32(10000, sidusScanMs(false, 0));
   TEST_ASSERT_EQUAL_UINT32(5000, sidusScanMs(true, 5));
@@ -1010,6 +1094,8 @@ int main() {
   RUN_TEST(test_driver_copy_waits);
   RUN_TEST(test_battery);
   RUN_TEST(test_scan_time_is_bounded);
+  RUN_TEST(test_keep_alive);
+  RUN_TEST(test_resend_sends_it_all_again);
   RUN_TEST(test_air_handoff);
   RUN_TEST(test_air_handoff_given_up);
   RUN_TEST(test_sequence_numbers_run_out);

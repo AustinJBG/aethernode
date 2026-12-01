@@ -332,6 +332,96 @@ void test_refresh_waits_for_values_sent_before_but_not_since() {
   TEST_ASSERT_EQUAL(base + 1, r.drv.refreshes());  // and now one is
 }
 
+// A-107: a held look's value goes out again every keepAliveMs (a bulb power-cycled mid-look comes
+// back to it), and its two refreshes aren't started over by it
+static void test_keep_alive_resends_a_held_value() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().keepAliveMs = 12000;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(60000);
+  TEST_ASSERT_EQUAL(2, r.drv.refreshes());
+  TEST_ASSERT_EQUAL(4, r.drv.keepAlives());  // 13.1, 25.1, 37.1 and 49.1 s
+  TEST_ASSERT_EQUAL(7, r.adv.started.size());
+  for (size_t i = 1; i < r.adv.started.size(); i++) {
+    TEST_ASSERT_TRUE(r.adv.started[i].at - r.adv.started[i - 1].at <= 12100);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(r.adv.started[0].data.data(), r.adv.started[i].data.data(), r.adv.started[0].data.size());
+  }
+  r.drv.tunables().keepAliveMs = 0;  // off
+  r.run(30000);
+  TEST_ASSERT_EQUAL(7, r.adv.started.size());
+}
+
+// ... and never ahead of a new value, or while the router says an Aputure message is waiting
+static void test_keep_alive_waits_its_turn() {
+  Rig r;
+  r.drv.tunables().keepAliveMs = 1000;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(1000);  // light 1's keep-alive is due now
+  r.drv.send(2, LightCommand::on(50), false);
+  r.run(1);
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+  const std::vector<uint8_t> one = r.adv.started[0].data;
+  TEST_ASSERT_FALSE(r.adv.started[1].data == one);  // the new value first
+  r.run(100);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.adv.started[2].data == one);  // then the keep-alive
+  r.drv.setKeepAliveOk(false);
+  const size_t n = r.adv.started.size();
+  r.run(5000);
+  TEST_ASSERT_EQUAL(n, r.adv.started.size());
+  r.drv.setKeepAliveOk(true);
+  r.run(100);
+  TEST_ASSERT_TRUE(r.adv.started.size() > n);
+}
+
+// A-108: a radio that refuses every start: tried after a gap that doubles up to 1 s (it was
+// every 10 ms, each try holding the loop in the controller's timeouts), and the value goes once it
+// takes it
+static void test_refused_starts_back_off() {
+  Rig r;
+  r.adv.failUntil = r.clock.ms + 5000;
+  r.drv.send(1, LightCommand::on(1), true);
+  r.run(5000);
+  TEST_ASSERT_TRUE(r.adv.attempts >= 8);
+  TEST_ASSERT_TRUE(r.adv.attempts <= 12);
+  TEST_ASSERT_EQUAL(0, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.drv.failingForMs() >= 4000);
+  r.run(1100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.failingForMs());
+  r.drv.send(1, LightCommand::on(2), true);  // and back to the usual gap at once
+  r.run(70);
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+}
+
+// A-147: values dropped from the queue are owed: clearQueue() counts up cleared(), and the next
+// value for each light goes out even if it's the one sent before
+static void test_clear_queue_owes_the_values() {
+  Rig r;
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  r.drv.send(2, LightCommand::on(20), false);
+  const uint32_t c = r.drv.cleared();
+  r.drv.clearQueue();
+  TEST_ASSERT_EQUAL(c + 1, r.drv.cleared());
+  r.run(100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());  // light 2's went nowhere
+  r.drv.send(1, LightCommand::on(10), false);  // (what NodeCore does: every value again)
+  r.drv.send(2, LightCommand::on(20), false);
+  r.run(200);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  // resend(): the next value goes though it's the same
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  r.drv.resend(1);
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -352,5 +442,9 @@ int main(int, char **) {
   RUN_TEST(test_refresh_never_passes_a_value_not_yet_sent);
   RUN_TEST(test_refresh_takes_one_slot_in_four_at_most);
   RUN_TEST(test_refresh_waits_for_values_sent_before_but_not_since);
+  RUN_TEST(test_keep_alive_resends_a_held_value);
+  RUN_TEST(test_keep_alive_waits_its_turn);
+  RUN_TEST(test_refused_starts_back_off);
+  RUN_TEST(test_clear_queue_owes_the_values);
   return UNITY_END();
 }

@@ -1,6 +1,78 @@
 {
   "releases": [
     {
+      "version": "0.24.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Lights get their value again when the air is quiet",
+          "detail": "A bulb or Aputure light that was switched off and on, or missed every copy of a message, kept its own state until the value changed. When nothing else is being sent, each settled light now gets what it holds again, one at a time: a bulb every 12 s, an Aputure light every 15 s (Off if it's asleep; never an effect, which would start over). A light whose sends are switched back on gets everything again. Console: tune keep. Not yet measured on hardware."
+        },
+        {
+          "type": "changed",
+          "title": "Removing an Aputure light waits for it to answer",
+          "detail": "Remove dropped the light, and the key the node needs to reset it, as soon as the reset went out; a light that missed it stayed paired to the node's network. The light now stays in the list, marked Resetting, until it answers. One that doesn't shows No answer and Remove anyway. API clients: POST /api/aputure/remove answers 202, and force=1 removes it at once (docs/api.md)."
+        },
+        {
+          "type": "fixed",
+          "title": "A bulb that may not have taken the key is marked",
+          "detail": "A bulb was added as a light whether or not it accepted the key. One still advertising at the end of its pairing is now listed as may not have paired, with a line in the log: check it with Flash."
+        },
+        {
+          "type": "fixed",
+          "title": "A bulb heard again in pairing mode is paired again",
+          "detail": "A bulb that went quiet and came back was never sent the key again until the node restarted. It's now paired again, as the same light."
+        },
+        {
+          "type": "fixed",
+          "title": "Pairing mode says when the radio won't listen",
+          "detail": "When the radio refused to scan, the page showed pairing mode on for 5 minutes, hearing nothing. Now it's tried twice and the page says why it couldn't start. It also can't start while an Aputure light is being paired or read, and a bulb pairing interrupted by an Aputure job carries on afterwards: each used to end the other's scan."
+        },
+        {
+          "type": "fixed",
+          "title": "A radio that keeps refusing is backed off, then restarted",
+          "detail": "Every refused message was tried again 10 ms later, for ever. Now the wait doubles up to a second; after 10 s of refusals the node saves its settings and restarts, and the restart is recorded as Bluetooth stuck. Bluetooth that didn't start at boot is tried again every 5 s for a minute."
+        },
+        {
+          "type": "fixed",
+          "title": "Values dropped from the bulbs' queue still go out",
+          "detail": "A firmware upload cleared the queue of values waiting for the bulbs, and they were never sent, so lights stayed at old values afterwards. The upload no longer clears it, and anything cleared from it is sent again."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure keys that change during a pairing are no longer lost",
+          "detail": "New Aputure keys or address that arrived while a light was being paired or read were dropped, and the node sent with the old ones until some later settings change. They now go in when the job ends."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure pairing fails if the light can't take commands",
+          "detail": "Pairing said done when the light never answered the bind of its Sidus model, and the light then ignored the node; replies too short were read past their end. Pairing now fails (and resets the light) unless every Sidus model was bound."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure pairing won't guess between two lights",
+          "detail": "Pairing took the strongest device waiting to pair, which could be someone else's light at a shared venue. When two are within 10 dB of each other it now stops and says so."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure message count is kept safely",
+          "detail": "A failed write of the message count was taken as done, so after the next restart numbers were used again and the lights ignored the node. Numbers now go out only below a count that was stored; a failed write is tried again each second, counted in the status, and nothing goes to the Aputure lights until it works."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure self-test leaves the live keys alone",
+          "detail": "sidus selftest swapped the live keys and count out from under the sender while it ran. It now works on its own copy, and also checks the node's own encryption against the chip's."
+        },
+        {
+          "type": "changed",
+          "title": "The Bluetooth Mesh code is tested on every build",
+          "detail": "The Aputure encryption, the network and transport layers, PB-ADV, the composition walk and the message count moved out of the ESP32 code into the shared core, with tests against the published vectors (FIPS-197, RFC 4493, RFC 3610, SP 800-38C, Mesh Profile 8.1 and 8.3.1). The parsing of Bluetooth events and advertisements is tested too, with buffers of exactly their size."
+        }
+      ]
+    },
+    {
       "version": "0.23.0",
       "stage": "InDev",
       "date": "2026-12-01",

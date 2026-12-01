@@ -87,6 +87,7 @@ void test_pair_sends_provisions_then_reports() {
   TEST_ASSERT_EQUAL_HEX8_ARRAY(adv, r.adv.started[0].data.data(), n);
   TEST_ASSERT_TRUE(r.logged("PAIR end dev=e87072889dd4 light=1 sent=4 still_advertising=no"));
   TEST_ASSERT_EQUAL(1, r.pairing.pairedIds().size());
+  TEST_ASSERT_FALSE(r.pairing.bulbs()[0].unsure);
 }
 
 void test_still_advertising_reported() {
@@ -101,6 +102,60 @@ void test_still_advertising_reported() {
     r.run(100);
   }
   TEST_ASSERT_TRUE(r.logged("still_advertising=yes"));
+  // A-105: it may not have taken the key. Still added (whether a bulb that took it stops is yet to
+  // be seen on real bulbs), and flagged for the page
+  TEST_ASSERT_TRUE(r.pairing.bulbs()[0].unsure);
+  TEST_ASSERT_EQUAL(1, r.pairing.pairedIds().size());
+  TEST_ASSERT_TRUE(r.logged("WARN light 1 may not have taken the key"));
+}
+
+// A-106: a bulb whose run ended, then went quiet and advertised again (power-cycled nearer the
+// node) is paired again as the same light; it used to be ignored until the node restarted
+void test_a_bulb_heard_again_is_paired_again() {
+  Rig r;
+  r.pairing.tunables().pairDurationMs = 1000;
+  r.pairing.tunables().goneMs = 500;
+  r.pairing.setAutoPair(true);
+  r.pairing.startScan();
+  r.scanner.identity(DEV1);
+  r.run(1100);
+  TEST_ASSERT_EQUAL(1, r.pairing.pairedIds().size());
+  const size_t sent = r.adv.started.size();
+  TEST_ASSERT_TRUE(sent >= 4);
+  r.run(1000);
+  TEST_ASSERT_TRUE(r.logged("GONE dev=e87072889dd4"));
+  TEST_ASSERT_EQUAL(sent, r.adv.started.size());
+  r.scanner.identity(DEV1);
+  r.run(1100);
+  TEST_ASSERT_TRUE(r.logged("BACK dev=e87072889dd4"));
+  TEST_ASSERT_TRUE(r.adv.started.size() >= sent + 4);  // provisions again
+  TEST_ASSERT_EQUAL(1, r.pairing.bulbs()[0].lightId);  // as light 1
+  TEST_ASSERT_EQUAL(1, r.pairing.pairedIds().size());
+  TEST_ASSERT_EQUAL(2, r.pairing.nextFreeId());
+  // one that keeps advertising through its run and after (never quiet) isn't paired over and over
+  Rig k;
+  k.pairing.tunables().pairDurationMs = 1000;
+  k.pairing.tunables().goneMs = 500;
+  k.pairing.setAutoPair(true);
+  k.pairing.startScan();
+  for (int i = 0; i < 40; i++) {
+    k.scanner.identity(DEV2);
+    k.run(100);
+  }
+  TEST_ASSERT_EQUAL(4, k.adv.started.size());
+  TEST_ASSERT_TRUE(k.pairing.bulbs()[0].unsure);
+}
+
+// A-149: a radio that won't listen: pairing isn't on (it showed pairing mode for 5 minutes,
+// hearing nothing, and sent wake packets all the while)
+void test_a_scan_the_radio_refuses() {
+  Rig r;
+  r.pairing.tunables().wakeIntervalMs = 100;
+  r.scanner.refuse = true;
+  TEST_ASSERT_FALSE(r.pairing.startScan());
+  TEST_ASSERT_FALSE(r.pairing.scanning());
+  r.run(1000);
+  TEST_ASSERT_EQUAL(0, r.adv.started.size());
 }
 
 void test_pair_needs_key() {
@@ -181,6 +236,8 @@ int main(int, char **) {
   RUN_TEST(test_ignores_non_identity_adverts);
   RUN_TEST(test_pair_sends_provisions_then_reports);
   RUN_TEST(test_still_advertising_reported);
+  RUN_TEST(test_a_bulb_heard_again_is_paired_again);
+  RUN_TEST(test_a_scan_the_radio_refuses);
   RUN_TEST(test_pair_needs_key);
   RUN_TEST(test_pair_all_assigns_next_free_ids);
   RUN_TEST(test_pair_rejects_taken_id);

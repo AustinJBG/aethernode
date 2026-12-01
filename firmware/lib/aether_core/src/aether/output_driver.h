@@ -94,6 +94,12 @@ class OutputDriver {
   // Puts the light to sleep (powered down), for lights that have it (Aputure): it dims to 0
   // first. A level wakes it. Others ignore it (they're off at 0).
   virtual void sleep(uint16_t id) { (void)id; }
+  // The light may not have the state the driver last sent it (another node was sending to it):
+  // its next value goes out even if it's unchanged, with whatever else the light needs (power).
+  virtual void resend(uint16_t id) { (void)id; }
+  // Counts up whenever the driver dropped values it was holding: NodeCore then sends every
+  // light's value again
+  virtual uint32_t cleared() const { return 0; }
 };
 
 }  // namespace aether

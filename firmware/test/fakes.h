@@ -23,11 +23,15 @@ struct FakeAdvertiser : aether::Advertiser {
   std::vector<Packet> started;
   int stops = 0;
   bool failNext = false;
+  uint32_t failUntil = 0;  // every start before this time is refused (needs clock)
+  int attempts = 0;        // start() calls, refused ones too
   bool on = false;
   int tx = -1;
 
   bool begin() override { return true; }
   bool start(const uint8_t *d, size_t n, const aether::AdvParams &p) override {
+    attempts++;
+    if (clock && clock->ms < failUntil) return false;
     if (failNext) {
       failNext = false;
       return false;
@@ -56,8 +60,10 @@ struct CaptureSink : aether::LogSink {
 
 struct FakeScanner : aether::Scanner {
   bool on = false;
+  bool refuse = false;  // start() fails, as a radio that won't listen
   std::deque<aether::ScanResult> pending;
   bool start() override {
+    if (refuse) return on = false, false;
     on = true;
     return true;
   }

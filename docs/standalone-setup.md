@@ -135,7 +135,9 @@ network set uses the Wi-Fi as a second way in: if that network isn't there it lo
 3. New bulbs obey straight away (no power-cycle was needed on the first one).
 4. Press BOOT again to stop, or let it time out.
 5. On the setup page, tap **Flash** next to each light to find it, then tap its name to say where
-   it is.
+   it is. A bulb listed as **may not have paired** was still advertising when the node finished
+   with it: Flash it to check. A bulb that goes quiet and is heard again while pairing mode is on
+   is paired again.
 
 A bulb that was paired somewhere else needs a factory reset first (usually a power-cycle
 sequence: see the bulb's manual).
@@ -144,8 +146,10 @@ sequence: see the bulb's manual).
 
 1. Reset the light's Bluetooth in its own menu, or remove it from the Sidus app. It must be
    waiting to pair.
-2. Keep it within a few metres of the node and tap **Lights > + Aputure light**. The node finds
-   it, pairs it to its own network (not the Sidus app's) and sets it up, in up to about 30 seconds.
+2. Keep it within a few metres of the node, closer than any other light waiting to pair (if two
+   are about as strong the node won't guess, and says so: reset only the one to add, or hold it
+   closer), and tap **Lights > + Aputure light**. The node finds it, pairs it to its own network
+   (not the Sidus app's) and sets it up, in up to about 30 seconds.
    The bulbs pause meanwhile.
 3. It's added as the next light, with 5 channels like a bulb. White goes out in CCT mode: the
    White fader is its level (equal red, green and blue count as white too). A colour goes out in
@@ -201,9 +205,11 @@ others in a cluster get it from that node. During a show that never rests the re
 after 5 minutes it's no longer shown. The light
 doesn't say whether it's charging, only that it's on cable power.
 
-**Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
-Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
-it runs the same lights. (An Aputure light ignores a sender whose message count goes backwards, so
+**Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The light
+shows **Resetting...** and leaves the list once it answers. One that doesn't (switched off, out of
+range) shows **No answer** and **Remove anyway**, which drops it from the list as it is: reset it in
+its own menu before pairing it again. The Aputure keys are kept in the node's settings and
+backups: restore a backup onto a spare node and it runs the same lights. (An Aputure light ignores a sender whose message count goes backwards, so
 the spare gives itself a new sender address when it starts, and so does a node that joins a
 cluster. The cluster keeps a list of every address used, so none is used twice. You don't set
 anything; the address is on the status page, under `aputure`. The one case the node can't see for

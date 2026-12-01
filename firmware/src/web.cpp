@@ -301,6 +301,15 @@ void sendError(int code, const std::string &msg) {
   sendJson(code, d);
 }
 
+// Aputure lights being removed, waiting for their reset (see handleAputureRemove)
+std::vector<uint8_t> g_removing;
+
+const FixtureConfig *aputureLight(const NodeConfig &c, int id) {
+  for (const FixtureConfig &f : c.fixtures)
+    if (f.lightId == id && f.aputure) return &f;
+  return nullptr;
+}
+
 void sendOk(bool restart = false) {
   JsonDocument d;
   d["ok"] = true;
@@ -596,7 +605,7 @@ void buildStatus(JsonDocument &d) {
   d["otherUniverse"] = in.otherUniverse;
   const DriverStatus ds = g_ctx.drv->status();
   d["btSends"] = ds.sends;
-  if (!g_ctx.bluetoothUp) d["bluetoothOff"] = true;  // it failed to start: restart the node (A-82)
+  if (g_ctx.bluetoothUp && !*g_ctx.bluetoothUp) d["bluetoothOff"] = true;  // it failed to start: restart the node (A-82)
   d["btQueue"] = ds.queueDepth;
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
@@ -710,6 +719,7 @@ void buildStatus(JsonDocument &d) {
     o["rssi"] = b.rssi;
     o["light"] = b.lightId;
     o["pairing"] = b.pairing;
+    if (b.unsure) o["unsure"] = true;  // still advertising at the end: may not have taken the key
   }
 
   {
@@ -823,6 +833,17 @@ void buildStatus(JsonDocument &d) {
     ap["seq"] = sidus_mesh::sequence();   // of 16,777,216 for that address; then it moves to a fresh one
     ap["used"] = c.sidusUsed.size();      // addresses the cluster's nodes have sent from, of 255
     ap["radioError"] = Esp32Advertiser::lastError;
+    if (const uint32_t sf = sidus_mesh::sequenceStoreFails()) ap["seqStoreFails"] = sf;  // A-138: nothing goes out
+    if (!g_removing.empty()) {
+      JsonArray rm = ap["removing"].to<JsonArray>();
+      for (uint8_t id : g_removing) {
+        const FixtureConfig *f = aputureLight(c, id);
+        if (!f) continue;
+        JsonObject o = rm.add<JsonObject>();
+        o["id"] = id;
+        o["state"] = sidus_mesh::resetState(f->meshAddr) == sidus_mesh::ResetState::Resetting ? "resetting" : "no answer";
+      }
+    }
     if (!msg.empty()) ap["msg"] = msg;
   }
 
@@ -966,7 +987,7 @@ void handlePairing() {
   Params p;
   if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
   g_ctx.store->acceptLoss();  // lights paired now are new settings, to be kept
-  g_ctx.setPairingMode(p.num("on", 0) != 0);
+  if (const char *why = g_ctx.setPairingMode(p.num("on", 0) != 0)) return sendError(409, why);
   sendOk();
 }
 
@@ -1469,20 +1490,62 @@ void handleAputurePair() {
   sendOk();
 }
 
-// Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app)
+// Aputure lights being removed. A-137: Remove dropped the light (and its device key) at once, as
+// the reset went out; a light that missed it stayed paired to this node's network, and the node had
+// nothing left to reset it with. Now it stays until the light answers the reset (checkRemovals);
+// one that doesn't answer is shown, and "Remove anyway" (force) drops it regardless.
+// (g_removing and aputureLight are above the status)
+
+void stopRemoving(uint8_t id) {
+  for (size_t i = 0; i < g_removing.size(); i++)
+    if (g_removing[i] == id) g_removing.erase(g_removing.begin() + static_cast<long>(i)), i--;
+}
+
+void dropAputure(NodeConfig &c, uint8_t id, uint16_t addr) {
+  removeLight(c, id);
+  stopRemoving(id);
+  g_ctx.configChanged();
+  sidus_mesh::forgetReset(addr);
+}
+
+// Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app):
+// 202 while the reset goes out, the light leaving the list once it answers
 void handleAputureRemove() {
   if (!adminOnly()) return;
   Params p;
   const int id = static_cast<int>(p.num("id", 0));
   NodeConfig &c = *g_ctx.cfg;
-  for (const FixtureConfig &f : c.fixtures)
-    if (f.lightId == id && f.aputure) {
-      sidus_mesh::resetLight(f.meshAddr, f.devKey);
-      removeLight(c, static_cast<uint8_t>(id));
-      g_ctx.configChanged();
-      return sendOk();
+  const FixtureConfig *f = aputureLight(c, id);
+  if (!f) return sendError(404, "no such Aputure light");
+  const uint16_t addr = f->meshAddr;
+  if (p.num("force", 0)) {
+    sidus_mesh::resetLight(addr, f->devKey);  // one more try as it goes (it may still be in range)
+    dropAputure(c, static_cast<uint8_t>(id), addr);
+    return sendOk();
+  }
+  if (!sidus_mesh::resetLight(addr, f->devKey))
+    return sendError(409, "the node is busy with other Aputure lights: try again in a moment");
+  stopRemoving(static_cast<uint8_t>(id));
+  g_removing.push_back(static_cast<uint8_t>(id));
+  JsonDocument d;
+  d["ok"] = true;
+  d["resetting"] = true;
+  sendJson(202, d);
+}
+
+// The lights whose reset was answered leave the settings
+void checkRemovals() {
+  if (g_removing.empty()) return;
+  NodeConfig &c = *g_ctx.cfg;
+  for (size_t i = 0; i < g_removing.size(); i++) {
+    const FixtureConfig *f = aputureLight(c, g_removing[i]);
+    if (!f) {  // gone some other way (the settings replaced, the light removed)
+      g_removing.erase(g_removing.begin() + static_cast<long>(i)), i--;
+    } else if (sidus_mesh::resetState(f->meshAddr) == sidus_mesh::ResetState::Done) {
+      dropAputure(c, g_removing[i], f->meshAddr);
+      i = static_cast<size_t>(-1);  // (the list changed: from the start)
     }
-  sendError(404, "no such Aputure light");
+  }
 }
 
 // Locate this node: its blue status LED on solid (every other pattern blinks). This node only,
@@ -1741,7 +1804,8 @@ void handleUpdateChunk() {
     g_updateStartMs = millis();
     g_uploadBeatMs = millis();
     g_uploadFd = g_server.client().fd();
-    g_ctx.drv->clearQueue();
+    // (what the lights were waiting for stays queued: the advertiser is paused for the upload, and if
+    // it fails they get it. Clearing it here left them on the step before, A-147)
     if (ota_pull::busy()) {  // a downloaded update is being written: this one waits
       g_updateError = "the node is installing a downloaded update";
       return;
@@ -2194,6 +2258,7 @@ void Web::begin(const WebContext &ctx) {
 void Web::loop() {
   g_server.handleClient();
   liveLoop();
+  checkRemovals();
   if (g_ledStep >= 0) {
     // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
     // once when the test starts) and again at 1 s, in case the bulb missed it

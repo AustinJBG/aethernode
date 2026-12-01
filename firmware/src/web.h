@@ -60,7 +60,7 @@ struct WebContext {
   SettingsStore *store;
   NodeCore *node;
   BrMeshDriver *drv;
-  bool bluetoothUp = true;  // false: Bluetooth didn't start this time, so no light gets anything
+  const bool *bluetoothUp = nullptr;  // false: Bluetooth hasn't started (yet), so no light gets anything
   const SidusDriver *sidus;  // the Aputure lights' sender, for its counts
   Pairing *pairing;
   Net *net;
@@ -73,7 +73,7 @@ struct WebContext {
   // taken on top of the revision it loaded. It starts at a random number, so one from before a
   // restart doesn't match.
   uint32_t *showVersion;
-  std::function<void(bool)> setPairingMode;
+  std::function<const char *(bool)> setPairingMode;  // why it couldn't start, or nullptr
   std::function<bool()> pairingMode;
   std::function<uint32_t()> pairingSecondsLeft;
   std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving

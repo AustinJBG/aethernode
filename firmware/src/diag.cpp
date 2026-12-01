@@ -18,7 +18,7 @@
 namespace diag {
 namespace {
 
-constexpr uint32_t kMagic = 0xAE7D1A61;
+constexpr uint32_t kMagic = 0xAE7D1A62;  // (0xAE7D1A61 before radioStuck: its field would be read uninitialised)
 
 // Survives a crash or a watchdog restart (not a power cut)
 struct Kept {
@@ -33,6 +33,7 @@ struct Kept {
   uint32_t stuck;  // the watchdog below made it crash: the loop hadn't run for kStuckMs
   uint32_t netStuck;  // netStuck() restarted it: nothing could be sent for this many s
   uint32_t netFree, netBlock;  // memory then
+  uint32_t radioStuck, radioError;  // radioStuck() restarted it: every advertisement refused this many s, the last error
 };
 RTC_NOINIT_ATTR Kept g_kept;
 
@@ -89,6 +90,14 @@ std::string duration(uint32_t s) {
 
 // The crash report: what happened, where, and the call chain to decode against the build
 std::string report(int why) {
+  if (why == kRadioStuckReason) {
+    char n[240];
+    snprintf(n, sizeof(n),
+             "Bluetooth stuck: the radio refused every advertisement for %u s (last error %08lx), so no light could be sent "
+             "to and the node restarted itself after %s. Firmware %s",
+             (unsigned)g_atBoot.radioStuck, (unsigned long)g_atBoot.radioError, duration(g_atBoot.upS).c_str(), AETHER_FW_LABEL);
+    return n;
+  }
   if (why == kNetStuckReason) {
     char n[160];
     snprintf(n, sizeof(n),
@@ -154,19 +163,23 @@ const char *reasonText(int r) {
     case ESP_RST_BROWNOUT: return "power dip";
     case ESP_RST_DEEPSLEEP: return "wake";
     case kNetStuckReason: return "network stuck";
+    case kRadioStuckReason: return "Bluetooth stuck";
     default: return "unknown";
   }
 }
 
 bool reasonIsCrash(int r) {
-  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == kNetStuckReason;
+  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == kNetStuckReason ||
+         r == kRadioStuckReason;
 }
 
 void begin() {
   g_keptValid = g_kept.magic == kMagic;
   if (g_keptValid) g_atBoot = g_kept;
   const esp_reset_reason_t why = esp_reset_reason();
-  g_code = g_keptValid && g_atBoot.netStuck && why == ESP_RST_SW ? kNetStuckReason : static_cast<int>(why);
+  g_code = g_keptValid && g_atBoot.netStuck && why == ESP_RST_SW     ? kNetStuckReason
+           : g_keptValid && g_atBoot.radioStuck && why == ESP_RST_SW ? kRadioStuckReason
+                                                                      : static_cast<int>(why);
   g_restart = reasonText(g_code);
   g_crashed = reasonIsCrash(g_code);
   memset(&g_kept, 0, sizeof(g_kept));
@@ -200,6 +213,15 @@ void netStuck(uint32_t seconds) {
   g_kept.netBlock = static_cast<uint32_t>(largestBlock());
   Serial.printf("\nSTUCK: on the Wi-Fi but nothing could be sent for %u s (%u KB free, biggest block %u KB): restarting\n",
                 (unsigned)seconds, (unsigned)(g_kept.netFree / 1024), (unsigned)(g_kept.netBlock / 1024));
+  Serial.flush();
+  esp_restart();
+}
+
+void radioStuck(uint32_t seconds, uint32_t lastError) {
+  g_kept.radioStuck = seconds ? seconds : 1;
+  g_kept.radioError = lastError;
+  Serial.printf("\nSTUCK: Bluetooth refused every advertisement for %u s (last error %08lx): restarting\n", (unsigned)seconds,
+                (unsigned long)lastError);
   Serial.flush();
   esp_restart();
 }

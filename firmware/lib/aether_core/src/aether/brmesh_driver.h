@@ -14,6 +14,17 @@
 // as long as the effect ran, so a bulb that missed its cue to black stayed lit. A refresh that is
 // kRefreshLateMs overdue takes one slot in kRefreshEvery, once every light now waiting has been
 // sent to since it came due. It never goes ahead of a value that hasn't had its turn.
+//
+// Keep-alive (A-107): after those two, nothing went out to a light whose value didn't change, so
+// a bulb that lost power and came back during a held look stayed in its own state until the
+// value next changed. With keepAliveMs set, each settled light's value goes out again that often,
+// in turn, only when nothing else wants the radio (no new value, no refresh, no raw packet, and
+// the router says no Aputure message is waiting).
+//
+// A radio that refuses (A-108): a failed start is tried again after a gap that doubles from gapMs
+// up to kMaxRetryGapMs, so a controller that has stopped answering doesn't hold the loop in its
+// timeouts on every pass. failingForMs() says how long it has refused; main.cpp restarts the
+// node when the controller has been gone too long.
 #pragma once
 
 #include <array>
@@ -39,6 +50,7 @@ struct BrMeshTunables {
   uint16_t refresh1Ms = 0;            // resend a settled value this long after its last send (0 = off)
   uint16_t refresh2Ms = 0;            // and again this long after that (0 = off)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
+  uint16_t keepAliveMs = 0;           // idle: each settled light's value again this often (0 = off)
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
 
@@ -82,7 +94,20 @@ class BrMeshDriver : public OutputDriver {
   bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
   uint32_t refreshes() const { return refreshes_; }
+  uint32_t keepAlives() const { return keepAlives_; }
+  // Drops everything waiting. The values dropped aren't lost: cleared() counts up, and NodeCore
+  // then sends every light's value again (A-147: a light whose last step was dropped kept the
+  // one before until its value changed).
   void clearQueue();
+  uint32_t cleared() const override { return cleared_; }
+  // The light may not have its state (another node sent to it): its next value goes out even
+  // if it's the one sent last
+  void resend(uint16_t id) override;
+  // The router: keep-alives may go (no Aputure message is waiting)
+  void setKeepAliveOk(bool ok) { keepOk_ = ok; }
+  // How long every start has been refused (0 while it works)
+  uint32_t failingForMs() const { return failStreak_ ? clock_.millis() - failSince_ : 0; }
+  static constexpr uint32_t kMaxRetryGapMs = 1000;
   void resetStats();
 
   // The last command that went on air for a light (valid if everSent).
@@ -102,6 +127,8 @@ class BrMeshDriver : public OutputDriver {
     uint8_t advLen = 0;
 
     bool refreshing = false;  // the pending send is a refresh
+    bool keeping = false;     // ... or a keep-alive
+    bool forceNext = false;   // resend(): the next value goes even if it's the same
     uint8_t refreshStage = 0;  // 0 none due, 1 first refresh due, 2 second due
     uint32_t refreshAtMs = 0;
 
@@ -117,7 +144,14 @@ class BrMeshDriver : public OutputDriver {
   uint8_t busySlots_ = 0;  // sends that weren't refreshes, since the last refresh or idle slot
   void settled(Slot &s, uint32_t now);
   uint8_t refreshCursor_ = 1;
+  bool queueKeepAlive(uint32_t now);
+  uint8_t keepCursor_ = 1;
+  bool keepOk_ = true;
   void startSend(uint8_t id, uint32_t now);
+  void refused(uint32_t now);  // a start failed: wait, longer each time
+  uint8_t failStreak_ = 0;
+  uint32_t failSince_ = 0, retryGapMs_ = 0;
+  uint32_t cleared_ = 0;
 
   Advertiser &adv_;
   const Clock &clock_;
@@ -144,7 +178,7 @@ class BrMeshDriver : public OutputDriver {
   bool paused_ = false;
 
   // stats
-  uint32_t refreshes_ = 0;
+  uint32_t refreshes_ = 0, keepAlives_ = 0;
   uint32_t sends_ = 0, valuesSent_ = 0, superseded_ = 0, skipped_ = 0, errors_ = 0, maxDepth_ = 0;
   uint32_t latMin_ = 0, latMax_ = 0;
   uint64_t latSum_ = 0;
