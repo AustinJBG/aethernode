@@ -85,12 +85,16 @@ void Core::setActive(bool on) {
 }
 
 void Core::setShared(const Version &v, const std::string &blob) {
+  // Another node's version, taken while we were still sending ours: stop sending (what was left
+  // went out under the new number with our text)
+  if (v.origin != self_.id) passesLeft_ = 0;
   version_ = v;
   blob_ = blob;
   blobDropped_ = false;
 }
 
 void Core::setShared(const Version &v, std::string &&blob) {
+  if (v.origin != self_.id) passesLeft_ = 0;
   version_ = v;
   blob_ = std::move(blob);
   blobDropped_ = false;
@@ -572,10 +576,22 @@ void Core::handleRequest(uint64_t from, const uint8_t *b, size_t n) {
   if (n < 10 || blobDropped_ || (blob_.empty() && version_.counter == 0)) return;
   const Version want = getVersion(b);
   if (want != version_) return;
-  // The node that made it answers; if it's gone, the leader does
+  // The node that made it answers; if it's gone, the leader does. If the leader hasn't got it
+  // either (it was switched off when the change was made, and the node that made it isn't here
+  // now), the member with the lowest ID that has it does: nobody used to, and since a node that
+  // is behind publishes nothing, the rig then ran the leader's old show and shared no change.
   const bool originHere = version_.origin == self_.id;
   const bool originGone = !originHere && !member(version_.origin);
-  if (!originHere && !(originGone && isLeader())) return;
+  bool serve = originHere || (originGone && isLeader());
+  if (!serve && originGone) {
+    const Member *lead = member(leader());
+    if (lead && lead->version != want) {
+      serve = true;
+      for (const Member &m : members_)
+        if (m.version == want && m.id < self_.id) serve = false;
+    }
+  }
+  if (!serve) return;
   const uint32_t now = clock_.millis();
   if (passesLeft_ && now - lastServeMs_ < 1500) return;  // already sending it
   lastServeMs_ = now;
@@ -596,6 +612,10 @@ void Core::handleChunk(const uint8_t *b, size_t n) {
     tooBig_ = v, tooBigBytes_ = total, hasTooBig_ = true;
     return;
   }
+  // The same version in the same number of pieces but another length: not the text being
+  // collected (two nodes sending different text under one number). Its last piece would be
+  // written past the end of what was made room for.
+  if (rxVersion_ == v && rxCount_ == count && rx_.size() != total) return;
   if (rxVersion_ != v || rxCount_ != count) {
     if (rxVersion_ != v && rxCount_ && v < rxVersion_) return;  // an older one than we're collecting
     rxVersion_ = v;

@@ -19,6 +19,16 @@
           "type": "fixed",
           "title": "Two memory problems",
           "detail": "Writing out a large show or the settings needed one block of memory that grew as it went; when the node's free memory was in pieces that growth could fail, and the node restarted in the middle of a show. The size is now measured first and the save or cluster update is put off if there's no room. And pressing Clear, or editing, updating or cancelling a look, took about 10 KB of memory the first time, whatever the size of the rig: that is gone."
+        },
+        {
+          "type": "fixed",
+          "title": "A change made while the leader was off still reaches it",
+          "detail": "If the last change to the settings or show was made while one node was switched off, and the node that made the change wasn't there at the next event, the node that had been off could lead without the change and nobody sent it: the rig ran the old show, and nothing changed afterwards was shared. A member that holds the newest version now sends it to a leader that lacks it."
+        },
+        {
+          "type": "fixed",
+          "title": "Two versions with the same number can't corrupt a member's memory",
+          "detail": "Two members could send different text under one version number when both had something to add at the same moment. A member collecting it from both wrote one text's last piece past the end of the room made for the other. Pieces that don't fit the version being collected are now ignored, and a node that takes another's version stops sending its own under that number. A node also no longer publishes in its first seconds after starting, before it has heard whether a member holds something newer."
         }
       ]
     },

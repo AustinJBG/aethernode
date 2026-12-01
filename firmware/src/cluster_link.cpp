@@ -921,7 +921,9 @@ void loop() {
         g_core->setShared(g_core->version(), std::move(mine));
         g_versionDue = true;
       }
-    } else if (!g_core->behind()) {
+    } else if (!g_core->behind() && g_settled) {
+      // (g_settled: not in the first seconds after a start. "Behind" only knows the members heard
+      // so far, and a node that had heard none yet published over a newer version it hadn't seen.)
       const std::string mine = buildBlob();
       if (!mine.empty()) {  // "": no memory to write it out in full just now
         const uint32_t h = cluster::hash(mine);

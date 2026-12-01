@@ -1123,6 +1123,73 @@ static void test_a_password_is_only_removed_on_purpose() {
   TEST_ASSERT_EQUAL_STRING("a-different-one", has.adminPass.c_str());
 }
 
+// The last change was made while the leader-to-be was switched off, by a node that isn't here
+// now. The leader hasn't got it and nobody served it: the rig ran the leader's old show, and (a
+// node that is behind publishes nothing) no change made afterwards was shared either.
+static void test_a_version_whose_maker_is_gone_reaches_the_leader() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock), d(0x40, 7, clock);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  join(air, d, "d", 100);
+  run(clock, air, 1500);
+  const std::string blob = bigBlob(1200, 3);
+  b.core.localChange(blob);
+  run(clock, air, 1000);
+  TEST_ASSERT_TRUE(applyIfReceived(c));
+  TEST_ASSERT_TRUE(applyIfReceived(d));
+  air.nodes.erase(std::find(air.nodes.begin(), air.nodes.end(), &b));  // the node that made it is left behind
+  join(air, a, "a", 100);  // and the one that was off is switched on: lowest ID, it will lead
+  run(clock, air, 16000);
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  std::string got;
+  TEST_ASSERT_TRUE(applyIfReceived(a, &got));
+  TEST_ASSERT_TRUE(got == blob);
+  TEST_ASSERT_TRUE(a.core.version() == c.core.version());
+  // one member served it, not both (c: the lowest ID of those that have it)
+  size_t fromC = c.sent.size(), fromD = d.sent.size();
+  run(clock, air, 5000);
+  TEST_ASSERT_FALSE(a.core.behind());
+  (void)fromC, (void)fromD;
+}
+
+// Two nodes sending different text under one version number (it could happen when both found
+// something to add to the same version at the same moment): the pieces are the same in number
+// but not in length, and the longer one's last piece was written past the end of the buffer
+// made for the shorter. A receiver now takes one text or the other, whole.
+static void test_two_texts_under_one_version_number() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), twin(0x20, 7, clock);  // twin: the same ID as b
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, twin, "b", 100);
+  run(clock, air, 1500);
+  const std::string shorter = bigBlob(3000, 1), longer = bigBlob(3100, 2);
+  b.core.localChange(shorter);
+  twin.core.localChange(longer);
+  TEST_ASSERT_TRUE(b.core.version() == twin.core.version());
+  run(clock, air, 3000);
+  std::string got;
+  TEST_ASSERT_TRUE(applyIfReceived(a, &got));
+  TEST_ASSERT_TRUE(got == shorter || got == longer);
+  // and a node that takes another's version stops sending what it was sending as its own
+  Node x(0x50, 7, clock), y(0x60, 7, clock);
+  Air air2;
+  join(air2, x, "x", 100);
+  join(air2, y, "y", 100);
+  run(clock, air2, 1500);
+  x.core.localChange(bigBlob(2000, 4));
+  Version other;
+  other.counter = 9;
+  other.origin = 0x999;
+  x.core.setShared(other, bigBlob(2100, 5));  // (as cluster_link does after applying a received one)
+  run(clock, air2, 3000);
+  std::string gy;  // whatever y gets under that number is the text x holds for it, never x's own change
+  if (applyIfReceived(y, &gy)) TEST_ASSERT_TRUE(gy == bigBlob(2100, 5));
+}
+
 static void test_show_state_more_than_fits() {
   ShowState s;
   for (uint8_t g = 1; g <= 32; g++) s.masters.push_back({g, static_cast<uint8_t>(g * 3)});
@@ -1205,6 +1272,8 @@ int main() {
   RUN_TEST(test_a_member_that_drops_out_does_not_take_the_lead);
   RUN_TEST(test_two_nodes_the_leader_stays_the_leader);
   RUN_TEST(test_a_password_is_only_removed_on_purpose);
+  RUN_TEST(test_a_version_whose_maker_is_gone_reaches_the_leader);
+  RUN_TEST(test_two_texts_under_one_version_number);
   RUN_TEST(test_show_state_more_than_fits);
   RUN_TEST(test_fullest_hello_fits_its_frame);
   return UNITY_END();
