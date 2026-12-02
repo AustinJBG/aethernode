@@ -3,5 +3,5 @@
 #pragma once
 
 #define AETHER_FW_VERSION "0.28.0"
-#define AETHER_FW_STAGE "InDev"
+#define AETHER_FW_STAGE "Alpha"
 #define AETHER_FW_LABEL AETHER_FW_VERSION " " AETHER_FW_STAGE

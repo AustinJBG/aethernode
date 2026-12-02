@@ -2,9 +2,14 @@
   "releases": [
     {
       "version": "0.28.0",
-      "stage": "InDev",
+      "stage": "Alpha",
       "date": "2026-12-01",
       "entries": [
+        {
+          "type": "changed",
+          "title": "The first Alpha",
+          "detail": "Everything planned for the first Alpha is in: the Nodes list with Update all, clusters (shared settings and show, the leader runs playback, any input reaches every light, a new leader takes over), and the Aputure MC Pro's effects. A full review found and fixed what had to be fixed before Alpha, in nine batches (0.21.0 to this release)."
+        },
         {
           "type": "added",
           "title": "Stack readings",
