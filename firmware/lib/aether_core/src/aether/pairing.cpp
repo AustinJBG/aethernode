@@ -19,6 +19,9 @@ static void hex(const uint8_t *b, size_t n, char *out) {
 
 bool Pairing::startScan() {
   if (!scanner_.start()) return false;
+  // A new listen starts a new list: bulbs heard before and not pairing now are forgotten (their
+  // light IDs, if they were paired, are in the settings' list by now)
+  clear();
   scanStartMs_ = clock_.millis();
   nextWakeMs_ = scanStartMs_;
   return true;
@@ -64,6 +67,7 @@ void Pairing::onResult(const ScanResult &r, uint32_t now) {
 
   for (SeenBulb &b : bulbs_) {
     if (memcmp(b.deviceId, dev, 6) != 0) continue;
+    const bool back = b.gone;
     if (b.gone) {
       // Advertising again (e.g. power-cycled): start timing a new window
       b.gone = false;
@@ -78,6 +82,13 @@ void Pairing::onResult(const ScanResult &r, uint32_t now) {
     b.rssi = r.rssi;
     b.count++;
     if (b.pairing) b.lastHeardWhilePairingMs = now;
+    // Quiet, then advertising as unpaired again (power-cycled, nearer the node, say): pair it, as
+    // the same light if it had one. (Only after it went quiet: a bulb that kept advertising
+    // through its run isn't paired over and over.)
+    else if (back && autoPair_) {
+      const uint8_t id = b.lightId ? b.lightId : nextFreeId();
+      if (id) beginPair(b, id, now);
+    }
     return;
   }
 
@@ -103,6 +114,7 @@ void Pairing::beginPair(SeenBulb &b, uint8_t lightId, uint32_t now) {
   b.lightId = lightId;
   b.pairing = true;
   b.pairSent = false;
+  b.unsure = false;
   b.pairStartMs = now;
   b.pairUntilMs = now + tun_.pairDurationMs;
   b.nextSendMs = now;
@@ -186,10 +198,14 @@ void Pairing::tick() {
       if (std::find(paired_.begin(), paired_.end(), b.lightId) == paired_.end()) paired_.push_back(b.lightId);
       // "Still advertising" = identity heard in the last 2 s of the run
       const bool still = b.lastHeardWhilePairingMs != 0 && now - b.lastHeardWhilePairingMs < 2000;
+      b.unsure = still;
       char dev[13];
       hex(b.deviceId, 6, dev);
       log_.printf("PAIR end dev=%s light=%u sent=%lu still_advertising=%s. Power-cycle the bulb, then try 'on %u'\n",
                   dev, b.lightId, (unsigned long)b.provisionsSent, still ? "yes" : "no", b.lightId);
+      if (still)
+        log_.printf("WARN light %u may not have taken the key (it was still advertising): check it with Flash\n",
+                    b.lightId);
       continue;
     }
     // Keep the raw queue short so light commands and other bulbs still get airtime

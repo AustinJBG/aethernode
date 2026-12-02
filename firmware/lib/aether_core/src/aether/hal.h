@@ -56,6 +56,17 @@ class Scanner {
 };
 
 // Where console and test output goes (USB serial on the board).
+// A UDP socket the inputs are read from (T-07: the reads talked to the chip's sockets directly,
+// so nothing of them could be tested off the board)
+class UdpSocket {
+ public:
+  virtual ~UdpSocket() = default;
+  // The next waiting datagram into buf: its length, at most `size` (a longer one is cut to `size`),
+  // or 0 if none is waiting. fromIp gets the sender's address.
+  virtual int recv(uint8_t *buf, size_t size, uint8_t fromIp[4]) = 0;
+  virtual bool send(const uint8_t toIp[4], uint16_t port, const uint8_t *data, size_t n) = 0;
+};
+
 class LogSink {
  public:
   virtual ~LogSink() = default;

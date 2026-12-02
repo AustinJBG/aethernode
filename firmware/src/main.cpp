@@ -4,20 +4,25 @@
 // stays available for testing. Logic lives in lib/aether_core; this file wires up the hardware.
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WiFiUdp.h>
 #include <esp_mac.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/md.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include <cstring>
 #include <string>
 
+#include "board.h"
+#include "aether/access.h"
+#include "aether/battery_poll.h"
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
 #include "aether/config.h"
 #include "aether/console.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/net_policy.h"
 #include "aether/peers.h"
 #include "aether/playback.h"
 #include "aether/sacn.h"
@@ -26,13 +31,16 @@
 #include "aether/version.h"
 #include "aether_local_config.gen.h"  // generated from config/lights.local.json (git-ignored)
 #include "cluster_link.h"
+#include "aether/loop_stage.h"
 #include "diag.h"
 #include "esp32_advertiser.h"
 #include "esp32_scanner.h"
+#include "kept_show.h"
 #include "sidus_mesh.h"
+#include "udp_in.h"
 #include "net.h"
 #include "ota_guard.h"
-#include "ota_pull.h"
+#include "aether/ota_trial.h"
 #include "settings_store.h"
 #include "show_store.h"
 #include "web.h"
@@ -68,21 +76,31 @@ static Show g_show;
 static ShowStore g_showStore;
 static Playback g_playback(g_clock, g_node.merger(), g_node.patch(), g_show);
 static Net g_net;
+static bool g_bleUp = false;  // the Bluetooth advertiser started (setup)
 static Web g_web;
 static ButtonGesture g_button;
-static WiFiUDP g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
+static UdpIn g_sacnUdp, g_artUdp, g_oscUdp, g_peerUdp;
 static bool g_peerOpen = false;  // heartbeats from the other nodes
 static peers::Table g_peers;
 static bool g_sacnOpen = false, g_artOpen = false, g_oscOpen = false;  // reading a closed socket floods the log
 static uint32_t g_netGen = 0;
-static std::string g_ntpApplied;  // tz + server the clock was last started with
+// The time zone and server the clock was last started with, compared in place: building
+// tz + "|" + ntp every pass was two heap blocks a loop on a fragmented heap (O-16)
+static std::string g_ntpTz, g_ntpServer;
+static bool g_ntpStale = true;  // a new network: start NTP again
 static uint32_t g_configVersion = 1;
+static uint32_t g_showVersion = 1;  // see WebContext::showVersion
 
 static bool g_pairingMode = false;
 static uint32_t g_pairingUntil = 0;
+static uint32_t g_locateUntil = 0;  // Locate: the status LED on solid until then (0 = off)
 static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
 
 static std::string g_line;
+// Adopted over ESP-NOW: the settings to store, then restart onto the network
+static NodeConfig g_adoptedCfg;
+static bool g_adoptedJoin = false;
+static uint32_t g_adoptedAt = 0;
 static uint32_t g_lastAsyncErrors = 0;
 
 // ---- settings -------------------------------------------------------------------------------
@@ -90,10 +108,11 @@ static uint32_t g_lastAsyncErrors = 0;
 static void configChanged() {
   std::vector<SidusLight> aputure;
   for (const FixtureConfig &f : g_cfg.fixtures)
-    if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb});
+    if (f.aputure) aputure.push_back(SidusLight{f.lightId, f.meshAddr, f.kelvin, f.whiteRgb, f.sidusRgb});
   g_sidus.configure(aputure);
   sidus_mesh::setKeys(g_cfg);
   cluster_link::reconfigure();  // name, priority, cluster fields
+  g_net.settingsChanged();      // the cluster's access-point password
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
   g_pairing.tunables().group = g_cfg.pairGroup;
@@ -106,6 +125,12 @@ static void configChanged() {
   g_driver.tunables().advIntervalMax = 0x20;
   g_driver.tunables().refresh1Ms = 120;
   g_driver.tunables().refresh2Ms = 1000;
+  // Idle, every value again now and then: a light switched off and on mid-look comes back to it
+  // (A-107, O-19)
+  g_driver.tunables().keepAliveMs = 12000;
+  // A cue across many bulbs: short first sends while 4 or more wait, refresh1 repairs a miss (O-10)
+  g_driver.tunables().busyDurMs = 20;
+  g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
                             RgbWhite{f.rgbWhite[0], f.rgbWhite[1], f.rgbWhite[2]});
@@ -118,21 +143,36 @@ static void configChanged() {
 
 // Starts or restarts NTP when the network is up and the server or time zone changed
 static void clockLoop(uint32_t now) {
-  if (g_netGen && g_ntpApplied != g_cfg.tz + "|" + g_cfg.ntp) {
-    g_ntpApplied = g_cfg.tz + "|" + g_cfg.ntp;
+  if (g_netGen && (g_ntpStale || g_ntpTz != g_cfg.tz || g_ntpServer != g_cfg.ntp)) {
+    g_ntpStale = false;
+    g_ntpTz = g_cfg.tz;
+    g_ntpServer = g_cfg.ntp;
     configTzTime(g_cfg.tz.c_str(), g_cfg.ntp.c_str());
   }
   static uint32_t at = 0;
   if (now - at < 1000) return;
   at = now;
-  const time_t t = time(nullptr);
-  if (t < 1700000000) return;  // not set yet
+  time_t t = time(nullptr);
+  if (t < 1700000000) {
+    // Not set yet. In a cluster, a member that has a clock lends it (A-76: on a show network with
+    // no internet, or a leader taking over before NTP answered, the schedule never ran). The page
+    // can set it too (POST /api/time).
+    const uint32_t c = g_peers.clusterClock(now);
+    if (!c) return;
+    struct timeval tv = {static_cast<time_t>(c), 0};
+    settimeofday(&tv, nullptr);
+    g_log.printf("Clock set from the cluster\n");
+    t = static_cast<time_t>(c);
+  }
   struct tm lt;
   localtime_r(&t, &lt);
   // In a cluster the leader runs the schedule (the others would run it again)
   const char *role = cluster_link::role();
-  if (role[0] && strcmp(role, "leader") != 0) return;
-  const int ran = g_playback.runSchedule(lt.tm_year * 366 + lt.tm_yday, lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
+  if (role[0] && strcmp(role, "leader") != 0) {
+    g_playback.scheduleSeen(scheduleDay(lt.tm_year, lt.tm_yday), lt.tm_hour * 60 + lt.tm_min);  // (T-10)
+    return;
+  }
+  const int ran = g_playback.runSchedule(scheduleDay(lt.tm_year, lt.tm_yday), lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
   if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
 
@@ -149,10 +189,16 @@ static void loadSettings() {
     g_cfg = NodeConfig();
     g_cfg.name = name;
     if (corrupt) {
+      // Defaults for this run only. The stored settings stay as they are until someone chooses
+      // new ones (SettingsStore::acceptLoss): another firmware version may well read them.
       g_cfg.forceAp = true;
-      g_log.write("WARN stored settings are unreadable: starting with defaults and the access point\n");
+      // (its own access-point password for this run, printed below: with no admin password the
+      // access point unlocks everything, and the default one is the word every old node shared)
+      g_cfg.apPass = access::randomApPass(hwRandom);
+      g_log.write("WARN stored settings are unreadable: running on defaults with the access point, and keeping them\n");
     } else {
       save = true;
+      g_cfg.apPass = access::randomApPass(hwRandom);  // this board's own, not the same word on every node
       static const uint8_t ids[] = AETHER_LIGHT_IDS;
       for (uint8_t id : ids)
         if (id) addLight(g_cfg, id);
@@ -174,7 +220,7 @@ static void loadSettings() {
     g_cfg.apiToken = t;
     save = true;
   }
-  if (save) g_store.saveNow(g_cfg);
+  if (save && !corrupt) g_store.saveNow(g_cfg);
 }
 
 // The console's 'key' and 'newkey' set the driver's key: keep the stored settings in step
@@ -199,6 +245,9 @@ static void syncPairedLights() {
       for (FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id) {
           if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
+          // In a cluster, this node sends to it: it was in reach to pair (A-66: it was left to the
+          // leader, wherever that was)
+          if (!g_cfg.clusterName.empty() && !f.sentBy) f.sentBy = cluster_link::selfId();
           g_log.printf("LIGHT %u added at DMX %u-%u, universe %u\n", id,
                        f.address, f.address + footprint(f.personality) - 1, g_cfg.universe);
         }
@@ -210,27 +259,95 @@ static void syncPairedLights() {
   if (changed) configChanged();
 }
 
-// ---- pairing mode (BOOT press or setup page) ------------------------------------------------
+// ---- the radio --------------------------------------------------------------------------------
 
-static void setPairingMode(bool on) {
-  if (on && !g_driver.hasMeshKey()) {
-    g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
-    return;
-  }
-  g_pairingMode = on;
-  g_pairing.setAutoPair(on);
-  if (on) {
-    g_pairing.startScan();
-    g_pairingUntil = millis() + kPairingModeMs;
-    g_log.write("PAIRING MODE on for 5 minutes: power on the new bulbs\n");
-  } else {
-    g_pairing.stopScan();
-    g_log.write("PAIRING MODE off\n");
+// A-108: a controller that has stopped answering refuses every advertisement, each after its
+// timeouts; the driver backs off, and after diag::kRadioStuckMs of nothing but timeouts the node
+// restarts (nothing else brings it back). Not while an upload holds the radio (paused).
+static uint32_t g_radioRefusedSince = 0;
+static void radioWatch(uint32_t now) {
+  const bool refusing = g_bleUp && g_driver.failingForMs() > 0 && !Esp32Advertiser::paused &&
+                        (Esp32Advertiser::lastError & 0xFFFF) >= 0x100;
+  if (!refusing) {
+    g_radioRefusedSince = 0;
+  } else if (!g_radioRefusedSince) {
+    g_radioRefusedSince = now ? now : 1;
+    g_log.printf("WARN Bluetooth refuses to advertise (error %08lx): the node restarts if it goes on\n",
+                 (unsigned long)Esp32Advertiser::lastError);
+  } else if (now - g_radioRefusedSince >= diag::kRadioStuckMs) {
+    if (g_store.dirty()) g_store.saveNow(g_cfg);
+    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
+    diag::radioStuck((now - g_radioRefusedSince) / 1000, Esp32Advertiser::lastError);
   }
 }
 
+// A-81: an Aputure job's scan replaces the bulbs' and ends it, so pairing mode heard nothing more.
+// Runs in the Sidus task as it gives the radio back (hci::command is locked).
+static void sidusAirBack() {
+  if (g_scanner.scanning()) g_scanner.start();
+}
+
+static void startSidus() {
+  sidus_mesh::onAirBack(sidusAirBack);
+  sidus_mesh::begin(g_adv);
+}
+
+// Bluetooth that didn't start at boot is tried again every 5 s for a minute (it was only logged,
+// and no light got anything until someone restarted the node)
+static void bluetoothRetry(uint32_t now) {
+  static uint32_t lastTry = 0;
+  static uint8_t tries = 0;
+  if (g_bleUp || tries >= 12 || now - lastTry < 5000) return;
+  lastTry = now;
+  tries++;
+  if (!g_driver.begin()) {
+    g_log.printf("Bluetooth: still not started (try %u of 12)\n", tries);
+    return;
+  }
+  g_bleUp = true;
+  startSidus();
+  configChanged();  // the Aputure keys and lights, now there's a radio for them
+  g_log.write("Bluetooth: started on a later try\n");
+}
+
+// ---- pairing mode (BOOT press or setup page) ------------------------------------------------
+
+// Returns why it couldn't start, or nullptr
+static const char *setPairingMode(bool on) {
+  if (on && !g_driver.hasMeshKey()) {
+    g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
+    return "no mesh key on this node yet";
+  }
+  if (on && sidus_mesh::busy()) {  // A-81: its job has the radio's scan, and ending would stop ours
+    g_log.write("ERR pairing mode: an Aputure job has the radio, try again in a moment\n");
+    return "an Aputure light is being paired or read: try again in a moment";
+  }
+  if (on) {
+    // A-149: a scan the radio refused used to show pairing mode for 5 minutes, hearing nothing
+    if (!g_pairing.startScan() && !g_pairing.startScan()) {
+      g_log.printf("ERR pairing mode: the radio wouldn't listen (scan status %d)\n", g_scanner.startStatus());
+      g_pairingMode = false;
+      g_pairing.setAutoPair(false);
+      return "the radio wouldn't start listening for bulbs";
+    }
+    g_pairingMode = true;
+    g_pairing.setAutoPair(true);
+    g_pairingUntil = millis() + kPairingModeMs;
+    g_log.write("PAIRING MODE on for 5 minutes: power on the new bulbs\n");
+  } else {
+    g_pairingMode = false;
+    g_pairing.setAutoPair(false);
+    g_pairing.stopScan();
+    g_log.write("PAIRING MODE off\n");
+  }
+  return nullptr;
+}
+
 static uint32_t pairingSecondsLeft() {
-  return g_pairingMode ? (g_pairingUntil - millis()) / 1000 : 0;
+  // (read in the pass where the 5 minutes ran out, the difference used to wrap to 4,294,967 s)
+  if (!g_pairingMode) return 0;
+  const int32_t left = static_cast<int32_t>(g_pairingUntil - millis());
+  return left > 0 ? static_cast<uint32_t>(left + 999) / 1000 : 0;
 }
 
 // ---- network --------------------------------------------------------------------------------
@@ -274,23 +391,11 @@ static void printNet() {
   g_log.printf(" universe=%u lights=%u\n", g_cfg.universe, (unsigned)g_cfg.fixtures.size());
 }
 
-static void pollUdp(WiFiUDP &u, uint16_t port) {
+// sACN's longest packet is 638 bytes and Art-Net's 530: one that fills the buffer was longer
+static void pollUdp(UdpIn &u, uint16_t port) {
   static uint8_t buf[700];
   static uint8_t reply[artnet::kPollReplySize];
-  for (int i = 0; i < 16; i++) {
-    const int n = u.parsePacket();
-    if (n <= 0) return;
-    const int len = u.read(buf, sizeof(buf));
-    if (len <= 0) continue;
-    const IPAddress from = u.remoteIP();
-    const uint8_t src[4] = {from[0], from[1], from[2], from[3]};
-    const size_t r = g_node.onUdp(port, buf, static_cast<size_t>(len), src, reply, sizeof(reply));
-    if (r) {
-      u.beginPacket(from, artnet::kPort);
-      u.write(reply, r);
-      u.endPacket();
-    }
-  }
+  g_node.pollUdp(u, port, buf, sizeof(buf), reply, sizeof(reply));
 }
 
 // ---- status LED -----------------------------------------------------------------------------
@@ -299,6 +404,7 @@ static void pollUdp(WiFiUDP &u, uint16_t port) {
 //   steady 2 Hz blink       pairing mode             fast flicker             sending pairing packets
 //   quick flash             a command went to a light
 //   held BOOT: on after 3 s (release = access point), fast flicker at 10 s (network reset)
+//   on solid, no flicker      Locate (from the page)
 
 static void updateLed() {
   static uint32_t lastSends = 0, flashUntil = 0;
@@ -306,7 +412,7 @@ static void updateLed() {
   const uint32_t sends = g_driver.status().sends;
   if (sends != lastSends) {
     lastSends = sends;
-    flashUntil = now + 40;
+    flashUntil = now + 40;  // (compared as a difference: A-134, it stuck inverted at the wrap)
   }
   bool provisioning = false;
   for (const SeenBulb &b : g_pairing.bulbs()) provisioning = provisioning || b.pairing;
@@ -316,6 +422,7 @@ static void updateLed() {
   bool flashable = true;
   if (held >= ButtonGesture::kResetHoldMs) on = (now / 50) % 2, flashable = false;
   else if (held >= ButtonGesture::kApHoldMs) on = true, flashable = false;
+  else if (g_locateUntil && static_cast<int32_t>(g_locateUntil - now) > 0) on = true, flashable = false;
   else if (provisioning) on = (now / 62) % 2, flashable = false;
   else if (g_pairing.scanning()) on = (now / 250) % 2;
   else if (g_node.receiving()) on = true;
@@ -324,11 +431,15 @@ static void updateLed() {
     const uint32_t t = now % 2000;
     on = t < 60 || (t >= 200 && t < 260);
   } else on = (now % 2000) < 60;
-  if (flashable && now < flashUntil) on = !on;
+  if (flashable && static_cast<int32_t>(flashUntil - now) > 0) on = !on;
   if (AETHER_STATUS_LED >= 0) digitalWrite(AETHER_STATUS_LED, on ? HIGH : LOW);
 }
 
 // ---- console extras (node-level commands the core console doesn't know) --------------------
+
+// Why this node has to move to another Sidus address at the next check (the cluster says ours is
+// another member's, or it was asked for on the console), or null
+static const char *g_sidusMoveWhy = nullptr;
 
 static bool nodeCommand(const std::string &line) {
   if (line == "net") return printNet(), true;
@@ -342,9 +453,16 @@ static bool nodeCommand(const std::string &line) {
   if (line == "cue go") return g_log.write(g_playback.cueGo() ? "OK\n" : "ERR no next cue\n"), true;
   if (line == "cue back") return g_log.write(g_playback.cueBack() ? "OK\n" : "ERR no previous cue\n"), true;
   if (line == "release") {
+    g_node.effects().stopAll();  // (as the page's Clear all)
     g_playback.release();
     g_node.releaseParks();
     g_log.write("OK released to the network\n");
+    return true;
+  }
+  if (line == "aputure newaddr") {  // a test: do the Aputure lights follow this node to a new address?
+    if (!g_cfg.hasSidusKeys) return g_log.write("ERR no Aputure light has been paired\n"), true;
+    g_sidusMoveWhy = "asked for on the console";
+    g_log.write("OK moving within a second\n");
     return true;
   }
   if (line == "config") {
@@ -360,6 +478,7 @@ static bool nodeCommand(const std::string &line) {
     std::string err;
     if (!validateConfig(next, err)) return g_log.printf("ERR %s\n", err.c_str()), true;
     g_cfg = next;
+    g_store.acceptLoss();
     g_store.saveNow(g_cfg);
     g_log.write("OK Wi-Fi saved, restarting\n");
     delay(300);
@@ -372,6 +491,29 @@ static bool nodeCommand(const std::string &line) {
 
 // ---- Aputure lights ----------------------------------------------------------------------------
 
+// Moves this node to a Sidus address nothing has sent from, where the sequence count starts again
+// (see sidus.h sidusSeqSpent and sidus_mesh::addressSpent). The old one is never taken again.
+static void takeFreshSidusAddr(const char *why) {
+  std::vector<uint16_t> inUse;
+  if (!g_cfg.clusterName.empty())
+    for (const cluster::Member &m : cluster_link::core().members()) inUse.push_back(m.sidusAddr);
+  sidus_mesh::sentFrom(inUse);  // and whatever this board has sent from before, whatever the settings say
+  const uint16_t a = freshSidusAddr(g_cfg, inUse);
+  static bool said = false;
+  if (!a) {
+    if (!said) g_log.printf("WARN no Sidus address is left for this node (%s): Aputure lights may ignore it\n", why);
+    said = true;
+    return;
+  }
+  g_log.printf("Aputure: this node now sends from Sidus address %u (was %u): %s\n", a, g_cfg.sidusAddr, why);
+  useSidusAddr(g_cfg, g_cfg.sidusAddr);
+  g_cfg.sidusAddr = a;
+  useSidusAddr(g_cfg, a);
+  sidus_mesh::startAddress(g_cfg, true);
+  configChanged();
+  g_store.saveNow(g_cfg);
+}
+
 // Starts pairing the next Aputure light; returns what's wrong, or "" once it's started
 static std::string startAputurePairing() {
   if (!freeLightId(g_cfg) || !nextFreeAddress(g_cfg)) return "no room for another light";
@@ -380,6 +522,7 @@ static std::string startAputurePairing() {
     esp_fill_random(g_cfg.sidusAppKey, 16);
     g_cfg.sidusIv = 0;
     g_cfg.hasSidusKeys = true;
+    sidus_mesh::startAddress(g_cfg, false);  // keys made here: this address and its count are this node's
     configChanged();
     g_store.saveNow(g_cfg);
   }
@@ -395,6 +538,9 @@ static void aputurePaired() {
   if (!sidus_mesh::takePaired(p)) return;
   const uint8_t id = addAputureLight(g_cfg, p.addr, p.elements, p.devKey, p.uuid);
   if (!id) return g_log.write("WARN an Aputure light paired but there was no room to add it\n");
+  if (!g_cfg.clusterName.empty())  // in a cluster, this node sends to it: it was in reach to pair (A-66)
+    for (FixtureConfig &f : g_cfg.fixtures)
+      if (f.lightId == id) f.sentBy = cluster_link::selfId();
   g_log.printf("Aputure light paired as light %u (mesh %04x)\n", id, p.addr);
   configChanged();
   g_store.saveNow(g_cfg);
@@ -410,6 +556,7 @@ static bool importTestLight() {
     memcpy(g_cfg.sidusAppKey, ak, 16);
     g_cfg.sidusIv = 0;
     g_cfg.hasSidusKeys = true;
+    sidus_mesh::startAddress(g_cfg, false);  // this board's own, from its test build
   }
   bool added = false;
   if (!memcmp(g_cfg.sidusNetKey, nk, 16) && !memcmp(g_cfg.sidusAppKey, ak, 16)) {
@@ -423,11 +570,9 @@ static bool importTestLight() {
 
 // ---- other nodes --------------------------------------------------------------------------------
 
-#ifdef AETHER_ETH
-static const char *const kBoard = "wt32-eth01";
-#else
-static const char *const kBoard = "esp32dev";
-#endif
+static const char *const kBoard = AETHER_BOARD_NAME;
+// The board this image is for, in the image where an upload can find it (aether/board_marker.h)
+extern "C" const char kAetherBoardMarker[] = "AETHER-BOARD:" AETHER_BOARD_NAME ";";
 
 static peers::Info selfInfo() {
   peers::Info i;
@@ -442,7 +587,7 @@ static peers::Info selfInfo() {
   i.board = kBoard;
   i.mode = g_net.modeName();
   i.rssi = g_net.mode() == Net::Mode::Wifi ? g_net.rssi() : 0;
-  i.uptimeS = millis() / 1000;
+  i.uptimeS = diag::uptimeS();
   i.lights = static_cast<uint16_t>(g_cfg.fixtures.size());
   i.trial = ota_guard::onTrial();
   i.cluster = g_cfg.clusterName;
@@ -450,7 +595,25 @@ static peers::Info selfInfo() {
   i.heapMinKB = static_cast<uint16_t>(ESP.getMinFreeHeap() / 1024);
   i.restart = diag::restart();
   i.crashes = static_cast<uint16_t>(diag::crashCount());
+  const time_t now = time(nullptr);
+  if (now >= static_cast<time_t>(peers::kClockValidS)) i.clockS = static_cast<uint32_t>(now);
   return i;
+}
+
+// A heartbeat's signature in a cluster (peers.h): HMAC-SHA256 with the cluster key, the first 8 bytes
+static void heartbeatMac(const char *text, size_t n, uint8_t out[8]) {
+  static const char kDomain[] = "aethernode heartbeat\n";  // (the key also seals the cluster link: kept apart)
+  uint8_t full[32] = {0};
+  mbedtls_md_context_t c;
+  mbedtls_md_init(&c);
+  if (mbedtls_md_setup(&c, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1) == 0 &&
+      mbedtls_md_hmac_starts(&c, g_cfg.clusterKey, sizeof(g_cfg.clusterKey)) == 0) {
+    mbedtls_md_hmac_update(&c, reinterpret_cast<const uint8_t *>(kDomain), sizeof(kDomain) - 1);
+    mbedtls_md_hmac_update(&c, reinterpret_cast<const uint8_t *>(text), n);
+    mbedtls_md_hmac_finish(&c, full);
+  }
+  mbedtls_md_free(&c);
+  memcpy(out, full, 8);
 }
 
 // Says we're here every few seconds, and listens for the others
@@ -461,34 +624,40 @@ static void peersLoop(uint32_t now) {
   if (selfId.empty()) selfId = selfInfo().id;
   if (now - lastBeat >= peers::kIntervalMs || !lastBeat) {
     lastBeat = now ? now : 1;
-    const std::string hb = peers::heartbeat(selfInfo());
-    if (g_peerUdp.beginPacket(IPAddress(255, 255, 255, 255), peers::kPort)) {
-      g_peerUdp.write(reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
-      g_peerUdp.endPacket();
-    }
+    g_peers.setCluster(g_cfg.clusterName, heartbeatMac);
+    const std::string hb = peers::heartbeat(selfInfo(), g_cfg.clusterName.empty() ? peers::Mac() : peers::Mac(heartbeatMac));
+    // The heartbeat is also the check that the node can still send: if none has gone out for a
+    // minute while it's on the Wi-Fi or the cable, it can't recover by itself (see diag::netStuck)
+    static net_policy::SendWatch watch;
+    const bool sent = g_peerUdp.send(IPAddress(255, 255, 255, 255), peers::kPort, reinterpret_cast<const uint8_t *>(hb.data()), hb.size());
+    const bool linkUp = (g_net.mode() == Net::Mode::Wifi && WiFi.status() == WL_CONNECTED) ||
+                        (g_net.mode() == Net::Mode::Ethernet && g_net.ethUp());
+    if (const uint32_t ms = watch.beat(now, sent, linkUp)) diag::netStuck(ms / 1000);
     g_peers.expire(now);
   }
   static char buf[513];
   for (int k = 0; k < 4; k++) {
-    const int n = g_peerUdp.parsePacket();
-    if (n <= 0) break;
-    const int len = g_peerUdp.read(buf, sizeof(buf) - 1);
-    if (len > 0) g_peers.onPacket(buf, static_cast<size_t>(len), g_peerUdp.remoteIP().toString().c_str(), now, selfId);
+    IPAddress from;
+    const int len = g_peerUdp.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf) - 1, from);
+    if (len <= 0) break;
+    g_peers.onPacket(buf, static_cast<size_t>(len), from.toString().c_str(), now, selfId);
   }
 }
 
 void setup() {
   Serial.begin(115200);
+  ota_guard::onBoot();  // first: after a failed update, back to the previous firmware (before anything that could crash)
   diag::begin();        // why it restarted; after a crash, what happened
-  ota_guard::onBoot();  // after a failed update: back to the previous firmware
   if (AETHER_STATUS_LED >= 0) pinMode(AETHER_STATUS_LED, OUTPUT);
   if (AETHER_BUTTON_PIN >= 0) pinMode(AETHER_BUTTON_PIN, INPUT_PULLUP);
   delay(200);
-  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), (int)esp_reset_reason());
+  g_log.printf("\nAetherNode %s, restarted: %s (reset reason %d)\n", AETHER_FW_LABEL, diag::restart(), diag::resetCode());
+  g_log.printf("Built for %s\n", kAetherBoardMarker + 13);  // (and so the marker stays in the image)
   if (diag::crashed()) g_log.printf("WARN %s\n", diag::lastCrash().c_str());
 
   const bool ok = g_driver.begin();
-  if (ok) sidus_mesh::begin(g_adv);
+  g_bleUp = ok;
+  if (ok) startSidus();
   g_log.printf("BLE advertiser: %s, free memory %u KB\n", ok ? "up" : "FAILED", (unsigned)(ESP.getFreeHeap() / 1024));
 
   loadSettings();
@@ -498,6 +667,11 @@ void setup() {
                  (unsigned long)(wifi_trial::kTryMs / 1000));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
   g_log.printf("Mesh key: %s\n", g_cfg.hasMeshKey ? "set" : "MISSING (type 'newkey' to make one)");
+  if (!g_cfg.clusterName.empty())  // a member's access point is the cluster's, with the cluster's password
+    g_log.printf("Access point: %s, password: %s\n", Net::clusterApSsid(g_cfg).c_str(), Net::clusterApPass(g_cfg).c_str());
+  else
+    g_log.printf("Access point password: %s%s\n", g_cfg.apPass.c_str(),
+                 g_cfg.apPass == access::kOldDefaultApPass ? " (the old shared default: change it on the Setup page)" : "");
   const bool imported = ok && importTestLight();
   configChanged();
   g_store.markClean();  // loading isn't a change
@@ -508,7 +682,18 @@ void setup() {
   if (!g_showStore.begin()) g_log.write("WARN show storage didn't mount: scenes won't be saved\n");
   if (g_showStore.load(g_show))
     g_log.printf("Show: %u scenes, %u cues\n", (unsigned)g_show.scenes.size(), (unsigned)cueCount(g_show));
-  if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
+  else if (g_showStore.unreadable())
+    g_log.printf("WARN the stored show is unreadable (%s): it's kept where it is and this node starts with an empty one\n",
+                 g_showStore.loadError().c_str());
+  // After a crash, a watchdog or a software restart a stand-alone node carries on with the show it
+  // had (A-77); the power-up scene is for a power cut
+  uint8_t keptMaster = 255;
+  bool keptBlackout = false;
+  const size_t kept = kept_show::restore(g_playback, g_node, g_cfg, keptMaster, keptBlackout);
+  if (kept)
+    g_log.printf("Restarted (%s): carrying on with the show it had (%u lights%s)\n", diag::restart(), (unsigned)kept,
+                 keptBlackout ? ", blackout" : "");
+  else if (g_show.powerUpScene && g_playback.goScene(g_show.powerUpScene))
     g_log.printf("Power-up scene %u\n", g_show.powerUpScene);
 
   g_net.begin(g_cfg);
@@ -516,29 +701,59 @@ void setup() {
   ctx.cfg = &g_cfg;
   ctx.store = &g_store;
   ctx.node = &g_node;
+  g_playback.onFire = [](uint8_t id) { g_node.fire(id); };
+  g_playback.onWake = [](uint8_t id) { g_node.wake(id); };
+  g_playback.onReleaseAll = [] {  // the schedule's Clear all, as the page's
+    g_node.effects().stopAll();
+    g_node.releaseParks();
+  };
   ctx.drv = &g_driver;
+  ctx.bluetoothUp = &g_bleUp;  // (read live: a later try can start it)
+  ctx.sidus = &g_sidus;
   ctx.pairing = &g_pairing;
   ctx.net = &g_net;
   ctx.playback = &g_playback;
   ctx.show = &g_show;
   ctx.showStore = &g_showStore;
   ctx.configVersion = &g_configVersion;
+  g_showVersion = esp_random() | 1;
+  ctx.showVersion = &g_showVersion;
   ctx.setPairingMode = setPairingMode;
   ctx.pairingMode = [] { return g_pairingMode; };
   ctx.pairingSecondsLeft = pairingSecondsLeft;
+  ctx.updating = [](bool on) {
+    // Writing flash: no Bluetooth (bulbs, Sidus) and no cluster frames to handle meanwhile, and
+    // the cluster told first so it says "updating" instead of "out of reach"
+    if (on) g_adv.stop();
+    Esp32Advertiser::paused = on;
+    cluster_link::updating(on);
+    // Nothing reads the inputs meanwhile, and what arrives piles up in memory until it runs out
+    // (the node froze partway through updates): closed now, opened again if the update fails
+    if (on) {
+      g_sacnUdp.stop(), g_artUdp.stop(), g_oscUdp.stop(), g_peerUdp.stop();
+      g_sacnOpen = g_artOpen = g_oscOpen = g_peerOpen = false;
+    } else {
+      restartUdp();
+    }
+  };
+  ctx.locate = [](uint32_t ms) {
+    g_locateUntil = ms ? (millis() + ms) | 1 : 0;
+    g_log.printf(ms ? "Locate: status LED on for %u s\n" : "Locate: off\n", (unsigned)(ms / 1000));
+  };
+  ctx.locateSecondsLeft = []() -> uint32_t {
+    if (!g_locateUntil) return 0;
+    const int32_t left = static_cast<int32_t>(g_locateUntil - millis());
+    if (left <= 0) return g_locateUntil = 0, 0u;
+    return static_cast<uint32_t>(left + 999) / 1000;
+  };
   ctx.configChanged = configChanged;
   ctx.startAputurePairing = startAputurePairing;
   ctx.peers = &g_peers;
   ctx.selfInfo = selfInfo;
   g_web.begin(ctx);
-  ota_pull::Hooks oh;
-  oh.cfg = &g_cfg;
-  oh.online = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
-  oh.saveAll = [] {
-    if (g_store.dirty()) g_store.saveNow(g_cfg);
-    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
-  };
-  ota_pull::begin(oh);
+  if (kept) g_web.setMaster(keptMaster, keptBlackout);
+  // (updates: the page reads the feed and uploads the file, web/ota.js. The node's own HTTPS
+  // download went in 0.26.0, O-04: it took about 13% of the flash and 40 KB of memory to run)
 
   // The cluster link (after the Wi-Fi is started: it runs on the same radio)
   cluster_link::Hooks ch;
@@ -546,16 +761,24 @@ void setup() {
   ch.show = &g_show;
   ch.clock = &g_clock;
   ch.log = &g_log;
-  ch.applied = [](bool inputs) {
-    configChanged();
-    g_store.saveNow(g_cfg);
-    g_showStore.saveNow(g_show);
+  // Only the half that changed, and saved with the stores' own batching (O-06): every version
+  // used to rebuild the settings and write both files at once, inside the loop, on every node
+  ch.applied = [](bool settings, bool show, bool inputs) {
+    if (settings) {
+      configChanged();
+      g_store.markDirty(millis());
+    }
+    if (show) {
+      g_showStore.acceptLoss();  // the cluster's show replaces one this firmware couldn't read
+      g_showStore.markDirty(millis());
+      if (!++g_showVersion) g_showVersion = 1;  // the cluster's show replaced ours: open pages reload it
+    }
     if (inputs) restartUdp();
   };
-  ch.sidusMoved = [] {
-    configChanged();
-    g_store.saveNow(g_cfg);
-  };
+  ch.saveSettings = [] { g_store.markDirty(millis()); };
+  ch.dataSaved = [] { return !g_store.dirty() && !g_showStore.dirty(); };
+  ch.changes = [] { return g_store.changes() + g_showStore.changes(); };
+  ch.sidusMoved = [] { g_sidusMoveWhy = "another member of the cluster uses the old one"; };
   ch.node = &g_node;
   ch.playback = &g_playback;
   ch.ip = [] {
@@ -565,7 +788,71 @@ void setup() {
   };
   ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
   ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
+  ch.onNetwork = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
+  ch.apClients = [] { return g_net.apOn() ? static_cast<int>(WiFi.softAPgetStationNum()) : 0; };
+  ch.adopted = [](const adopt::Creds &c) {
+    // Checked here, stored by the loop (not from inside the cluster link)
+    NodeConfig next = g_cfg;
+    std::string err;
+    if (!c.cluster.empty()) {
+      next.clusterName = c.cluster;
+      memcpy(next.clusterKey, c.key, 16);
+      next.clusterChannel = c.channel ? c.channel : 1;
+    }
+    if (!c.ssid.empty() && !wifi_trial::start(next, c.ssid, c.pass, err)) {
+      g_log.printf("WARN adopt: %s\n", err.c_str());
+      return false;
+    }
+    if (!validateConfig(next, err)) {
+      g_log.printf("WARN adopt: %s\n", err.c_str());
+      return false;
+    }
+    g_adoptedCfg = next;
+    g_adoptedJoin = !c.cluster.empty();
+    g_adoptedAt = millis() ? millis() : 1;
+    return true;
+  };
+  ch.board = kBoard;
+  ch.firmware = AETHER_FW_LABEL;
+  ch.health = [](bool batteries) {
+    cluster::Health h;
+    const Net::Mode m = g_net.mode();
+    h.link = m == Net::Mode::Wifi       ? cluster::Link::Wifi
+             : m == Net::Mode::Ethernet ? cluster::Link::Ethernet
+             : g_net.apOn()             ? cluster::Link::AccessPoint
+                                        : cluster::Link::None;
+    h.wifiRssi = static_cast<int8_t>(m == Net::Mode::Wifi ? g_net.rssi() : 0);
+    h.heapKB = static_cast<uint16_t>(ESP.getFreeHeap() / 1024);
+    h.resetReason = static_cast<uint8_t>(diag::resetCode());
+    h.crashes = static_cast<uint16_t>(diag::crashCount());
+    // The battery lights this node reads, while their reading is fresh, with its age (A-125: the
+    // ninth on never reached the others, and an old reading could win over a newer one)
+    for (const FixtureConfig &f : g_cfg.fixtures) {
+      if (!batteries) break;
+      sidus::Battery b;
+      uint32_t age = 0;
+      if (!f.aputure || !sidus_mesh::battery(f.meshAddr, b, age) || age > sidus_mesh::kBatteryFreshMs) continue;
+      if (h.batteries.size() >= cluster::kMaxBatteryFrame) break;
+      cluster::LightBattery l;
+      l.light = f.lightId, l.pct = b.pct, l.cable = b.cable(), l.minutes = b.minutes;
+      l.ageS = static_cast<uint16_t>(age / 1000);
+      h.batteries.push_back(l);
+    }
+    return h;
+  };
+  ch.wifiAgeS = [](const std::string &name) {
+    for (const peers::Info &n : g_peers.nodes())
+      if (n.name == name) return static_cast<int>((millis() - n.lastSeenMs) / 1000);
+    return -1;
+  };
   cluster_link::begin(ch);
+  // An empty show that only exists because ours couldn't be read must not be published as the
+  // newest version (every member would take it): this node holds "the oldest there is" instead,
+  // so the cluster's show comes back to it.
+  if ((g_showStore.unreadable() || g_showStore.lost()) && !g_cfg.clusterName.empty()) {
+    if (g_showStore.lost()) g_log.write("WARN the show storage had to be formatted: taking the show from the cluster\n");
+    cluster_link::joined();
+  }
   if (!g_cfg.clusterName.empty()) g_log.printf("Cluster %s, channel %u\n", g_cfg.clusterName.c_str(), g_cfg.clusterChannel);
 
   g_log.printf("Name %s, universe %u, %u lights. Setup page: http://%s.local (own access point: http://192.168.4.1)\n",
@@ -575,9 +862,26 @@ void setup() {
   g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off', 'go <scene>', 'cue go/back', 'release' too).\n> ");
 }
 
+// Battery lights (Aputure): which to ask and when is aether/battery_poll.h (T-24, tested). The
+// ask gives the radio back as soon as there is something to send (A-78).
+static BatteryPoll g_batteryPoll;
+static void batteryLoop(uint32_t now) {
+  const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir() && !g_pairing.scanning();
+  const bool ready = sidus_mesh::keysLoaded() && !sidus_mesh::busy();
+  const std::vector<FixtureConfig> &fx = g_cfg.fixtures;
+  const int i = g_batteryPoll.pick(now, quiet, ready, fx.size(), [&](size_t k, uint8_t &misses) {
+    const FixtureConfig &f = fx[k];
+    if (!f.aputure || !g_node.sends(f.lightId)) return false;
+    misses = sidus_mesh::batteryMisses(f.meshAddr);
+    return true;
+  });
+  if (i >= 0) g_batteryPoll.asked(now, sidus_mesh::askBattery(fx[static_cast<size_t>(i)].meshAddr));
+}
+
 void loop() {
-  ota_guard::loop(millis());
+  ota_guard::loop(millis(), g_net.up(), ota_trial::giveUpAfter(g_cfg.apFallbackS));  // on the network, or its access point open
   diag::loop(millis());
+  diag::stage(loop_stage::Console);  // (A-43: where the loop is, for a stuck report)
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
     if (c == '\r' || c == '\n') {
@@ -608,6 +912,8 @@ void loop() {
       case ButtonGesture::Event::HoldReset:
         g_log.write("BUTTON network settings and passwords reset (lights and mesh key kept). Restarting.\n");
         resetNetwork(g_cfg);
+        wifi_trial::forget();
+        g_store.acceptLoss();
         g_store.saveNow(g_cfg);
         delay(500);
         ESP.restart();
@@ -618,6 +924,7 @@ void loop() {
   }
   if (g_pairingMode && static_cast<int32_t>(now - g_pairingUntil) >= 0) setPairingMode(false);
 
+  diag::stage(loop_stage::Network);
   g_net.loop();
   switch (wifi_trial::loop(g_cfg, WiFi.status() == WL_CONNECTED, now)) {
     case 1:
@@ -638,23 +945,43 @@ void loop() {
     g_netGen = g_net.generation();
     restartUdp();
     printNet();
-    g_ntpApplied.clear();  // new network: start NTP again
+    g_ntpStale = true;  // new network: start NTP again
   }
+  diag::stage(loop_stage::Clock);
   clockLoop(now);
+  kept_show::loop(now, g_playback, g_node, g_cfg);  // (A-77)
+  diag::stage(loop_stage::Peers);
   peersLoop(now);
+  diag::stage(loop_stage::Cluster);
   cluster_link::loop();
+  if (g_adoptedAt) {
+    // A moment for the answer to go out (and again, if the adopting node asks again)
+    static bool stored = false;
+    if (!stored) {
+      stored = true;
+      g_cfg = g_adoptedCfg;
+      configChanged();
+      if (g_adoptedJoin) cluster_link::joined();  // the cluster's settings and show replace ours
+      g_store.acceptLoss();
+      g_store.saveNow(g_cfg);
+      g_log.write("Adopted: restarting onto the network\n");
+    }
+    if (millis() - g_adoptedAt >= 1500) ESP.restart();
+  }
+  diag::stage(loop_stage::Inputs);
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {
     static uint8_t obuf[512];
     for (int i = 0; i < 8; i++) {
-      const int n = g_oscUdp.parsePacket();
-      if (n <= 0) break;
-      const int len = g_oscUdp.read(obuf, sizeof(obuf));
-      if (len > 0) g_web.onOsc(obuf, static_cast<size_t>(len));
+      IPAddress from;
+      const int len = g_oscUdp.read(obuf, sizeof(obuf), from);
+      if (len <= 0) break;
+      g_web.onOsc(obuf, static_cast<size_t>(len));
     }
   }
 
+  diag::stage(loop_stage::Playback);
   g_pairing.tick();
   g_console.syncPairedLights();
   syncPairedLights();
@@ -662,12 +989,44 @@ void loop() {
   g_playback.tick();
   g_node.tick();
   g_test.tick();
-  if (sidus_mesh::loop()) g_router.tick();  // otherwise an Aputure pairing or reset has the radio
+  sidus_mesh::setOutputWaiting(!g_driver.idle() || g_sidus.wants());  // (A-78: a battery read gives way)
+  diag::stage(loop_stage::Aputure);
+  if (sidus_mesh::loop()) {  // otherwise an Aputure pairing or reset has the radio
+    g_router.tick();
+    radioWatch(now);
+  } else {
+    g_radioRefusedSince = 0;  // (the light drivers aren't trying)
+  }
+  bluetoothRetry(now);
   aputurePaired();
+  // Another member has our Sidus address, it has used all its sequence numbers, or the keys and
+  // the address came from elsewhere: a fresh address. Not while a pairing or a battery read is
+  // using the old one, and in a cluster once the other members are known (so it isn't theirs).
+  static uint32_t lastAddrCheck = 0;
+  if (now - lastAddrCheck >= 1000) {
+    lastAddrCheck = now;
+    // (not while a newer version of the cluster's settings is still on its way either: the list
+    // of used addresses in it is the one to choose against)
+    const bool waitForCluster = !g_cfg.clusterName.empty() && cluster_link::core().behind();
+    if (!sidus_mesh::busy() && strcmp(cluster_link::role(), "starting") != 0 && !waitForCluster) {
+      const char *why = g_sidusMoveWhy;
+      g_sidusMoveWhy = nullptr;
+      if (!why && sidus_mesh::addressSpent())
+        why = sidusSeqSpent(sidus_mesh::sequence()) ? "the old one has used all its sequence numbers"
+                                                    : "these keys and that address came from another node or a backup";
+      if (why) takeFreshSidusAddr(why);
+      // The address this node sends from goes on the cluster's list of used ones (so no node takes
+      // it while this one is switched off). The cluster link sees the change and publishes it.
+      else if (g_cfg.hasSidusKeys && useSidusAddr(g_cfg, g_cfg.sidusAddr)) g_store.markDirty(now);
+    }
+  }
+  batteryLoop(now);
+  diag::stage(loop_stage::Web);
   g_web.loop();
-  ota_pull::loop(now);
+  diag::stage(loop_stage::Store);
   g_store.loop(g_cfg, now);
   g_showStore.loop(g_show, now);
+  diag::stage(loop_stage::Other);
   updateLed();
 
   static uint32_t lastDropped = 0;

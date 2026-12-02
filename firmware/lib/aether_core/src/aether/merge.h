@@ -51,12 +51,21 @@ struct SourceId {
 
 class Merger {
  public:
-  static constexpr size_t kMaxSources = 8;
+  // Network sources (sACN, Art-Net, USB) share kNetSources slots; playback, park and Flash have
+  // slots of their own beyond them (A-73: eight senders on the universe, spoofed or test tools on
+  // a venue network, filled the table and the page's faders, cues, park and Flash did nothing)
+  static constexpr size_t kNetSources = 8;
+  static constexpr size_t kMaxSources = kNetSources + 3;
 
   Merger(const Clock &clock, const Patch &patch, MergeConfig cfg = MergeConfig()) : clock_(clock), patch_(patch), cfg_(cfg) {}
 
   // Call after the patch changes
   void resize();
+  // After a patch change that can add, remove or reorder fixtures: from[i] is the old index of the
+  // fixture now at i, or -1 for a new one. Every source's values and each fixture's state (what it
+  // holds, who controls it) move with their fixture; a removed fixture's are dropped. (Kept by
+  // position, a park, a Flash or a held look landed on the neighbour of a removed light.)
+  void remap(const std::vector<int> &from);
 
   // Universe data from a network or USB source. priority is the sACN packet priority (ignored for
   // Art-Net and USB, which use their configured priority).
@@ -94,8 +103,15 @@ class Merger {
   const FixtureValues &output(size_t fixture) const { return out_[fixture].finalV; }
   // The merge result before grand master and blackout (what a scene records)
   const FixtureValues &merged(size_t fixture) const { return out_[fixture].merged; }
+  // A look for this fixture with what goes over it: its effects (not over park or identify),
+  // submaster, grand master and blackout. output() is finish(merged()).
+  FixtureValues finish(size_t fixture, FixtureValues look, uint32_t now) const;
   // Name of the source controlling a fixture ("" = holding last look)
   const char *controller(size_t fixture) const;
+  // A source controls it (A-127: the name was the test, and a sender with no name never did)
+  bool controlled(size_t fixture) const { return fixture < out_.size() && out_[fixture].controller >= 0; }
+  // Packets from new network sources turned away because kNetSources were already sending (status)
+  uint32_t refusedPackets() const { return refused_; }
   SourceKind controllerKind(size_t fixture) const;
   bool parked(size_t fixture) const;
   size_t activeSources() const;
@@ -143,6 +159,7 @@ class Merger {
     bool fading = false;
   };
 
+  static constexpr uint32_t kOldMs = 0x40000000u;
   int findOrAddSource(const SourceId &id, SourceKind kind, const char *name);
   const std::vector<uint8_t> *papFor(const Source &s, uint16_t universe, uint32_t now) const;
   bool entryLive(const Source &s, const Entry &e, uint32_t now) const;
@@ -157,6 +174,7 @@ class Merger {
   uint8_t gm_ = 255;
   const Effects *fx_ = nullptr;
   bool blackout_ = false;
+  uint32_t refused_ = 0;
 };
 
 }  // namespace aether

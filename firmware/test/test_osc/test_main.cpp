@@ -1,6 +1,8 @@
 // OSC input: packet parsing (messages, bundles, malformed input) and address-to-action mapping.
 #include <unity.h>
 
+#include <cmath>
+
 #include <cstring>
 #include <string>
 #include <vector>
@@ -165,6 +167,19 @@ void test_actions() {
   TEST_ASSERT_TRUE(refused(Msg("/light/1/hue", "f").f(1)));
   TEST_ASSERT_TRUE(refused(Msg("/light/1/rgb", "ff").f(1).f(1)));
   TEST_ASSERT_TRUE(refused(Msg("/look/1/go", "f").f(-1)));
+
+  // A-131: numbers past what they can be, and NaN or infinite values
+  TEST_ASSERT_TRUE(refused(Msg("/group/257/master", "f").f(0)));
+  TEST_ASSERT_EQUAL(255, act(Msg("/group/255/master", "f").f(0)).n);
+  TEST_ASSERT_TRUE(refused(Msg("/look/65537/go")));
+  TEST_ASSERT_EQUAL(65535, act(Msg("/look/65535/go")).n);
+  TEST_ASSERT_TRUE(refused(Msg("/master", "f").f(NAN)));
+  TEST_ASSERT_TRUE(refused(Msg("/master", "f").f(INFINITY)));
+  TEST_ASSERT_TRUE(refused(Msg("/look/1/go", "f").f(NAN)));
+  TEST_ASSERT_TRUE(refused(Msg("/light/1/dim", "f").f(NAN)));
+  TEST_ASSERT_TRUE(refused(Msg("/cue/go", "f").f(NAN)));
+  TEST_ASSERT_TRUE(refused(Msg("/cue/go", "i").i(100000)));
+  TEST_ASSERT_TRUE(refused(Msg("/master", "s").s("nan")));
 }
 
 int main(int, char **) {

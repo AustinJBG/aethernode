@@ -2,6 +2,8 @@
 // park, grand master and blackout.
 #include <unity.h>
 
+#include <cstdlib>
+#include <new>
 #include <vector>
 
 #include "../fakes.h"
@@ -9,6 +11,17 @@
 #include "aether/patch.h"
 
 using namespace aether;
+
+// Every heap allocation in this program is counted (A-42: per-packet ones fail on a fragmented
+// heap, and nothing catches std::bad_alloc on the node: it restarts)
+static size_t g_news = 0;
+void *operator new(size_t n) {
+  g_news++;
+  if (void *p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
 
 void setUp() {}
 void tearDown() {}
@@ -241,12 +254,91 @@ void test_artnet_uses_configured_priority() {
 
 void test_source_limit() {
   Rig r;
-  for (uint8_t i = 0; i < Merger::kMaxSources + 3; i++) {
+  for (uint8_t i = 0; i < Merger::kNetSources + 3; i++) {
     r.set(0, 255, i);
     r.sacn(i, 100);
   }
   r.step(1);
-  TEST_ASSERT_EQUAL(Merger::kMaxSources, r.merger.activeSources());
+  TEST_ASSERT_EQUAL(Merger::kNetSources, r.merger.activeSources());
+  TEST_ASSERT_EQUAL_UINT32(3, r.merger.refusedPackets());
+}
+
+// A-73: senders filling the network slots don't lock out park, Flash or local playback
+void test_local_sources_beyond_a_full_network() {
+  Rig r;
+  for (uint8_t i = 0; i < Merger::kNetSources + 2; i++) {
+    r.set(0, 255, 10);
+    r.sacn(i, 100);
+  }
+  FixtureValues park;
+  park.dim = 255, park.r = 77;
+  r.merger.setDirect(SourceKind::Park, 0, park);
+  FixtureValues look;
+  look.dim = 255, look.b = 50;
+  r.merger.setDirect(SourceKind::Playback, 1, look);
+  FixtureValues white;
+  white.dim = 255, white.w = 255;
+  r.merger.setDirect(SourceKind::Identify, 1, white);
+  r.step(1);
+  TEST_ASSERT_EQUAL(Merger::kNetSources + 3, r.merger.activeSources());
+  TEST_ASSERT_TRUE(r.merger.parked(0));
+  TEST_ASSERT_EQUAL(77, r.out(0).r);
+  TEST_ASSERT_EQUAL(255, r.out(1).w);  // Flash over the rest
+  r.merger.releaseAll(SourceKind::Identify);
+  r.step(3000);  // the network sources time out: the local look shows
+  TEST_ASSERT_EQUAL(50, r.out(1).b);
+}
+
+// A-128: a stream-terminated packet whose CID looks like a fixed tag drops nothing local
+void test_terminated_drops_only_its_sacn_source() {
+  Rig r;
+  FixtureValues park;
+  park.dim = 255, park.r = 77;
+  r.merger.setDirect(SourceKind::Park, 0, park);
+  FixtureValues look;
+  look.dim = 255, look.g = 40;
+  r.merger.setDirect(SourceKind::Playback, 1, look);
+  r.step(1);
+  r.merger.onTerminated(SourceId::fixed(static_cast<uint8_t>(SourceKind::Park)));
+  r.merger.onTerminated(SourceId::fixed(static_cast<uint8_t>(SourceKind::Playback)));
+  r.step(1);
+  TEST_ASSERT_TRUE(r.merger.parked(0));
+  TEST_ASSERT_EQUAL(77, r.out(0).r);
+  TEST_ASSERT_EQUAL(40, r.out(1).g);
+  // and a real sACN source does go
+  r.set(1, 255, 0, 0, 0);
+  r.sacn(5, 150);
+  r.step(1);
+  TEST_ASSERT_EQUAL(0, r.out(1).g);
+  r.merger.onTerminated(cid(5));
+  r.step(1);
+  TEST_ASSERT_EQUAL(40, r.out(1).g);
+}
+
+// A-127: a sender that leaves its name blank still controls the lights
+void test_a_source_with_no_name() {
+  Rig r;
+  r.set(0, 200, 10);
+  r.sacn(1, 100, "");
+  r.step(1);
+  TEST_ASSERT_TRUE(r.merger.controlled(0));
+  TEST_ASSERT_EQUAL_STRING("(unnamed)", r.merger.controller(0));
+}
+
+// A-130: a look left unchanged for weeks still loses to a newer change at the same priority
+void test_latest_change_wins_after_weeks() {
+  Rig r;
+  r.merger.config().playbackPriority = 100;
+  FixtureValues look;
+  look.dim = 255, look.r = 30;
+  r.merger.setDirect(SourceKind::Playback, 0, look);
+  r.step(1);
+  TEST_ASSERT_EQUAL(30, r.out(0).r);
+  r.clock.ms += 25u * 86400000u;  // 25 days
+  r.set(0, 255, 90);
+  r.sacn(1, 100);
+  r.step(1);
+  TEST_ASSERT_EQUAL(90, r.out(0).r);
 }
 
 void test_submaster_and_effects_after_merge() {
@@ -281,6 +373,34 @@ void test_submaster_and_effects_after_merge() {
   fx.stopAll();
   r.step(1);
   TEST_ASSERT_EQUAL(200, r.out(1).dim);
+}
+
+// A-75: an effect keeps its phase however long it has run, and over the clock's wrap
+void test_effects_keep_time_for_days() {
+  EffectSpec sp;
+  sp.lights = {1};
+  sp.periodMs = 100;
+  sp.type = EffectType::Breathe;
+  sp.size = 255;
+  auto level = [&](Effects &fx, uint32_t at) {
+    FixtureValues v;
+    v.dim = 255;
+    fx.apply(1, v, at);
+    return v.dim;
+  };
+  Effects old, fresh;
+  old.start(sp, 0);
+  fresh.start(sp, 0);
+  const uint32_t days10 = 10u * 86400000u;  // a whole number of cycles
+  TEST_ASSERT_EQUAL(level(fresh, 25), level(old, days10 + 25));
+  TEST_ASSERT_EQUAL(level(fresh, 50), level(old, days10 + 50));
+  TEST_ASSERT_NOT_EQUAL(level(old, days10 + 25), level(old, days10 + 50));
+  // past 2^31 ms and over the wrap: 2^32 + 50 ms after its start is 46 ms into a cycle
+  Effects wrap, ref;
+  wrap.start(sp, 0);
+  level(wrap, 0x80000050u);
+  ref.start(sp, 4);
+  TEST_ASSERT_EQUAL(level(ref, 50), level(wrap, 50));
 }
 
 void test_effect_shapes() {
@@ -328,8 +448,33 @@ void test_effect_shapes() {
   TEST_ASSERT_EQUAL(0, fx.start(sp, 0));  // eight at most
 }
 
+// A-42: a console's packets and its per-address priority packets take nothing from the heap once
+// the source is in (a priority packet was a 512-byte block each time)
+void test_repeated_packets_take_no_heap() {
+  Rig r;
+  std::vector<uint8_t> pap(512, 150);
+  const char *name = "a console name past sixteen characters";
+  for (int warm = 0; warm < 2; warm++) {
+    r.set(0, 255, 1);
+    r.sacn(1, 100, name);
+    r.merger.onPerAddressPriority(cid(1), 1, pap.data(), pap.size());
+    r.step(1);
+  }
+  const size_t before = g_news;
+  for (int i = 0; i < 100; i++) {
+    r.set(0, 255, static_cast<uint8_t>(i));
+    pap[0] = static_cast<uint8_t>(100 + i);
+    r.sacn(1, 100, name);
+    r.merger.onPerAddressPriority(cid(1), 1, pap.data(), pap.size());
+    r.step(1);
+  }
+  TEST_ASSERT_EQUAL_MESSAGE(0, g_news - before, "heap blocks taken by 100 packets");
+  TEST_ASSERT_EQUAL(99, r.out(0).r);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_repeated_packets_take_no_heap);
   RUN_TEST(test_highest_priority_wins_per_fixture);
   RUN_TEST(test_ltp_at_equal_priority);
   RUN_TEST(test_htp_dimmer_option);
@@ -345,5 +490,10 @@ int main(int, char **) {
   RUN_TEST(test_source_limit);
   RUN_TEST(test_submaster_and_effects_after_merge);
   RUN_TEST(test_effect_shapes);
+  RUN_TEST(test_local_sources_beyond_a_full_network);
+  RUN_TEST(test_terminated_drops_only_its_sacn_source);
+  RUN_TEST(test_a_source_with_no_name);
+  RUN_TEST(test_latest_change_wins_after_weeks);
+  RUN_TEST(test_effects_keep_time_for_days);
   return UNITY_END();
 }

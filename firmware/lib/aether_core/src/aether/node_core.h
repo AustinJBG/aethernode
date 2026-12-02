@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "artnet.h"
+#include "by_light.h"
 #include "config.h"
 #include "hal.h"
 #include "merge.h"
@@ -22,6 +23,7 @@ struct InputStats {
   uint32_t otherUniverse = 0;  // valid packets for a universe this node doesn't use
   uint32_t outOfOrder = 0;     // sACN sequence rule (dropped)
   uint32_t badPackets = 0;
+  uint32_t tooBig = 0;         // datagrams longer than the read buffer (dropped)
   uint32_t polls = 0;          // ArtPolls answered
   uint32_t lastPacketMs = 0;   // last packet for our universe
 };
@@ -43,6 +45,13 @@ class NodeCore {
   size_t onUdp(uint16_t port, const uint8_t *buf, size_t len, const uint8_t srcIp[4], uint8_t *reply,
                size_t replyCap);
 
+  // The datagrams waiting on `sock` (sACN or Art-Net, on `port`), up to kUdpPerPass a call, each to
+  // onUdp; an ArtPoll's answer goes back to the sender. `buf` must be bigger than any real packet:
+  // one that fills it was longer, and is dropped (cut short, it could read as a different packet).
+  // Returns how many it took.
+  static constexpr int kUdpPerPass = 16;
+  int pollUdp(UdpSocket &sock, uint16_t port, uint8_t *buf, size_t size, uint8_t *reply, size_t replyCap);
+
   // Merge and send changed lights to the driver. Call every loop.
   void tick();
 
@@ -51,6 +60,7 @@ class NodeCore {
   // they send it raw commands.
   bool identify(uint8_t lightId, uint32_t ms, bool flash = true);
   void stopIdentify();
+  void stopIdentify(uint8_t lightId);  // that light's alone
 
   // Blink test: switch a light between full white and off `hz` times a second for `ms`, over
   // every input, to see how fast the bulb really follows. hz 1-25.
@@ -85,10 +95,47 @@ class NodeCore {
   void setRemote(bool on);
   bool remote() const { return remote_; }
   void setRemoteValue(uint8_t lightId, const FixtureValues &v);
+  // Fire a light's one-shot effect again (a look's Go, the Fire button). It goes out on the next
+  // tick, after the values: the light's fire count goes up (a cluster's leader sends it) and,
+  // if this node sends to the light, its driver fires.
+  void fire(uint8_t lightId);
+  // Put a light to sleep (Aputure: powered down, after dimming to 0). It goes as a fire does: the
+  // count's top bit says it's a sleep.
+  // It holds the light at 0 (gliding there at its speed) until a new look for it, and powers it
+  // down once it's there.
+  void sleep(uint8_t lightId);
+  // A lit look recalled or set for it here (Playback::onWake): out of its sleep, or a sleep not yet
+  // reached called off, even when the look is the one it was put to sleep at (A-126)
+  void wake(uint8_t lightId);
+  // Held asleep (sleep(), not yet woken)
+  bool asleep(uint8_t lightId) const;
+  // Asleep already, from before: a restart (A-77 keeps it) or the last leader (A-71: the light woke
+  // when a new leader took over or the node restarted, the console's level still live). It's held
+  // at 0 under the first lit look within kSleepLookMs, and wakes when the look changes from that.
+  static constexpr uint32_t kSleepLookMs = 10000;
+  void holdAsleep(uint8_t lightId);
+  // What goes to a light (patch position): its look glided at its speed, then its effects,
+  // submaster, grand master and blackout, which act at once. A leader sends these to the members.
+  const FixtureValues &output(size_t fixture) const {
+    static const FixtureValues none;
+    return fixture < out_.size() ? out_[fixture] : none;
+  }
+  // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep. A sleep waits for the
+  // light to reach 0 (it steps down at its speed); raising it first cancels it.
+  uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }
+  // Member: the leader's fire count for a light (0 = it never fired it). The first one heard is
+  // only noted, so joining doesn't fire an old one; a change fires the light (if this node sends
+  // to it). The leader's first fire (0, then 1) fires. forgetFires: a new leader, whose counts are its own.
+  void setRemoteFire(uint8_t lightId, uint8_t count);
+  void forgetFires();
   // Whether this node sends to a light (in a cluster, one node does). A light that starts being
   // sent here gets its value at once.
   void setSends(uint8_t lightId, bool on);
   bool sends(uint8_t lightId) const { return !noSend_[lightId]; }
+  // The fastest a light moves, % a second in 1% steps (0 = as set): a fader or fade faster than
+  // that is followed at this speed, intensity and colour together (the channel that moves most
+  // steps 1% at a time). From its config, or its type's default.
+  uint8_t speed(uint8_t lightId) const { return speed_[lightId]; }
 
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
@@ -103,6 +150,7 @@ class NodeCore {
     uint8_t cid[16];
     uint16_t universe;
     uint8_t last;
+    uint32_t lastMs = 0;  // silent past the merge's timeout, any sequence is taken
   };
   void onSacn(const uint8_t *buf, size_t len);
   void onArtDmx(const uint8_t *buf, size_t len, const uint8_t srcIp[4]);
@@ -125,8 +173,10 @@ class NodeCore {
   // so a reboot with no source doesn't switch every light off
   std::vector<FixtureValues> pushed_;
   std::vector<bool> everPushed_;
-  // After a patch edit the merger's held values can belong to a different light (it keeps them by
-  // position), so a light isn't sent anything until a live source controls it again
+  uint32_t cleared_ = 0;  // the driver's cleared() when last seen
+  // A light isn't sent anything until a live source has controlled it (after a restart, or when
+  // it's new to the patch), except Blackout. The merger moves held values with their light since
+  // 0.21.0, so a light already in the patch keeps its own.
   std::vector<bool> waitForSource_;
   std::vector<uint32_t> identifyUntil_;  // 0 = not identifying
   std::vector<uint32_t> identifyStart_;
@@ -135,9 +185,32 @@ class NodeCore {
   uint32_t blinkUntil_ = 0, blinkHalfMs_ = 0, blinkStart_ = 0;
 
   bool remote_ = false;
-  FixtureValues remoteV_[256];
+  ByLight<FixtureValues> remoteV_;  // by light ID, for the lights a leader has sent values for
   bool hasRemote_[256] = {false};
   bool noSend_[256] = {false};
+  uint8_t fireCount_[256] = {0};  // this node's (leader or alone)
+  uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
+  uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
+  uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
+  uint32_t remoteSleep_[8] = {0};  // a member: the leader's last fire for the light was a sleep
+  uint32_t sleepWait_[8] = {0};  // to sleep once it's at 0
+  // Speed: what's sent glides from where it was toward the value, in 1% steps (per patch entry)
+  uint8_t speed_[256] = {0};
+  uint8_t shown_[256] = {0};  // the intensity sent, % (a sleep waits for 0)
+  struct Pace {
+    FixtureValues from, to, mixTo, out;  // the glide's ends (mixTo: to, with from's colour when dark)
+    uint8_t k = 0, steps = 0;            // steps done, of
+    uint16_t stepMs = 0;                 // when its last step was due (low 16 bits of the clock)
+    bool moving = false;
+    bool hold = false;                   // asleep: held at 0 until its look changes
+    FixtureValues sleepLook;             // the look when it was put to sleep
+    uint32_t sleepLookBy = 0;            // holdAsleep: sleepLook is the first lit look before this
+  };
+  std::vector<Pace> pace_;
+  std::vector<FixtureValues> out_;  // per patch position: what goes to the light
+  FixtureValues paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
+  void push(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now);
+  bool fireAny_ = false;
 
   artnet::NodeInfo info_{};
   char shortName_[18] = "aethernode";

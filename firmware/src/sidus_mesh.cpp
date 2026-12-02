@@ -7,8 +7,7 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
-#include <mbedtls/aes.h>
-#include <mbedtls/ccm.h>
+#include <mbedtls/ccm.h>  // (the self-test checks the Mesh code's own CCM against it)
 #include <mbedtls/ecdh.h>
 #include <mbedtls/ecp.h>
 
@@ -16,6 +15,9 @@
 #include <cstring>
 
 #include "aether/config.h"
+#include "aether/hci_parse.h"
+#include "aether/mesh_net.h"
+#include "aether/ring.h"
 #include "aether/hal.h"
 #include "aether/sidus.h"
 #include "esp32_hci.h"
@@ -28,7 +30,10 @@ namespace {
 // ---- output ------------------------------------------------------------------------------------
 
 SemaphoreHandle_t g_outLock = nullptr;
-std::string g_out;
+// The last 2 KB of what the pairing, scans and the self-test said, for GET /api/sidus. Fixed (O-17:
+// a string that grew to 6 KB with the first pairing and never gave it back, copied twice more to
+// send it).
+Ring<char, 2048> g_out;
 
 void say(const char *fmt, ...) {
   char buf[256];
@@ -38,8 +43,10 @@ void say(const char *fmt, ...) {
   va_end(ap);
   Serial.print(buf);
   if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(50)) == pdTRUE) {
-    g_out += buf;
-    if (g_out.size() > 6000) g_out.erase(0, g_out.size() - 5000);
+    for (const char *p = buf; *p; p++) {
+      if (g_out.full()) g_out.pop_front();  // (the oldest goes)
+      g_out.push_back(*p);
+    }
     xSemaphoreGive(g_outLock);
   }
 }
@@ -52,120 +59,14 @@ void hex(const char *label, const uint8_t *p, size_t n) {
   say("%s%s\n", label, buf);
 }
 
-// ---- crypto (Mesh Profile 3.8) --------------------------------------------------------------------
+// ---- crypto ------------------------------------------------------------------------------------
+// AES, CMAC, CCM and the key functions are aether/mesh_crypto, the network and transport layers
+// aether/mesh_net (T-08: both tested on CI with the published vectors). What's here needs the
+// chip: ECDH for provisioning.
 
-void aes(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
-  mbedtls_aes_context c;
-  mbedtls_aes_init(&c);
-  mbedtls_aes_setkey_enc(&c, key, 128);
-  mbedtls_aes_crypt_ecb(&c, MBEDTLS_AES_ENCRYPT, in, out);
-  mbedtls_aes_free(&c);
-}
-
-void shl(const uint8_t in[16], uint8_t out[16]) {
-  for (int i = 0; i < 16; i++) out[i] = static_cast<uint8_t>((in[i] << 1) | (i < 15 ? in[i + 1] >> 7 : 0));
-  if (in[0] & 0x80) out[15] ^= 0x87;
-}
-
-// AES-CMAC (RFC 4493)
-void cmac(const uint8_t key[16], const uint8_t *m, size_t n, uint8_t out[16]) {
-  mbedtls_aes_context c;
-  mbedtls_aes_init(&c);
-  mbedtls_aes_setkey_enc(&c, key, 128);
-  uint8_t L[16] = {0}, K1[16], K2[16], X[16] = {0}, last[16];
-  mbedtls_aes_crypt_ecb(&c, MBEDTLS_AES_ENCRYPT, L, L);
-  shl(L, K1);
-  shl(K1, K2);
-  size_t blocks = (n + 15) / 16;
-  bool complete = blocks && n % 16 == 0;
-  if (!blocks) blocks = 1;
-  for (size_t b = 0; b + 1 < blocks; b++) {
-    for (int i = 0; i < 16; i++) X[i] ^= m[b * 16 + i];
-    mbedtls_aes_crypt_ecb(&c, MBEDTLS_AES_ENCRYPT, X, X);
-  }
-  const size_t off = (blocks - 1) * 16;
-  if (complete) {
-    for (int i = 0; i < 16; i++) last[i] = m[off + i] ^ K1[i];
-  } else {
-    const size_t r = n - off;
-    memset(last, 0, 16);
-    if (r) memcpy(last, m + off, r);
-    last[r] = 0x80;
-    for (int i = 0; i < 16; i++) last[i] ^= K2[i];
-  }
-  for (int i = 0; i < 16; i++) X[i] ^= last[i];
-  mbedtls_aes_crypt_ecb(&c, MBEDTLS_AES_ENCRYPT, X, out);
-  mbedtls_aes_free(&c);
-}
-
-const uint8_t kZero[16] = {0};
-
-void s1(const uint8_t *m, size_t n, uint8_t out[16]) { cmac(kZero, m, n, out); }
-void s1(const char *m, uint8_t out[16]) { s1(reinterpret_cast<const uint8_t *>(m), strlen(m), out); }
-
-void k1(const uint8_t *N, size_t nl, const uint8_t salt[16], const uint8_t *P, size_t pl, uint8_t out[16]) {
-  uint8_t T[16];
-  cmac(salt, N, nl, T);
-  cmac(T, P, pl, out);
-}
-void k1(const uint8_t *N, size_t nl, const uint8_t salt[16], const char *P, uint8_t out[16]) {
-  k1(N, nl, salt, reinterpret_cast<const uint8_t *>(P), strlen(P), out);
-}
-
-void k2(const uint8_t N[16], const uint8_t *P, size_t pl, uint8_t &nid, uint8_t enc[16], uint8_t priv[16]) {
-  uint8_t salt[16], T[16], T1[16], buf[16 + 16 + 1];
-  s1("smk2", salt);
-  cmac(salt, N, 16, T);
-  memcpy(buf, P, pl);
-  buf[pl] = 0x01;
-  cmac(T, buf, pl + 1, T1);
-  memcpy(buf, T1, 16);
-  memcpy(buf + 16, P, pl);
-  buf[16 + pl] = 0x02;
-  cmac(T, buf, 16 + pl + 1, enc);
-  memcpy(buf, enc, 16);
-  buf[16 + pl] = 0x03;
-  cmac(T, buf, 16 + pl + 1, priv);
-  nid = T1[15] & 0x7F;
-}
-
-void k3(const uint8_t N[16], uint8_t out[8]) {
-  uint8_t salt[16], T[16], r[16];
-  const uint8_t p[5] = {'i', 'd', '6', '4', 0x01};
-  s1("smk3", salt);
-  cmac(salt, N, 16, T);
-  cmac(T, p, 5, r);
-  memcpy(out, r + 8, 8);
-}
-
-uint8_t k4(const uint8_t N[16]) {
-  uint8_t salt[16], T[16], r[16];
-  const uint8_t p[4] = {'i', 'd', '6', 0x01};
-  s1("smk4", salt);
-  cmac(salt, N, 16, T);
-  cmac(T, p, 4, r);
-  return r[15] & 0x3F;
-}
-
-bool ccmEnc(const uint8_t key[16], const uint8_t nonce[13], const uint8_t *in, size_t n, uint8_t *out, uint8_t *mic,
-            size_t micLen) {
-  mbedtls_ccm_context c;
-  mbedtls_ccm_init(&c);
-  bool ok = mbedtls_ccm_setkey(&c, MBEDTLS_CIPHER_ID_AES, key, 128) == 0 &&
-            mbedtls_ccm_encrypt_and_tag(&c, n, nonce, 13, nullptr, 0, in, out, mic, micLen) == 0;
-  mbedtls_ccm_free(&c);
-  return ok;
-}
-
-bool ccmDec(const uint8_t key[16], const uint8_t nonce[13], const uint8_t *in, size_t n, uint8_t *out, const uint8_t *mic,
-            size_t micLen) {
-  mbedtls_ccm_context c;
-  mbedtls_ccm_init(&c);
-  bool ok = mbedtls_ccm_setkey(&c, MBEDTLS_CIPHER_ID_AES, key, 128) == 0 &&
-            mbedtls_ccm_auth_decrypt(&c, n, nonce, 13, nullptr, 0, in, out, mic, micLen) == 0;
-  mbedtls_ccm_free(&c);
-  return ok;
-}
+using mesh::cmac;
+using mesh::k1;
+using mesh::s1;
 
 int rng(void *, unsigned char *b, size_t n) {
   esp_fill_random(b, n);
@@ -212,51 +113,106 @@ struct Ecc {
   }
 };
 
-// 3GPP TS 27.010 FCS, as PB-ADV uses it
-uint8_t fcs(const uint8_t *p, size_t n) {
-  uint8_t crc = 0xFF;
-  for (size_t i = 0; i < n; i++) {
-    crc ^= p[i];
-    for (int b = 0; b < 8; b++) crc = (crc & 1) ? (crc >> 1) ^ 0xE0 : crc >> 1;
-  }
-  return 0xFF - crc;
-}
-
 // ---- network state -----------------------------------------------------------------------------
 
-// The node's Sidus network, from the settings (setKeys). The sequence number is the node's own
-// and lives in NVS: a light drops anything that doesn't count up from what it last saw from us.
-struct Net {
-  bool have = false;
-  uint8_t netKey[16], appKey[16];
-  uint32_t iv = 0;
-  uint16_t own = 0x0001;
-  uint32_t seq = 1;
-  // derived
-  uint8_t nid = 0, enc[16], priv[16], aid = 0;
-} g_net;
-
-uint16_t g_ownAddr = 0x0001;
-#define kOwnAddr g_ownAddr
+// The node's Sidus network, from the settings (setKeys). Keys that arrive while a job is using the
+// old ones wait until it ends (A-80: they were dropped). The sequence number is the node's own and
+// lives in NVS: a light drops anything that doesn't count up from what it last saw from us.
+mesh::KeyHolder g_keys;
+inline const mesh::Net &net() { return g_keys.net(); }
+inline uint16_t ownAddr() { return g_keys.own(); }
 constexpr uint8_t kTtl = 7;
 
-void derive() {
-  const uint8_t p0 = 0;
-  k2(g_net.netKey, &p0, 1, g_net.nid, g_net.enc, g_net.priv);
-  g_net.aid = k4(g_net.appKey);
+portMUX_TYPE g_seqMux = portMUX_INITIALIZER_UNLOCKED;
+mesh::SeqAlloc g_seq;
+
+// True only if NVS has it (A-138: the write's result wasn't checked, so a failed one was taken as
+// done and, after the next restart, numbers were used again)
+bool saveSeq(uint32_t upTo) {
+  Preferences p;
+  if (!p.begin("sidus", false)) return false;
+  const bool ok = p.putULong("seq", upTo) == sizeof(uint32_t);
+  p.end();
+  return ok;
 }
 
-portMUX_TYPE g_seqMux = portMUX_INITIALIZER_UNLOCKED;
-volatile bool g_seqSave = false;
-constexpr uint32_t kSeqBlock = 64;  // saved this far ahead, so a restart never repeats one
-uint32_t g_seqSaved = 0;
+// Stores the count ahead when it's due (outside the lock: it writes flash)
+void storeSeqIfDue() {
+  const uint32_t now = millis();
+  uint32_t upTo = 0;
+  portENTER_CRITICAL(&g_seqMux);
+  const bool due = g_seq.due(now, upTo);
+  portEXIT_CRITICAL(&g_seqMux);
+  if (!due) return;
+  const bool ok = saveSeq(upTo);
+  portENTER_CRITICAL(&g_seqMux);
+  g_seq.stored(upTo, ok, millis());
+  const uint32_t fails = g_seq.fails;
+  portEXIT_CRITICAL(&g_seqMux);
+  if (!ok)
+    say("WARN couldn't store the Sidus sequence count (%lu times): the Aputure lights get nothing until it can\n",
+        (unsigned long)fails);
+}
 
-void saveSeq(uint32_t upTo) {
+// What this board's count belongs to: the keys and the address it has been sending from. When
+// either arrives from somewhere else (a backup restored onto a spare, a cluster's keys), the count
+// here says nothing about how far the lights have counted that address.
+uint32_t g_fp = 0;
+bool g_fpKnown = false;
+volatile bool g_spent = false;
+// The addresses this board has sent from with the network key it has now (SidusSent), and which
+// key that is. In NVS beside the count: the settings' list can be replaced under it by a restore.
+SidusSent g_sent;
+uint32_t g_sentKey = 0;
+
+mesh::KeySet keysOf(const NodeConfig &cfg) {
+  mesh::KeySet k;
+  k.have = cfg.hasSidusKeys;
+  memcpy(k.netKey, cfg.sidusNetKey, 16);
+  memcpy(k.appKey, cfg.sidusAppKey, 16);
+  k.iv = cfg.sidusIv;
+  k.addr = cfg.sidusAddr;
+  return k;
+}
+
+uint32_t keyMark(const mesh::KeySet &k) {
+  if (!k.have) return 0;
+  uint32_t h = 2166136261u;
+  for (uint8_t b : k.netKey) h = (h ^ b) * 16777619u;
+  return h | 1;
+}
+
+void saveSent() {
   Preferences p;
   if (!p.begin("sidus", false)) return;
-  p.putULong("seq", upTo);
+  p.putBytes("sent", g_sent.bits, sizeof(g_sent.bits));
+  p.putULong("sk", g_sentKey);
   p.end();
-  g_seqSaved = upTo;
+}
+
+// This board sends from `addr` with these keys: noted, once
+void noteSent(const mesh::KeySet &k, uint16_t addr) {
+  const uint32_t km = keyMark(k);
+  bool changed = false;
+  if (km != g_sentKey) {  // another network: nothing has been sent on it from here
+    g_sent.clear();
+    g_sentKey = km;
+    changed = true;
+  }
+  if (km && !g_sent.has(addr)) g_sent.add(addr), changed = true;
+  if (changed) saveSent();
+}
+
+uint32_t fingerprint(const mesh::KeySet &k) { return sidusFingerprint(k.have, k.netKey, k.addr); }
+
+void saveFp(uint32_t fp) {
+  Preferences p;
+  if (p.begin("sidus", false)) {
+    p.putULong("fp", fp);
+    p.end();
+  }
+  g_fp = fp;
+  g_fpKnown = true;
 }
 
 void loadSeq() {
@@ -264,29 +220,36 @@ void loadSeq() {
   uint32_t s = 0;
   if (p.begin("sidus", true)) {
     s = p.getULong("seq", 0);
+    if (p.isKey("fp")) g_fp = p.getULong("fp", 0), g_fpKnown = true;
+    if (p.getBytesLength("sent") == sizeof(g_sent.bits)) {
+      p.getBytes("sent", g_sent.bits, sizeof(g_sent.bits));
+      g_sentKey = p.getULong("sk", 0);
+    }
     p.end();
   }
-  g_net.seq = s ? s : 1;
-  saveSeq(g_net.seq + kSeqBlock);
+  g_seq.begin(s);
+  storeSeqIfDue();
 }
 
+// The next sequence number; 0 when none is safe to use (the count couldn't be stored). The count
+// is stored ahead from loop(), between messages (O-18: it was written inside the encode); here
+// only when none is left.
 uint32_t nextSeq() {
   portENTER_CRITICAL(&g_seqMux);
-  const uint32_t s = g_net.seq++;
-  if (g_net.seq >= g_seqSaved) g_seqSave = true;
+  uint32_t s = g_seq.take();
   portEXIT_CRITICAL(&g_seqMux);
-  if (g_seqSave) {
-    g_seqSave = false;
-    saveSeq(s + kSeqBlock);
-  }
+  if (s) return s;
+  storeSeqIfDue();
+  portENTER_CRITICAL(&g_seqMux);
+  s = g_seq.take();
+  portEXIT_CRITICAL(&g_seqMux);
   return s;
 }
 
 // ---- radio -------------------------------------------------------------------------------------
 
 Advertiser *g_adv = nullptr;
-volatile bool g_wantAir = false;
-volatile bool g_haveAir = false;
+AirHandoff g_air;
 
 struct Rx {
   uint8_t type;
@@ -332,31 +295,33 @@ void noteService(const uint8_t addr[6], int8_t rssi, const uint8_t *sd, uint8_t 
 }
 
 void onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t len) {
-  if (!g_haveAir || !g_rx) return;
+  if (!g_air.granted() || !g_rx) return;
   g_reports = g_reports + 1;
-  for (uint8_t i = 0; i + 1 < len;) {
-    const uint8_t l = data[i];
-    if (!l || i + 1 + l > len) return;
-    const uint8_t t = data[i + 1];
-    if (t == 0x16) noteService(addr, rssi, data + i + 2, l - 1);
-    if ((t == 0x29 || t == 0x2A || t == 0x2B) && l - 1 <= 29) {
+  hci_parse::ads(data, len, [&](uint8_t t, const uint8_t *v, uint8_t n) {
+    if (t == 0x16) noteService(addr, rssi, v, n);
+    if ((t == 0x29 || t == 0x2A || t == 0x2B) && n <= sizeof(Rx::d)) {
       Rx r;
       r.type = t;
-      r.len = l - 1;
+      r.len = n;
       r.rssi = rssi;
       for (int b = 0; b < 6; b++) r.addr[b] = addr[5 - b];
-      memcpy(r.d, data + i + 2, r.len);
+      memcpy(r.d, v, r.len);
       if (xQueueSend(g_rx, &r, 0) != pdTRUE) g_rxDropped = g_rxDropped + 1;
     }
-    i += 1 + l;
-  }
+    return true;
+  });
 }
 
+void giveAir();
+
 bool takeAir() {
-  g_wantAir = true;
-  for (int i = 0; i < 200 && !g_haveAir; i++) vTaskDelay(pdMS_TO_TICKS(10));
-  if (!g_haveAir) return false;
-  xQueueReset(g_rx);
+  g_air.ask();
+  for (int i = 0; i < 200 && !g_air.granted(); i++) vTaskDelay(pdMS_TO_TICKS(10));
+  if (!g_air.granted()) {
+    g_air.done();  // gave up: the light drivers carry on (it used to stay asked for, and they never ran again)
+    return false;
+  }
+  if (g_rx) xQueueReset(g_rx);
   const uint8_t off[2] = {0, 0};
   const int s0 = hci::command(hci::kLeSetScanEnable, off, 2);
   const uint8_t p[7] = {0x00, 0x30, 0x00, 0x30, 0x00, 0x00, 0x00};  // passive, 30 ms of every 30 ms
@@ -364,15 +329,22 @@ bool takeAir() {
   const uint8_t on[2] = {1, 0};
   const int s2 = hci::command(hci::kLeSetScanEnable, on, 2);
   if (s1 || s2) say("Scan commands: off %d, params %d, on %d\n", s0, s1, s2);
-  return s2 == 0;
+  if (s2 != 0) {
+    giveAir();  // the radio wouldn't listen: hand it back, don't keep it
+    return false;
+  }
+  return true;
 }
+
+// A-81: a job's scan replaced the bulbs' (pairing mode) and ended it; this puts it back
+void (*volatile g_airBack)() = nullptr;
 
 void giveAir() {
   const uint8_t off[2] = {0, 0};
   hci::command(hci::kLeSetScanEnable, off, 2);
   g_adv->stop();
-  g_haveAir = false;
-  g_wantAir = false;
+  if (void (*fn)() = g_airBack) fn();
+  g_air.done();
 }
 
 void airSend(uint8_t adType, const uint8_t *d, size_t n, uint32_t ms = 70) {
@@ -389,106 +361,16 @@ void airSend(uint8_t adType, const uint8_t *d, size_t n, uint32_t ms = 70) {
   g_adv->stop();
 }
 
-// ---- network layer (3.4) -------------------------------------------------------------------------
-
-void privacy(const uint8_t *pdu, uint8_t pecb[16]) {
-  uint8_t pp[16] = {0};
-  pp[5] = g_net.iv >> 24;
-  pp[6] = g_net.iv >> 16;
-  pp[7] = g_net.iv >> 8;
-  pp[8] = g_net.iv;
-  memcpy(pp + 9, pdu + 7, 7);
-  aes(g_net.priv, pp, pecb);
-}
-
-void netNonce(uint8_t n[13], uint8_t ctlTtl, uint32_t seq, uint16_t src) {
-  n[0] = 0x00;
-  n[1] = ctlTtl;
-  n[2] = seq >> 16;
-  n[3] = seq >> 8;
-  n[4] = seq;
-  n[5] = src >> 8;
-  n[6] = src;
-  n[7] = n[8] = 0;
-  n[9] = g_net.iv >> 24;
-  n[10] = g_net.iv >> 16;
-  n[11] = g_net.iv >> 8;
-  n[12] = g_net.iv;
-}
-
-size_t netEncode(bool ctl, uint8_t ttl, uint32_t seq, uint16_t src, uint16_t dst, const uint8_t *tp, size_t tpLen,
-                 uint8_t out[29]) {
-  const size_t micLen = ctl ? 8 : 4;
-  if (9 + tpLen + micLen > 29) return 0;
-  const uint8_t ctlTtl = static_cast<uint8_t>((ctl ? 0x80 : 0) | (ttl & 0x7F));
-  uint8_t nonce[13], plain[20];
-  netNonce(nonce, ctlTtl, seq, src);
-  plain[0] = dst >> 8;
-  plain[1] = dst;
-  memcpy(plain + 2, tp, tpLen);
-  if (!ccmEnc(g_net.enc, nonce, plain, 2 + tpLen, out + 7, out + 7 + 2 + tpLen, micLen)) return 0;
-  out[0] = static_cast<uint8_t>(((g_net.iv & 1) << 7) | g_net.nid);
-  const uint8_t hdr[6] = {ctlTtl, static_cast<uint8_t>(seq >> 16), static_cast<uint8_t>(seq >> 8),
-                          static_cast<uint8_t>(seq), static_cast<uint8_t>(src >> 8), static_cast<uint8_t>(src)};
-  uint8_t pecb[16];
-  privacy(out, pecb);
-  for (int i = 0; i < 6; i++) out[1 + i] = hdr[i] ^ pecb[i];
-  return 7 + 2 + tpLen + micLen;
-}
-
-struct NetRx {
-  bool ctl;
-  uint8_t ttl;
-  uint32_t seq;
-  uint16_t src, dst;
-  uint8_t tp[20];
-  size_t tpLen;
-};
-
-bool netDecode(const uint8_t *p, size_t n, NetRx &r) {
-  if (n < 14 || (p[0] & 0x7F) != g_net.nid) return false;
-  uint8_t pecb[16], hdr[6];
-  privacy(p, pecb);
-  for (int i = 0; i < 6; i++) hdr[i] = p[1 + i] ^ pecb[i];
-  r.ctl = hdr[0] & 0x80;
-  r.ttl = hdr[0] & 0x7F;
-  r.seq = (static_cast<uint32_t>(hdr[1]) << 16) | (hdr[2] << 8) | hdr[3];
-  r.src = (hdr[4] << 8) | hdr[5];
-  const size_t micLen = r.ctl ? 8 : 4;
-  if (n < 7 + 3 + micLen) return false;
-  const size_t encLen = n - 7 - micLen;
-  uint8_t nonce[13], plain[22];
-  netNonce(nonce, hdr[0], r.seq, r.src);
-  if (encLen > sizeof(plain) || !ccmDec(g_net.enc, nonce, p + 7, encLen, plain, p + 7 + encLen, micLen)) return false;
-  r.dst = (plain[0] << 8) | plain[1];
-  r.tpLen = encLen - 2;
-  memcpy(r.tp, plain + 2, r.tpLen);
-  return true;
-}
+// ---- network layer: aether/mesh_net ------------------------------------------------------------
 
 void netSend(bool ctl, uint16_t dst, const uint8_t *tp, size_t tpLen, uint32_t seq) {
+  if (!seq) return;  // no number is safe to use yet (A-138)
   uint8_t pdu[29];
-  const size_t n = netEncode(ctl, kTtl, seq, kOwnAddr, dst, tp, tpLen, pdu);
+  const size_t n = mesh::netEncode(net(), ctl, kTtl, seq, ownAddr(), dst, tp, tpLen, pdu);
   if (n) airSend(0x2A, pdu, n, 120);
 }
 
 // ---- transport (3.5, 3.6) ---------------------------------------------------------------------------
-
-void appNonce(uint8_t n[13], bool dev, bool szmic, uint32_t seq, uint16_t src, uint16_t dst) {
-  n[0] = dev ? 0x02 : 0x01;
-  n[1] = szmic ? 0x80 : 0x00;
-  n[2] = seq >> 16;
-  n[3] = seq >> 8;
-  n[4] = seq;
-  n[5] = src >> 8;
-  n[6] = src;
-  n[7] = dst >> 8;
-  n[8] = dst;
-  n[9] = g_net.iv >> 24;
-  n[10] = g_net.iv >> 16;
-  n[11] = g_net.iv >> 8;
-  n[12] = g_net.iv;
-}
 
 // Device key of the light being configured (for its replies)
 const uint8_t *g_rxDevKey = nullptr;
@@ -503,16 +385,7 @@ Access g_inbox[4];
 volatile int g_inHead = 0, g_inTail = 0;
 
 // Incoming segmented message being reassembled
-struct Sar {
-  bool active = false, done = false;
-  uint16_t src = 0, seqZero = 0;
-  uint8_t segN = 0, hdr = 0;
-  bool szmic = false;
-  uint32_t got = 0;
-  uint16_t lastLen = 0;
-  uint32_t seqAuth = 0;
-  uint8_t d[384];
-} g_sar;
+mesh::SarRx g_sar;
 
 // Block ack the light sent for our segmented message
 volatile uint16_t g_ackSeqZero = 0xFFFF;
@@ -528,19 +401,6 @@ void deliver(uint16_t src, const uint8_t *d, size_t n) {
   g_inHead = next;
 }
 
-bool upperDecrypt(uint8_t hdr, bool szmic, uint32_t seq, uint16_t src, uint16_t dst, const uint8_t *in, size_t n,
-                  uint8_t *out, size_t &outLen) {
-  const size_t mic = szmic ? 8 : 4;
-  if (n <= mic) return false;
-  const bool akf = hdr & 0x40;
-  if (akf && (hdr & 0x3F) != g_net.aid) return false;
-  uint8_t nonce[13];
-  appNonce(nonce, !akf, szmic, seq, src, dst);
-  outLen = n - mic;
-  if (!akf && !g_rxDevKey) return false;
-  return ccmDec(akf ? g_net.appKey : g_rxDevKey, nonce, in, outLen, out, in + outLen, mic);
-}
-
 void sendSegAck(uint16_t dst, uint16_t seqZero, uint32_t block) {
   const uint8_t tp[7] = {0x00,
                          static_cast<uint8_t>((seqZero >> 6) & 0x7F),
@@ -553,8 +413,10 @@ void sendSegAck(uint16_t dst, uint16_t seqZero, uint32_t block) {
 }
 
 void onNetwork(const uint8_t *p, size_t n) {
-  NetRx r;
-  if (!netDecode(p, n, r) || r.src == kOwnAddr || r.dst != kOwnAddr || r.tpLen < 1) return;
+  mesh::NetRx r;
+  // To us, or to 0x0001: the lights answer the provisioner's address there, whoever asked
+  if (!mesh::netDecode(net(), p, n, r) || r.src == ownAddr() || (r.dst != ownAddr() && r.dst != 0x0001) || r.tpLen < 1)
+    return;
   if (r.ctl) {
     if ((r.tp[0] & 0x7F) == 0x00 && r.tpLen >= 7) {  // Segment Acknowledgment
       g_ackSeqZero = static_cast<uint16_t>(((r.tp[1] & 0x7F) << 6) | (r.tp[2] >> 2));
@@ -565,63 +427,27 @@ void onNetwork(const uint8_t *p, size_t n) {
   if (!(r.tp[0] & 0x80)) {  // unsegmented
     uint8_t out[16];
     size_t outLen = 0;
-    if (upperDecrypt(r.tp[0], false, r.seq, r.src, r.dst, r.tp + 1, r.tpLen - 1, out, outLen)) deliver(r.src, out, outLen);
+    if (mesh::upperDecrypt(net(), g_rxDevKey, r.tp[0], false, r.seq, r.src, r.dst, r.tp + 1, r.tpLen - 1, out, outLen))
+      deliver(r.src, out, outLen);
     else say("RX from %04x: couldn't decrypt\n", r.src);
     return;
   }
-  if (r.tpLen < 5) return;
-  const bool szmic = r.tp[1] & 0x80;
-  const uint16_t seqZero = static_cast<uint16_t>(((r.tp[1] & 0x7F) << 6) | (r.tp[2] >> 2));
-  const uint8_t segO = static_cast<uint8_t>(((r.tp[2] & 3) << 3) | (r.tp[3] >> 5));
-  const uint8_t segN = r.tp[3] & 0x1F;
-  if (segO > segN) return;
-  Sar &s = g_sar;
-  if (!s.active || s.src != r.src || s.seqZero != seqZero) {
-    s = Sar();
-    s.active = true;
-    s.src = r.src;
-    s.seqZero = seqZero;
-    s.segN = segN;
-    s.hdr = r.tp[0] & 0x7F;
-    s.szmic = szmic;
-    s.seqAuth = r.seq - ((r.seq - seqZero) & 0x1FFF);
-  }
-  const uint32_t all = (segN >= 31) ? 0xFFFFFFFFu : ((1u << (segN + 1)) - 1);
-  if (s.done) {
-    sendSegAck(r.src, seqZero, all);  // it missed our ack
-    return;
-  }
-  const size_t len = r.tpLen - 4;
-  if (segO * 12 + len > sizeof(s.d)) return;
-  memcpy(s.d + segO * 12, r.tp + 4, len);
-  if (segO == segN) s.lastLen = static_cast<uint16_t>(len);
-  s.got |= 1u << segO;
-  if (s.got != all) return;
-  s.done = true;
-  sendSegAck(r.src, seqZero, all);
+  uint32_t block = 0;
+  const mesh::SarRx::Result got = g_sar.feed(r, block);
+  if (got == mesh::SarRx::Result::Nothing) return;
+  sendSegAck(r.src, g_sar.seqZero, block);  // (again, if it missed ours)
+  if (got != mesh::SarRx::Result::Complete) return;
   uint8_t out[384];
   size_t outLen = 0;
-  const size_t total = segN * 12 + s.lastLen;
-  if (upperDecrypt(s.hdr, s.szmic, s.seqAuth, r.src, kOwnAddr, s.d, total, out, outLen)) deliver(r.src, out, outLen);
+  if (mesh::upperDecrypt(net(), g_rxDevKey, g_sar.hdr, g_sar.szmic, g_sar.seqAuth, r.src, r.dst, g_sar.d, g_sar.total(),
+                         out, outLen))
+    deliver(r.src, out, outLen);
   else say("RX segmented from %04x: couldn't decrypt\n", r.src);
 }
 
 // ---- PB-ADV (5.2.1, 5.3) ------------------------------------------------------------------------------
 
-struct Link {
-  bool open = false, up = false, closed = false;
-  uint32_t id = 0;
-  uint8_t tx = 0;  // our transaction number
-  bool acked = false;
-  // device transaction being received
-  uint8_t rxTrans = 0xFF, rxDone = 0xFF, rxSegN = 0, rxFcs = 0;
-  uint16_t rxTotal = 0;
-  uint32_t rxGot = 0;
-  uint8_t rx[80];
-  bool rxReady = false;
-  uint8_t pdu[80];
-  size_t pduLen = 0;
-} g_link;
+mesh::PbLink g_link;
 
 void pbSend(uint8_t trans, const uint8_t *gp, size_t n) {
   uint8_t d[29];
@@ -640,75 +466,13 @@ void pbAck(uint8_t trans) {
 }
 
 void onPbAdv(const uint8_t *p, size_t n) {
-  Link &L = g_link;
-  if (n < 6 || !L.open) return;
-  const uint32_t id = (static_cast<uint32_t>(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
-  if (id != L.id) return;
-  const uint8_t trans = p[4];
-  const uint8_t *g = p + 5;
-  const size_t gl = n - 5;
-  switch (g[0] & 3) {
-    case 3: {  // bearer control
-      const uint8_t op = g[0] >> 2;
-      if (op == 1) L.up = true;
-      else if (op == 2) {
-        L.closed = true;
-        say("PB-ADV link closed by the light, reason %u\n", gl > 1 ? g[1] : 0xFF);
-      }
-      break;
-    }
-    case 1:  // transaction ack
-      if (trans == L.tx) L.acked = true;
-      break;
-    case 0: {  // transaction start
-      if (gl < 4) return;
-      if (trans == L.rxDone) {
-        pbAck(trans);
-        return;
-      }
-      if (trans != L.rxTrans) {
-        L.rxTrans = trans;
-        L.rxGot = 0;
-      }
-      L.rxSegN = g[0] >> 2;
-      L.rxTotal = static_cast<uint16_t>((g[1] << 8) | g[2]);
-      L.rxFcs = g[3];
-      if (L.rxTotal > sizeof(L.rx)) return;
-      const size_t len = gl - 4;
-      memcpy(L.rx, g + 4, len > L.rxTotal ? L.rxTotal : len);
-      L.rxGot |= 1;
-      break;
-    }
-    case 2: {  // continuation
-      if (trans == L.rxDone) {
-        pbAck(trans);
-        return;
-      }
-      if (trans != L.rxTrans) {
-        L.rxTrans = trans;
-        L.rxGot = 0;
-        L.rxTotal = 0;
-      }
-      const uint8_t idx = g[0] >> 2;
-      const size_t off = 20 + (idx - 1) * 23;
-      if (!idx || off + gl - 1 > sizeof(L.rx)) return;
-      memcpy(L.rx + off, g + 1, gl - 1);
-      L.rxGot |= 1u << idx;
-      break;
-    }
-  }
-  if (L.rxTotal && L.rxTrans == trans && L.rxGot == ((1u << (L.rxSegN + 1)) - 1)) {
-    if (fcs(L.rx, L.rxTotal) != L.rxFcs) {
-      say("PB-ADV: bad FCS on transaction %02x\n", trans);
-      L.rxGot = 0;
-      return;
-    }
-    memcpy(L.pdu, L.rx, L.rxTotal);
-    L.pduLen = L.rxTotal;
-    L.rxReady = true;
-    L.rxDone = trans;
-    L.rxTrans = 0xFF;
-    pbAck(trans);
+  const bool wasClosed = g_link.closed;
+  uint8_t trans = 0;
+  if (g_link.feed(p, n, trans)) pbAck(trans);
+  if (g_link.closed && !wasClosed) say("PB-ADV link closed by the light, reason %u\n", g_link.closeReason);
+  if (g_link.badFcs) {
+    g_link.badFcs = false;
+    say("PB-ADV: bad FCS on a transaction\n");
   }
 }
 
@@ -739,6 +503,15 @@ void onBeacon(const Rx &r) {
 
 uint32_t g_heard[3];  // PB-ADV, mesh message, beacon packets
 
+// The strongest other beacon, -1 if there's only one
+int sidusRunnerUp(const Beacon *b, int n, int best) {
+  int r = -1;
+  for (int i = 0; i < n; i++)
+    if (i != best && (r < 0 || b[i].rssi > b[r].rssi)) r = i;
+  return r;
+}
+constexpr int kPairMarginDb = 10;
+
 // Handles everything heard for up to `ms`
 void pump(uint32_t ms) {
   const uint32_t until = millis() + ms;
@@ -751,7 +524,7 @@ void pump(uint32_t ms) {
       onPbAdv(r.d, r.len);
     } else if (r.type == 0x2A) {
       g_heard[1]++;
-      if (g_net.have) onNetwork(r.d, r.len);
+      if (net().have) onNetwork(r.d, r.len);
     } else {
       g_heard[2]++;
       onBeacon(r);
@@ -761,7 +534,7 @@ void pump(uint32_t ms) {
 
 // Sends one provisioning PDU as a transaction until the light acks it (or sends its next PDU)
 bool pbTransact(const uint8_t *pdu, size_t n) {
-  Link &L = g_link;
+  mesh::PbLink &L = g_link;
   uint8_t g[24];
   const uint8_t segN = n <= 20 ? 0 : static_cast<uint8_t>((n - 20 + 22) / 23);
   L.acked = false;
@@ -769,7 +542,7 @@ bool pbTransact(const uint8_t *pdu, size_t n) {
     g[0] = static_cast<uint8_t>(segN << 2);
     g[1] = n >> 8;
     g[2] = n;
-    g[3] = fcs(pdu, n);
+    g[3] = mesh::fcs(pdu, n);
     const size_t first = n < 20 ? n : 20;
     memcpy(g + 4, pdu, first);
     pbSend(L.tx, g, 4 + first);
@@ -792,7 +565,7 @@ bool pbTransact(const uint8_t *pdu, size_t n) {
 
 // Waits for the light's next provisioning PDU
 bool pbReceive(uint8_t type, uint8_t *out, size_t len, uint32_t ms = 10000) {
-  Link &L = g_link;
+  mesh::PbLink &L = g_link;
   const uint32_t until = millis() + ms;
   while (!L.rxReady && !L.closed && static_cast<int32_t>(until - millis()) > 0) pump(100);
   if (!L.rxReady) {
@@ -820,8 +593,8 @@ void linkClose() {
 }
 
 bool provision(const uint8_t uuid[16], uint16_t addr, uint8_t devKeyOut[16], uint8_t &elements) {
-  Link &L = g_link;
-  L = Link();
+  mesh::PbLink &L = g_link;
+  L = mesh::PbLink();
   esp_fill_random(&L.id, 4);
   L.open = true;
   say("Opening PB-ADV link %08lx\n", (unsigned long)L.id);
@@ -905,18 +678,18 @@ bool provision(const uint8_t uuid[16], uint16_t addr, uint8_t devKeyOut[16], uin
   uint8_t devKey[16];
   k1(secret, 32, provSalt, "prdk", devKey);
   uint8_t data[25];
-  memcpy(data, g_net.netKey, 16);
+  memcpy(data, net().netKey, 16);
   data[16] = data[17] = 0;  // NetKey index 0
   data[18] = 0;             // flags
-  data[19] = g_net.iv >> 24;
-  data[20] = g_net.iv >> 16;
-  data[21] = g_net.iv >> 8;
-  data[22] = g_net.iv;
+  data[19] = static_cast<uint8_t>(net().iv >> 24);
+  data[20] = static_cast<uint8_t>(net().iv >> 16);
+  data[21] = static_cast<uint8_t>(net().iv >> 8);
+  data[22] = static_cast<uint8_t>(net().iv);
   data[23] = addr >> 8;
   data[24] = addr;
   uint8_t dp[1 + 25 + 8];
   dp[0] = 0x07;
-  if (!ccmEnc(sessKey, sessNonce + 3, data, 25, dp + 1, dp + 26, 8)) return linkClose(), false;
+  if (!mesh::ccmEnc(sessKey, sessNonce + 3, data, 25, dp + 1, dp + 26, 8)) return linkClose(), false;
   if (!pbTransact(dp, sizeof(dp))) return linkClose(), false;
   uint8_t none[1];
   if (!pbReceive(0x08, none, 0)) return linkClose(), false;
@@ -933,11 +706,12 @@ bool provision(const uint8_t uuid[16], uint16_t addr, uint8_t devKeyOut[16], uin
 void sendAccess(uint16_t dst, const uint8_t *devKey, const uint8_t *acc, size_t n) {
   const bool dev = devKey != nullptr;
   const uint32_t seq = nextSeq();
+  if (!seq || n > 380) return;  // (no number is safe to use yet: A-138)
   uint8_t nonce[13], upper[384 + 4];
-  appNonce(nonce, dev, false, seq, kOwnAddr, dst);
-  if (!ccmEnc(dev ? devKey : g_net.appKey, nonce, acc, n, upper, upper + n, 4)) return;
+  mesh::appNonce(net(), nonce, dev, false, seq, ownAddr(), dst);
+  if (!mesh::ccmEnc(dev ? devKey : net().appKey, nonce, acc, n, upper, upper + n, 4)) return;
   const size_t un = n + 4;
-  const uint8_t hdr = dev ? 0x00 : static_cast<uint8_t>(0x40 | g_net.aid);
+  const uint8_t hdr = dev ? 0x00 : static_cast<uint8_t>(0x40 | net().aid);
   uint8_t tp[16];
   if (un <= 15) {
     tp[0] = hdr;
@@ -1002,15 +776,18 @@ bool request(uint16_t addr, const uint8_t *devKey, const uint8_t *acc, size_t n,
   return false;
 }
 
-// Gives a newly provisioned light the app key and binds it to every model
+// Gives a newly provisioned light the app key and binds it to every model. A-136: it said done
+// when the Sidus (vendor) model's bind got no answer, and the light never reacted; replies too
+// short were read past their end.
 bool configure(uint16_t addr, const uint8_t devKey[16]) {
   g_rxDevKey = devKey;
   const uint8_t getComp[3] = {0x80, 0x08, 0x00};
   const uint8_t compStatus[1] = {0x02};
   if (!request(addr, devKey, getComp, 3, compStatus, 1, "Composition Data Get")) return false;
+  if (g_msg.len < 2) return say("Composition Data: no data\n"), false;
   // keep the composition (page 0: CID, PID, VID, CRPL, features, then the elements)
   static uint8_t comp[384];
-  const size_t compLen = g_msg.len - 2;
+  const size_t compLen = g_msg.len - 2u;
   memcpy(comp, g_msg.d + 2, compLen);
   if (compLen >= 10)
     say("Composition: company %02x%02x, product %02x%02x, version %02x%02x, features %02x%02x\n", comp[1], comp[0],
@@ -1018,36 +795,37 @@ bool configure(uint16_t addr, const uint8_t devKey[16]) {
   uint8_t add[1 + 3 + 16];
   add[0] = 0x00;
   add[1] = add[2] = add[3] = 0;  // NetKey index 0, AppKey index 0
-  memcpy(add + 4, g_net.appKey, 16);
+  memcpy(add + 4, net().appKey, 16);
   const uint8_t appStatus[2] = {0x80, 0x03};
   if (!request(addr, devKey, add, sizeof(add), appStatus, 2, "AppKey Add")) return false;
+  if (g_msg.len < 3) return say("AppKey Add: no status\n"), false;
   say("AppKey Add: status %u\n", g_msg.d[2]);
   if (g_msg.d[2] != 0 && g_msg.d[2] != 6) return false;
   // bind the app key to every model but the configuration ones
-  size_t i = 10;
-  uint8_t elem = 0;
-  while (i + 4 <= compLen) {
-    const uint8_t ns = comp[i + 2], nv = comp[i + 3];
-    i += 4;
+  size_t vendor = 0, vendorBound = 0;
+  const bool whole = mesh::forEachModel(comp, compLen, [&](uint8_t elem, bool isVendor, const uint8_t *id, size_t ml) {
     const uint16_t ea = static_cast<uint16_t>(addr + elem);
-    for (uint8_t m = 0; m < ns + nv && i <= compLen; m++) {
-      const bool vendor = m >= ns;
-      const size_t ml = vendor ? 4 : 2;
-      if (i + ml > compLen) break;
-      const uint16_t id0 = static_cast<uint16_t>(comp[i] | (comp[i + 1] << 8));
-      uint8_t bind[2 + 2 + 2 + 4] = {0x80, 0x3D, static_cast<uint8_t>(ea), static_cast<uint8_t>(ea >> 8), 0x00, 0x00};
-      memcpy(bind + 6, comp + i, ml);
-      i += ml;
-      if (!vendor && (id0 == 0x0000 || id0 == 0x0001)) continue;
-      const uint8_t bindStatus[2] = {0x80, 0x3E};
-      if (request(addr, devKey, bind, 6 + ml, bindStatus, 2, "Model App Bind")) {
-        if (vendor)
-          say("Bind element %04x vendor model %02x%02x:%02x%02x: status %u\n", ea, bind[7], bind[6], bind[9], bind[8],
-              g_msg.d[2]);
-        else say("Bind element %04x model %04x: status %u\n", ea, id0, g_msg.d[2]);
-      }
+    const uint16_t id0 = static_cast<uint16_t>(id[0] | (id[1] << 8));
+    if (!isVendor && (id0 == 0x0000 || id0 == 0x0001)) return;
+    uint8_t bind[2 + 2 + 2 + 4] = {0x80, 0x3D, static_cast<uint8_t>(ea), static_cast<uint8_t>(ea >> 8), 0x00, 0x00};
+    memcpy(bind + 6, id, ml);
+    const uint8_t bindStatus[2] = {0x80, 0x3E};
+    const bool answered = request(addr, devKey, bind, 6 + ml, bindStatus, 2, "Model App Bind") && g_msg.len >= 3;
+    const int status = answered ? g_msg.d[2] : -1;
+    if (isVendor) {
+      vendor++;
+      if (status == 0) vendorBound++;
+      say("Bind element %04x vendor model %02x%02x:%02x%02x: %s %d\n", ea, bind[7], bind[6], bind[9], bind[8],
+          answered ? "status" : "no answer", status);
+    } else {
+      say("Bind element %04x model %04x: %s %d\n", ea, id0, answered ? "status" : "no answer", status);
     }
-    elem++;
+  });
+  if (!whole) say("Composition: it stops partway (%u bytes)\n", (unsigned)compLen);
+  if (!vendor || vendorBound != vendor) {
+    say("The Sidus model wasn't bound (%u of %u): the light wouldn't answer commands\n", (unsigned)vendorBound,
+        (unsigned)vendor);
+    return false;
   }
   say("Configured\n");
   return true;
@@ -1098,34 +876,35 @@ void selftest() {
   unhex("f7a2a44f8e8a8029064f173ddc1e2b00", n, 16);
   uint8_t nid, enc[16], priv[16];
   const uint8_t p0 = 0;
-  k2(n, &p0, 1, nid, enc, priv);
+  mesh::k2(n, &p0, 1, nid, enc, priv);
   check("k2 NID (Mesh 8.1.3)", &nid, "7f");
   check("k2 encryption key", enc, "9f589181a0f50de73c8070c7a6d27f46");
   check("k2 privacy key", priv, "4c715bd4a64b938f99b453351653124f");
-  k3(n, o);
+  mesh::k3(n, o);
   check("k3 (Mesh 8.1.4)", o, "ff046958233db014");
   unhex("3216d1509884b533248541792b877f98", n, 16);
-  o[0] = k4(n);
+  o[0] = mesh::k4(n);
   check("k4 (Mesh 8.1.5)", o, "38");
-  // Mesh 8.3.1, message #1: a control message, run through our network layer with the sample keys
-  Net saved = g_net;
-  unhex("7dd7364cd842ad18c17c2b820c84c3d6", g_net.netKey, 16);
-  g_net.iv = 0x12345678;
-  memcpy(g_net.appKey, g_net.netKey, 16);
-  derive();
-  check("Message #1 NID", &g_net.nid, "68");
-  check("Message #1 encryption key", g_net.enc, "0953fa93e7caac9638f58820220a398e");
-  check("Message #1 privacy key", g_net.priv, "8b84eedec100067d670971dd2aa700cf");
+  // Mesh 8.3.1, message #1: a control message, run through the network layer with the sample keys,
+  // on a network of its own (A-135: the live keys and count were swapped out under the sender)
+  mesh::Net t;
+  t.have = true;
+  unhex("7dd7364cd842ad18c17c2b820c84c3d6", t.netKey, 16);
+  t.iv = 0x12345678;
+  memcpy(t.appKey, t.netKey, 16);
+  t.derive();
+  check("Message #1 NID", &t.nid, "68");
+  check("Message #1 encryption key", t.enc, "0953fa93e7caac9638f58820220a398e");
+  check("Message #1 privacy key", t.priv, "8b84eedec100067d670971dd2aa700cf");
   uint8_t tp[11], pdu[29];
   unhex("034b50057e400000010000", tp, 11);
-  const size_t len = netEncode(true, 0, 1, 0x1201, 0xfffd, tp, 11, pdu);
+  const size_t len = mesh::netEncode(t, true, 0, 1, 0x1201, 0xfffd, tp, 11, pdu);
   check("Message #1 network PDU", pdu, "68eca487516765b5e5bfdacbaf6cb7fb6bff871f035444ce83a670df");
-  NetRx r;
-  const bool back = len && netDecode(pdu, len, r) && r.ctl && r.seq == 1 && r.src == 0x1201 && r.dst == 0xfffd &&
+  mesh::NetRx r;
+  const bool back = len && mesh::netDecode(t, pdu, len, r) && r.ctl && r.seq == 1 && r.src == 0x1201 && r.dst == 0xfffd &&
                     r.tpLen == 11 && !memcmp(r.tp, tp, 11);
   (back ? g_pass : g_fail)++;
   say("%s Message #1 decodes back\n", back ? "PASS" : "FAIL");
-  g_net = saved;
   // Sidus payloads (ESP-LIGHTING-DESK docs/PROTOCOL.md)
   sidus::intensity(o, 100);
   check("Sidus 10%", o, "a80000000000000019" "8f");
@@ -1141,13 +920,21 @@ void selftest() {
     (ok ? g_pass : g_fail)++;
     say("%s ECDH P-256 key agreement\n", ok ? "PASS" : "FAIL");
   }
-  // AES-CCM round trip with a 4-byte MIC
+  // AES-CCM: the firmware's own (aether/mesh_crypto) against mbedTLS's, on random data, and back
   {
-    uint8_t key[16], nonce[13] = {1, 2, 3}, msg[11] = {0x26, 1, 2, 3}, ct[11], mic[4], pt[11];
+    uint8_t key[16], nonce[13], msg[20], ct[20], mic[4], ct2[20], mic2[4], pt[20];
     esp_fill_random(key, 16);
-    const bool ok = ccmEnc(key, nonce, msg, 11, ct, mic, 4) && ccmDec(key, nonce, ct, 11, pt, mic, 4) && !memcmp(pt, msg, 11);
+    esp_fill_random(nonce, 13);
+    esp_fill_random(msg, 20);
+    mbedtls_ccm_context c;
+    mbedtls_ccm_init(&c);
+    const bool ref = mbedtls_ccm_setkey(&c, MBEDTLS_CIPHER_ID_AES, key, 128) == 0 &&
+                     mbedtls_ccm_encrypt_and_tag(&c, 20, nonce, 13, nullptr, 0, msg, ct2, mic2, 4) == 0;
+    mbedtls_ccm_free(&c);
+    const bool ok = ref && mesh::ccmEnc(key, nonce, msg, 20, ct, mic, 4) && !memcmp(ct, ct2, 20) && !memcmp(mic, mic2, 4) &&
+                    mesh::ccmDec(key, nonce, ct, 20, pt, mic, 4) && !memcmp(pt, msg, 20);
     (ok ? g_pass : g_fail)++;
-    say("%s AES-CCM round trip\n", ok ? "PASS" : "FAIL");
+    say("%s AES-CCM matches mbedTLS\n", ok ? "PASS" : "FAIL");
   }
   say("Self-test: %d passed, %d failed\n", g_pass, g_fail);
 }
@@ -1183,7 +970,73 @@ void scanBeacons(uint32_t ms, bool stopOnFirst = false) {
   }
 }
 
-enum class JobKind : uint8_t { Line, Pair, Reset };
+enum class JobKind : uint8_t { Line, Pair, Reset, Battery };
+
+// Battery readings, by light address
+struct BatterySeen {
+  uint16_t addr = 0;
+  sidus::Battery b;
+  uint32_t atMs = 0;
+};
+BatterySeen g_batteries[8];
+portMUX_TYPE g_battMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool g_outputWaiting = false;
+struct BatteryMiss {
+  uint16_t addr = 0;
+  uint8_t n = 0;
+};
+BatteryMiss g_battMiss[8];  // (by address: the oldest goes when it's full)
+
+void noteBatteryAnswer(uint16_t addr, bool answered) {
+  portENTER_CRITICAL(&g_battMux);
+  int slot = -1;
+  for (int i = 0; i < 8; i++)
+    if (g_battMiss[i].addr == addr) slot = i;
+  for (int i = 0; i < 8 && slot < 0; i++)
+    if (!g_battMiss[i].addr) slot = i;
+  if (slot < 0) slot = 0;
+  g_battMiss[slot].addr = addr;
+  g_battMiss[slot].n = answered ? 0 : static_cast<uint8_t>(g_battMiss[slot].n < 255 ? g_battMiss[slot].n + 1 : 255);
+  portEXIT_CRITICAL(&g_battMux);
+}
+
+// Asks a light for its battery and waits for its answer (to us or to 0x0001)
+void readBattery(uint16_t addr) {
+  uint8_t acc[1 + sidus::kPayload];
+  acc[0] = sidus::kOpcode;
+  sidus::batteryAsk(acc + 1);
+  const uint8_t op[1] = {sidus::kOpcode};
+  {  // one try: the next is a minute away, and the radio is the lights'
+    sendAccess(addr, nullptr, acc, sizeof(acc));
+    const uint32_t until = millis() + 500;
+    while (static_cast<int32_t>(until - millis()) > 0) {
+      if (g_outputWaiting) return;  // a cue, a fader: the lights first (asked again in a minute)
+      Access a;
+      const uint32_t left = until - millis();
+      if (!await(op, 1, a, left < 50 ? left : 50)) continue;
+      sidus::Battery b;
+      if (a.src != addr || a.len != 1 + sidus::kPayload || !sidus::parseBattery(a.d + 1, b)) continue;
+      portENTER_CRITICAL(&g_battMux);
+      // Its own slot, else a free one, else the oldest
+      int slot = -1;
+      for (int i = 0; i < 8; i++)
+        if (g_batteries[i].addr == addr) slot = i;
+      for (int i = 0; i < 8 && slot < 0; i++)
+        if (!g_batteries[i].addr) slot = i;
+      if (slot < 0) {
+        slot = 0;
+        for (int i = 1; i < 8; i++)
+          if (millis() - g_batteries[i].atMs > millis() - g_batteries[slot].atMs) slot = i;
+      }
+      g_batteries[slot].addr = addr, g_batteries[slot].b = b, g_batteries[slot].atMs = millis();
+      portEXIT_CRITICAL(&g_battMux);
+      noteBatteryAnswer(addr, true);
+      return;
+    }
+    noteBatteryAnswer(addr, false);  // the whole wait, and no answer
+  }
+}
+
 struct Job {
   JobKind kind;
   uint16_t addr;
@@ -1199,12 +1052,33 @@ volatile bool g_pairedReady = false;
 Paired g_paired;
 
 void setPair(const char *state, const std::string &msg) {
-  if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (g_pairLock && xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(100)) == pdTRUE) {
     g_pairState = state;
     g_pairMsg = msg;
     xSemaphoreGive(g_pairLock);
   }
   say("Aputure pairing: %s%s%s\n", state, msg.empty() ? "" : ", ", msg.c_str());
+}
+
+// Reset jobs, by light address, for the page (A-137: Remove dropped the light's device key at once,
+// though the reset might never arrive)
+struct ResetSeen {
+  uint16_t addr = 0;
+  volatile uint8_t state = 0;  // ResetState
+};
+ResetSeen g_resets[4];
+portMUX_TYPE g_resetMux = portMUX_INITIALIZER_UNLOCKED;
+void noteReset(uint16_t addr, ResetState st) {
+  portENTER_CRITICAL(&g_resetMux);
+  int slot = -1;
+  for (int i = 0; i < 4; i++)
+    if (g_resets[i].addr == addr) slot = i;
+  for (int i = 0; i < 4 && slot < 0; i++)
+    if (!g_resets[i].addr || g_resets[i].state != static_cast<uint8_t>(ResetState::Resetting)) slot = i;
+  if (slot < 0) slot = 0;
+  g_resets[slot].addr = addr;
+  g_resets[slot].state = static_cast<uint8_t>(st);
+  portEXIT_CRITICAL(&g_resetMux);
 }
 
 bool resetNode(uint16_t addr, const uint8_t devKey[16]) {
@@ -1216,7 +1090,7 @@ bool resetNode(uint16_t addr, const uint8_t devKey[16]) {
 }
 
 void pair(uint16_t addr) {
-  if (!g_net.have) return setPair("failed", "no Sidus keys"), void();
+  if (!net().have) return setPair("failed", "no Sidus keys"), void();
   setPair("scanning", "looking for a light waiting to pair");
   scanBeacons(15000, true);
   if (!g_nBeacons)
@@ -1225,6 +1099,14 @@ void pair(uint16_t addr) {
   int best = 0;
   for (int i = 1; i < g_nBeacons; i++)
     if (g_beacons[i].rssi > g_beacons[best].rssi) best = i;
+  // A-139: another device waiting to pair close behind may be someone else's light (another
+  // crew's, at a venue): it used to take the strongest, whoever's it was. Not a guess: say so.
+  const int second = sidusRunnerUp(g_beacons, g_nBeacons, best);
+  if (second >= 0 && g_beacons[best].rssi - g_beacons[second].rssi < kPairMarginDb)
+    return setPair("failed", std::to_string(g_nBeacons) + " devices are waiting to pair (" + std::to_string(g_beacons[best].rssi) +
+                                 " and " + std::to_string(g_beacons[second].rssi) +
+                                 " dBm). Reset only the light to add, or hold it closer to the node than the others"),
+           void();
   setPair("pairing", "found one at " + std::to_string(g_beacons[best].rssi) + " dBm");
   uint8_t devKey[16], elements = 1;
   if (!provision(g_beacons[best].uuid, addr, devKey, elements))
@@ -1255,7 +1137,7 @@ void runLine(const char *line) {
   if (cmd == "selftest") return selftest();
   if (cmd == "scan") {
     if (!takeAir()) return say("Couldn't get the radio\n"), void();
-    scanBeacons(n >= 2 ? static_cast<uint32_t>(a) * 1000 : 10000);
+    scanBeacons(sidusScanMs(n >= 2, a));  // 1-30 s: no light is sent to while it listens
     giveAir();
     return;
   }
@@ -1272,9 +1154,17 @@ void task(void *) {
     } else if (!takeAir()) {
       say("Couldn't get the radio\n");
       if (j.kind == JobKind::Pair) setPair("failed", "the radio was busy");
+      if (j.kind == JobKind::Reset) noteReset(j.addr, ResetState::NoAnswer);
     } else {
-      if (j.kind == JobKind::Pair) pair(j.addr);
-      else say("Reset light %04x: %s\n", j.addr, resetNode(j.addr, j.devKey) ? "done" : "no answer");
+      if (j.kind == JobKind::Pair) {
+        pair(j.addr);
+      } else if (j.kind == JobKind::Battery) {
+        readBattery(j.addr);
+      } else {
+        const bool ok = resetNode(j.addr, j.devKey);
+        noteReset(j.addr, ok ? ResetState::Done : ResetState::NoAnswer);
+        say("Reset light %04x: %s\n", j.addr, ok ? "done" : "no answer");
+      }
       giveAir();
     }
     g_busy = false;
@@ -1284,20 +1174,17 @@ void task(void *) {
 class Encoder : public SidusEncoder {
  public:
   size_t encode(uint16_t dst, const uint8_t payload[sidus::kPayload], uint8_t adv[31]) override {
-    if (!g_net.have) return 0;
-    uint8_t acc[11], tp[16], nonce[13], pdu[29];
+    // (g_spent: the keys or the address came from elsewhere and the count isn't this board's.
+    // Nothing is sent until main.cpp has moved it to a fresh address, a second later at most; it
+    // used to send with its own count meanwhile, which lights that had heard a higher one ignored,
+    // or which left them ignoring the address's real owner.)
+    if (!net().have || g_spent) return 0;
+    uint8_t acc[1 + sidus::kPayload];
     acc[0] = sidus::kOpcode;
     memcpy(acc + 1, payload, sidus::kPayload);
     const uint32_t seq = nextSeq();
-    appNonce(nonce, false, false, seq, kOwnAddr, dst);
-    tp[0] = static_cast<uint8_t>(0x40 | g_net.aid);
-    if (!ccmEnc(g_net.appKey, nonce, acc, 11, tp + 1, tp + 12, 4)) return 0;
-    const size_t n = netEncode(false, kTtl, seq, kOwnAddr, dst, tp, 16, pdu);
-    if (!n) return 0;
-    adv[0] = static_cast<uint8_t>(n + 1);
-    adv[1] = 0x2A;
-    memcpy(adv + 2, pdu, n);
-    return n + 2;
+    if (!seq) return 0;  // none is safe to use yet (A-138): the driver holds a moment and tries again
+    return mesh::accessAdv(net(), kTtl, seq, ownAddr(), dst, acc, sizeof(acc), adv);
   }
 } g_encoder;
 
@@ -1307,36 +1194,96 @@ void begin(Advertiser &adv) {
   g_adv = &adv;
   g_outLock = xSemaphoreCreateMutex();
   g_pairLock = xSemaphoreCreateMutex();
-  g_rx = xQueueCreate(32, sizeof(Rx));
   g_jobs = xQueueCreate(4, sizeof(Job));
   hci::onReport2(onReport);
   loadSeq();
-  xTaskCreatePinnedToCore(task, "sidus", 12288, nullptr, 1, nullptr, 1);
+  // (the task and its report queue start with the first job: O-02)
 }
 
-void setKeys(const NodeConfig &cfg) {
-  if (g_busy) return;  // a job is using them; the next config change applies
-  g_net.have = cfg.hasSidusKeys;
-  memcpy(g_net.netKey, cfg.sidusNetKey, 16);
-  memcpy(g_net.appKey, cfg.sidusAppKey, 16);
-  g_net.iv = cfg.sidusIv;
-  g_ownAddr = cfg.sidusAddr;
-  if (g_net.have) derive();
+namespace {
+// The keys just went in: what they mean for this board's address and count
+void afterKeys() {
+  if (!g_adv) return;  // not started (what this board last sent with isn't read yet)
+  const mesh::KeySet &k = g_keys.current();
+  const uint32_t fp = fingerprint(k);
+  switch (sidusAddrState(g_fpKnown, g_fp, fp)) {
+    case SidusAddr::RecordAsOwn: saveFp(fp); break;
+    case SidusAddr::Own: g_spent = false; break;
+    case SidusAddr::Forget: saveFp(0), g_spent = false; break;
+    case SidusAddr::Move: g_spent = true; break;  // main.cpp takes a fresh address
+  }
+  if (fp && !g_spent) noteSent(k, k.addr);
 }
+}  // namespace
+
+void setKeys(const NodeConfig &cfg) {
+  if (g_keys.set(keysOf(cfg), g_busy)) afterKeys();
+  else say("Sidus keys: a job is using the old ones; the new ones go in when it ends\n");
+}
+
+void sentFrom(std::vector<uint16_t> &out) { g_sent.addTo(out); }
+
+bool addressSpent() { return net().have && (g_spent || sidusSeqSpent(g_seq.next)); }
+
+void startAddress(const NodeConfig &cfg, bool fromOne) {
+  if (fromOne) {
+    portENTER_CRITICAL(&g_seqMux);
+    g_seq.restart(1);
+    portEXIT_CRITICAL(&g_seqMux);
+  }
+  // The address first, then the count: a power cut between the two leaves a count that is too
+  // high for the new address (harmless), never one that starts over on the old
+  const mesh::KeySet k = keysOf(cfg);
+  saveFp(fingerprint(k));
+  noteSent(k, k.addr);
+  portENTER_CRITICAL(&g_seqMux);
+  const uint32_t upTo = g_seq.next + mesh::SeqAlloc::kBlock;
+  portEXIT_CRITICAL(&g_seqMux);
+  const bool ok = saveSeq(upTo);
+  portENTER_CRITICAL(&g_seqMux);
+  g_seq.stored(upTo, ok, millis());
+  portEXIT_CRITICAL(&g_seqMux);
+  g_spent = false;
+}
+
+uint32_t sequence() { return g_seq.next; }
+uint32_t sequenceStoreFails() { return g_seq.fails; }
 
 SidusEncoder &encoder() { return g_encoder; }
 
 bool loop() {
-  if (g_wantAir && !g_haveAir) {
-    g_adv->stop();  // whatever the light drivers had on air
-    g_haveAir = true;
+  // Keys that came while a job had the old ones (A-80)
+  if (g_keys.pending() && !g_busy && g_keys.apply(false)) {
+    afterKeys();
+    say("Sidus keys: the new ones are in\n");
   }
-  return !g_wantAir;
+  storeSeqIfDue();  // (O-18: the count ahead, between messages)
+  return g_air.loop([] { g_adv->stop(); });
 }
 
-static bool queueJob(const Job &j) { return g_jobs && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
+void onAirBack(void (*fn)()) { g_airBack = fn; }
+
+// The task that runs the jobs (pairing, battery reads, resets, the self-test) and its queue of
+// scan reports start with the first job: a node with no Aputure light never pays for them (O-02:
+// 12 KB of stack and 1.3 KB of queue on every node). Its stack's low-water mark is in the status
+// (aputure.taskStackFree) so it can be sized from a real reading.
+TaskHandle_t g_task = nullptr;
+constexpr uint32_t kTaskStack = 12288;
+
+static bool startTask() {
+  if (g_task) return true;
+  if (!g_rx) g_rx = xQueueCreate(32, sizeof(Rx));
+  if (!g_rx) return false;
+  if (xTaskCreatePinnedToCore(task, "sidus", kTaskStack, nullptr, 1, &g_task, 1) != pdPASS) return g_task = nullptr, false;
+  return true;
+}
+
+static bool queueJob(const Job &j) { return g_jobs && startTask() && xQueueSend(g_jobs, &j, 0) == pdTRUE; }
+
+int taskStackFree() { return g_task ? static_cast<int>(uxTaskGetStackHighWaterMark(g_task)) : -1; }
 
 bool startPairing(uint16_t addr) {
+  if (!g_jobs) return false;  // Bluetooth is off
   if (g_busy || (g_jobs && uxQueueMessagesWaiting(g_jobs))) return false;
   Job j{};
   j.kind = JobKind::Pair;
@@ -1346,6 +1293,12 @@ bool startPairing(uint16_t addr) {
 }
 
 void pairStatus(std::string &state, std::string &msg) {
+  // Bluetooth didn't start (begin() never ran): no lock to take. Taking a null one asserted, so
+  // every status poll restarted the node (A-82).
+  if (!g_pairLock) {
+    state = "idle", msg = "Bluetooth is off: it didn't start. Restart the node.";
+    return;
+  }
   if (xSemaphoreTake(g_pairLock, pdMS_TO_TICKS(50)) == pdTRUE) {
     state = g_pairState;
     msg = g_pairMsg;
@@ -1360,12 +1313,30 @@ bool takePaired(Paired &out) {
   return true;
 }
 
-void resetLight(uint16_t addr, const uint8_t devKey[16]) {
+bool resetLight(uint16_t addr, const uint8_t devKey[16]) {
   Job j{};
   j.kind = JobKind::Reset;
   j.addr = addr;
   memcpy(j.devKey, devKey, 16);
-  queueJob(j);
+  if (!queueJob(j)) return false;
+  noteReset(addr, ResetState::Resetting);
+  return true;
+}
+
+ResetState resetState(uint16_t addr) {
+  ResetState st = ResetState::None;
+  portENTER_CRITICAL(&g_resetMux);
+  for (const ResetSeen &r : g_resets)
+    if (r.addr == addr) st = static_cast<ResetState>(r.state);
+  portEXIT_CRITICAL(&g_resetMux);
+  return st;
+}
+
+void forgetReset(uint16_t addr) {
+  portENTER_CRITICAL(&g_resetMux);
+  for (ResetSeen &r : g_resets)
+    if (r.addr == addr) r.addr = 0, r.state = 0;
+  portEXIT_CRITICAL(&g_resetMux);
 }
 
 bool legacyLight(Paired &out, uint8_t netKey[16], uint8_t appKey[16]) {
@@ -1406,13 +1377,61 @@ bool command(const std::string &line) {
   return true;
 }
 
-std::string output() {
-  std::string s;
+bool keysLoaded() { return net().have; }
+
+bool busy() { return g_busy || (g_jobs && uxQueueMessagesWaiting(g_jobs)); }
+
+bool askBattery(uint16_t addr) {
+  if (!net().have || busy()) return false;
+  Job j{};
+  j.kind = JobKind::Battery;
+  j.addr = addr;
+  return queueJob(j);
+}
+
+void setOutputWaiting(bool on) { g_outputWaiting = on; }
+
+uint8_t batteryMisses(uint16_t addr) {
+  uint8_t n = 0;
+  portENTER_CRITICAL(&g_battMux);
+  for (const BatteryMiss &m : g_battMiss)
+    if (m.addr == addr) n = m.n;
+  portEXIT_CRITICAL(&g_battMux);
+  return n;
+}
+
+bool battery(uint16_t addr, sidus::Battery &out, uint32_t &ageMs) {
+  bool ok = false;
+  portENTER_CRITICAL(&g_battMux);
+  const uint32_t now = millis();
+  for (BatterySeen &s : g_batteries) {
+    if (s.addr != addr || !s.atMs) continue;
+    if (now - s.atMs > kBatteryFreshMs) {  // too old to show: the slot is free again
+      s = BatterySeen();
+      continue;
+    }
+    out = s.b, ageMs = now - s.atMs, ok = true;
+  }
+  portEXIT_CRITICAL(&g_battMux);
+  return ok;
+}
+
+size_t outputSize() {
+  size_t n = 0;
   if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(100)) == pdTRUE) {
-    s = g_out;
+    n = g_out.size();
     xSemaphoreGive(g_outLock);
   }
-  return s;
+  return n;
+}
+
+size_t outputPiece(size_t from, char *dst, size_t cap) {
+  size_t n = 0;
+  if (g_outLock && xSemaphoreTake(g_outLock, pdMS_TO_TICKS(100)) == pdTRUE) {
+    for (; n < cap && from + n < g_out.size(); n++) dst[n] = g_out[from + n];
+    xSemaphoreGive(g_outLock);
+  }
+  return n;
 }
 
 }  // namespace sidus_mesh

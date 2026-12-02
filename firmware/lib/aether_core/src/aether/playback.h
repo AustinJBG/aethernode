@@ -16,8 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <functional>
 #include <vector>
 
+#include "by_light.h"
 #include "hal.h"
 #include "merge.h"
 #include "output_driver.h"
@@ -26,6 +28,15 @@
 namespace aether {
 
 enum class FadeCurve : uint8_t { Linear, SCurve };
+
+// A cue list's place in time, as times left from now (a node's clock means nothing to another)
+struct CueTiming {
+  uint8_t list = 0;
+  int16_t cue = -1;      // its cue, -1 = none
+  int16_t pending = -1;  // a cue waiting for its delay, -1 = none
+  bool follow = false;   // the cue goes on to the next by itself
+  uint32_t fadeLeftMs = 0, followLeftMs = 0, pendingLeftMs = 0;
+};
 
 struct SceneLight {
   uint8_t lightId = 0;
@@ -71,6 +82,10 @@ struct ScheduleEvent {
 
 // True if the event should run in this minute (weekday 0 = Sunday, minute of the day)
 bool scheduleDue(const ScheduleEvent &e, int weekday, int minuteOfDay);
+// A day number for runSchedule that goes up by one each day, over the new year too (A-76: the
+// year * 366 + day of the year it used jumped at the new year, and a jump runs no missed minutes).
+// year as in struct tm (since 1900), yday 0-365.
+int scheduleDay(int year, int yday);
 
 struct Show {
   std::vector<Scene> scenes;
@@ -82,7 +97,20 @@ struct Show {
 std::string showToJson(const Show &show);
 // Replaces `show` with the JSON's contents; on error `show` is unchanged.
 bool showFromJson(const std::string &json, Show &show, std::string &err);
+// The same from text that isn't a string of its own (part of a bigger one): no copy is made
+bool showFromJson(const char *json, size_t n, Show &show, std::string &err);
+// Cuts `s` to at most `maxBytes` bytes without splitting a UTF-8 character. Names are held to 32
+// bytes: a longer one is shortened when it's recorded or loaded (it used to be accepted when
+// recorded and then make the whole saved show unreadable).
+void clipUtf8(std::string &s, size_t maxBytes = 32);
 const Scene *findScene(const Show &show, uint16_t id);
+
+// A whole show from a page, which says which revision of the show it loaded (hasBase false: a
+// sender that doesn't say, as before 0.19.19; taken as it is). Stale: the show has changed since
+// (another page, Companion, the cluster) and none of it is taken, or that work would be undone.
+// Applied: the show is replaced and the revision goes up.
+enum class ShowEdit : uint8_t { Applied, Stale, Bad };
+ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err);
 uint16_t nextSceneId(const Show &show);
 const CueList *findList(const Show &show, uint8_t id);
 size_t cueCount(const Show &show);  // across every list
@@ -121,7 +149,11 @@ class Playback {
 
   // Record what's lit right now (from any source) as a new scene, or over an existing one (id).
   // Returns the scene's id, 0 if the show is full.
-  uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0);
+  // mustBeNew: `id` is for a new look, so if a look has it already nothing is recorded (0). A
+  // page that picked the next free id from an old copy of the show replaced another page's look.
+  uint16_t record(const std::string &name, uint32_t fadeMs, uint16_t id = 0, bool mustBeNew = false);
+  // How many lights it holds a state for (memory: each is a separate small block)
+  size_t lightStates() const { return st_.count() + prog_.count(); }
 
   // Cue lists (list = its id, 1-8)
   bool cueGo(uint8_t list = 1);    // next cue (the first, if none is running)
@@ -134,6 +166,15 @@ class Playback {
   // put a cue list back at the cue it was on (-1 = none), without running anything
   void hold(uint8_t lightId, const FixtureValues &v) { fadeTo(lightId, v, 0, FadeCurve::Linear); }
   void setCuePosition(uint8_t list, int cue);
+  // Where a cue list is in time (0.23.0, A-61): what the leader sends, so whoever leads next
+  // carries on with its fade, delay and follow (they used to stop where they were)
+  CueTiming timing(uint8_t list) const;
+  // Carries on from the held look: the cue fades the rest of the way, then follows on time
+  void resume(const CueTiming &t);
+  // The last look recalled (not by a cue), while its fade runs: 0 when none
+  uint16_t fadingScene(uint32_t &leftMs) const;
+  // That look again over what's held, the rest of its fade (no one-shot effects fired again)
+  void resumeScene(uint16_t id, uint32_t leftMs);
 
   // Clear everything: the programmer, the looks and the cue lists. Every light goes back to the
   // network (playback stops controlling them).
@@ -142,12 +183,34 @@ class Playback {
   // Runs a schedule event's action now (whether or not it's on). False if its target is gone.
   bool runEvent(const ScheduleEvent &e);
   // Runs every event due in this minute, once per minute: call it with the local time whenever
-  // the clock is set. dayKey is any number that changes each day (e.g. the day of the year).
-  // Returns how many ran.
+  // the clock is set. dayKey goes up by one each day (scheduleDay). Returns how many ran.
+  // Minutes it wasn't called for, up to kCatchUpMin back, run then, each once (A-76: a busy loop,
+  // a restart or the spring clock change skipping 18:00 lost the event). The clock going back up
+  // to kRepeatMin (the autumn change) runs nothing until it passes the last minute run; further
+  // back, or forward by more than kCatchUpMin, is a new clock: only that minute runs.
+  static constexpr int32_t kCatchUpMin = 90, kRepeatMin = 120;
   int runSchedule(int dayKey, int weekday, int minuteOfDay);
+  // The last minute run (dayKey * 1440 + minute, -1 = none): kept over a restart (A-77)
+  int32_t lastScheduleKey() const { return lastScheduleKey_; }
+  void setLastScheduleKey(int32_t k) { lastScheduleKey_ = k; }
+  // A cluster member, which doesn't run the schedule (the leader does): it notes each minute as
+  // seen, so that taking over the lead mid-minute doesn't run that minute's events again (T-10: a
+  // Go run by the old leader at 18:30:00 ran a second time on the new one, advancing the list
+  // twice). Minutes after the last one seen still catch up as usual.
+  void scheduleSeen(int dayKey, int minuteOfDay) { lastScheduleKey_ = dayKey * 1440 + minuteOfDay; }
 
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();
+
+  // A look's or cue's Go reached a light whose look has a one-shot effect (fxOneShot): fire it,
+  // so going to the same look again fires it again (see NodeCore::fire)
+  std::function<void(uint8_t lightId)> onFire;
+  // A look recalled, a cue run or a light set here touched this light: wake it if it was put to
+  // sleep (NodeCore::wake). A-126: a sleeping light stayed dark when the same look was recalled.
+  std::function<void(uint8_t lightId)> onWake;
+  // Clear all from the schedule: what goes with release() on the page, OSC and the console (the
+  // effects and the parks: NodeCore). A-143: the schedule's Clear all left them running.
+  std::function<void()> onReleaseAll;
 
   bool controls(uint8_t lightId) const { return st_[lightId].active || prog_[lightId].active; }
   // What a light was last set to locally (the end of its fade): the programmer's value, else the
@@ -164,22 +227,39 @@ class Playback {
   bool fading() const;
   // Removes a scene and any cue that uses it
   bool deleteScene(uint16_t id);
+  // A look's name and stored fade, and nothing else in the show: name "" keeps it (cut to 32
+  // bytes), fadeMs < 0 keeps it. False if there's no such look. (The page used to save the whole
+  // show for this, which saved its unsaved cue and schedule edits too.)
+  bool setScene(uint16_t id, const std::string &name, int32_t fadeMs);
 
  private:
-  struct LightState {  // 512 of these: the order packs it into 32 bytes
-    uint32_t start = 0, dur = 0;
+  struct LightState {  // two per light in use: 32 bytes, the fade's length and the flags share a word
+    uint32_t start = 0;
+    uint32_t dur : 24;       // the fade, ms (up to 4.6 h; fades stop at 600 s)
+    uint32_t active : 1;
+    uint32_t releasing : 1;  // programmer: fading back to what's under it
+    uint32_t scurve : 1;     // the fade's curve is S (else linear)
     FixtureValues from, to, cur;
-    bool active = false;
-    bool releasing = false;  // programmer: fading back to what's under it
-    FadeCurve curve = FadeCurve::Linear;
+    LightState() : dur(0), active(0), releasing(0), scurve(0) {}
+    void setDur(uint32_t ms) { dur = ms > 0xFFFFFF ? 0xFFFFFF : ms; }
   };
+  static_assert(sizeof(LightState) <= 32, "LightState: two per light");
   struct ListState {
     int cue = -1;
     int pending = -1;          // cue waiting for its delay
     uint32_t pendingAt = 0;
     bool followArmed = false;  // current cue follows when its fade is done
-    uint32_t fadeEnd = 0;
+    uint32_t fadeEnd = 0;      // when it follows: the fade's end plus the cue's follow time
+    uint32_t fadeAt = 0;       // when the current cue's fade ends
+    uint16_t cueScene = 0;     // the current cue's look, to find it again after an edit (0 = not yet)
   };
+  // The list's place after the show changed under it (A-142): the same cue where it went, or,
+  // when that cue is gone, just before where it was (GO runs the next). It was reset or left on
+  // an index that now meant another cue.
+  void keepPlace(uint8_t list);
+  void keepPlaces();
+  uint16_t scene_ = 0;  // the last look recalled by goScene, and when its fade ends
+  uint32_t sceneAt_ = 0;
   void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);
   void progTo(uint8_t lightId, const FixtureValues &v, uint32_t ms);
   void progRelease(uint8_t lightId, uint32_t ms);
@@ -193,8 +273,9 @@ class Playback {
   Merger &merger_;
   const Patch &patch_;
   Show &show_;
-  LightState st_[256];    // looks and cues
-  LightState prog_[256];  // the programmer, over them
+  // By light ID, for the lights that have been given a value (these were 256 entries each: 16 KB)
+  ByLight<LightState> st_;    // looks and cues
+  ByLight<LightState> prog_;  // the programmer, over them
   uint16_t editing_ = 0;
 
   ListState lists_[kMaxLists];  // by list id - 1

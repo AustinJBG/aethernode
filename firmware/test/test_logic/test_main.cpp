@@ -1,10 +1,14 @@
 // Channel map, console parsing and throughput test runner.
 #include <unity.h>
 
+#include <cstring>
+
 #include "../fakes.h"
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
 #include "aether/console.h"
+#include "aether/light_tests.h"
+#include "aether/loop_stage.h"
 #include "aether/pairing.h"
 #include "aether/throughput_test.h"
 
@@ -127,6 +131,44 @@ void test_console_needs_key_and_never_prints_it() {
   TEST_ASSERT_EQUAL(2, r.adv.started.size());
 }
 
+// "key" and "newkey" replace the key the paired bulbs answer to, and the board stores it at once:
+// with lights paired they need the word confirm. (The help called both "RAM only".)
+void test_console_key_in_use_needs_confirm() {
+  ConsoleRig r;
+  uint8_t was[4];
+  auto key = [&](uint8_t out[4]) { memcpy(out, r.drv.encoder().meshKey(), 4); };
+  auto same = [&] {
+    uint8_t now[4];
+    key(now);
+    return memcmp(now, was, 4) == 0;
+  };
+  r.con.handleLine("key 1234abcd");  // no key yet: taken
+  TEST_ASSERT_TRUE(r.drv.hasMeshKey());
+  r.con.handleLine("key 0a0b0c0d");  // no lights paired: replaced freely
+  key(was);
+  TEST_ASSERT_EQUAL_HEX8(0x0a, was[0]);
+  r.con.setLightIds({1, 2, 3});
+  r.log.text.clear();
+  r.con.handleLine("key 11223344");
+  TEST_ASSERT_TRUE(same());
+  TEST_ASSERT_TRUE(r.log.text.find("3 lights are paired") != std::string::npos);
+  r.con.handleLine("newkey");
+  TEST_ASSERT_TRUE(same());
+  r.con.handleLine("key 11223344 yes");  // any other word is not the word
+  TEST_ASSERT_TRUE(same());
+  r.con.handleLine("key 11223344 confirm");
+  TEST_ASSERT_FALSE(same());
+  key(was);
+  TEST_ASSERT_EQUAL_HEX8(0x11, was[0]);
+  r.con.handleLine("newkey confirm");
+  TEST_ASSERT_FALSE(same());
+  // and the help no longer says the key stays in RAM
+  r.log.text.clear();
+  r.con.printHelp();
+  TEST_ASSERT_TRUE(r.log.text.find("RAM only, never printed") == std::string::npos);
+  TEST_ASSERT_TRUE(r.log.text.find("saved on the board") != std::string::npos);
+}
+
 void test_console_tune() {
   ConsoleRig r;
   r.con.handleLine("tune dur 35");
@@ -136,6 +178,66 @@ void test_console_tune() {
   TEST_ASSERT_EQUAL(2, r.drv.tunables().gapMs);
   TEST_ASSERT_EQUAL(1, r.drv.tunables().repeat);
   TEST_ASSERT_TRUE(r.log.text.find("ERR bad value") != std::string::npos);
+}
+
+// A-140: stopping the tests stops every one of them sending, not only the holds
+void test_light_tests_stop_together() {
+  using K = LightTests::Kind;
+  LightTests t;
+  uint32_t now = 1000;
+  t.startMatch(1, now);
+  t.startLed(2, now);
+  int match = 0, led = 0;
+  for (; now < 4000; now += 10)
+    for (LightTests::Send s = t.due(now); s.kind != K::None; s = t.due(now)) (s.kind == K::Match ? match : led)++;
+  TEST_ASSERT_EQUAL(2, match);  // white LEDs, then RGB white at 1.5 s
+  TEST_ASSERT_EQUAL(3, led);    // step 1 twice, step 2 once so far
+  TEST_ASSERT_EQUAL(2, t.stop(K::Led));  // (its light, for the caller to let go)
+  TEST_ASSERT_TRUE(t.running(K::Match));
+  t.stop(K::None);  // the page's Release, Flash's Stop
+  for (uint32_t end = now + 3000; now < end; now += 10) TEST_ASSERT_TRUE(t.due(now).kind == K::None);
+  TEST_ASSERT_FALSE(t.running(K::None));
+  // a test starting on a light ends the others on it; Flash stopped on a light ends its tests
+  t.startMatch(3, now);
+  t.startRaw(3, now);
+  t.stopOn(3, K::Raw);
+  TEST_ASSERT_FALSE(t.running(K::Match));
+  TEST_ASSERT_TRUE(t.running(K::Raw));
+  t.stopOn(3);
+  TEST_ASSERT_FALSE(t.running(K::Raw));
+  // the LED test runs its 8 steps of 2 s, each sent twice, then stops by itself
+  LightTests l;
+  l.startLed(4, 0);
+  int sends = 0;
+  for (uint32_t m = 0; m < 20000; m += 10)
+    for (LightTests::Send s = l.due(m); s.kind != K::None; s = l.due(m)) sends++, TEST_ASSERT_EQUAL(4, s.light);
+  TEST_ASSERT_EQUAL(16, sends);
+  TEST_ASSERT_EQUAL(-1, l.ledStep());
+}
+
+// A-141: a deadline is never 0 (none), even over the clock's wrap; the command tester's hold is
+// let go once it passes, so it doesn't read as on again 25 days later
+void test_deadlines() {
+  const uint32_t at = 0xFFFFFFFFu - 1499;
+  const uint32_t d = armDeadline(at, 1500);
+  TEST_ASSERT_TRUE(d != 0);
+  TEST_ASSERT_FALSE(deadlinePassed(d, at + 1499));
+  TEST_ASSERT_TRUE(deadlinePassed(d, at + 1501));
+  TEST_ASSERT_FALSE(deadlinePassed(0, 12345));  // none never comes
+  TEST_ASSERT_TRUE(armDeadline(5, 0) == 5);
+  using K = LightTests::Kind;
+  LightTests t;
+  t.startRaw(1, 1000);
+  TEST_ASSERT_TRUE(t.due(1000).kind == K::None);  // after the hold's own white
+  TEST_ASSERT_TRUE(t.due(1000 + LightTests::kAfterHoldMs).kind == K::Raw);
+  t.startRaw(1, 2000);  // held already: at once
+  TEST_ASSERT_TRUE(t.due(2000).kind == K::Raw);
+  for (uint32_t m = 2000; m < 2000 + LightTests::kRawHoldMs + 1000; m += 500) t.due(m);
+  TEST_ASSERT_FALSE(t.running(K::Raw));
+  const uint32_t later = 2000 + 25u * 86400000u;
+  t.startRaw(1, later);
+  TEST_ASSERT_TRUE(t.due(later).kind == K::None);  // a new hold: it waits for the hold's white
+  TEST_ASSERT_TRUE(t.due(later + LightTests::kAfterHoldMs).kind == K::Raw);
 }
 
 void test_burst_runs_and_reports() {
@@ -184,8 +286,55 @@ void test_sweep_restores_tunables() {
   TEST_ASSERT_EQUAL(ThroughputTest::defaultGrid().size(), results);
 }
 
+// A-43: a stuck report names the part of the loop it stopped in, and the request it was answering
+static void test_stuck_report_names_the_stage() {
+  char b[96];
+  loop_stage::describe(b, sizeof b, loop_stage::Web, "POST /api/show");
+  TEST_ASSERT_EQUAL_STRING("It was in the web server (POST /api/show)", b);
+  loop_stage::describe(b, sizeof b, loop_stage::Cluster, "");
+  TEST_ASSERT_EQUAL_STRING("It was in the cluster link", b);
+  loop_stage::describe(b, sizeof b, loop_stage::Aputure, nullptr);
+  TEST_ASSERT_EQUAL_STRING("It was in the Aputure radio", b);
+  loop_stage::describe(b, sizeof b, loop_stage::None, "GET /");
+  TEST_ASSERT_EQUAL_STRING("Where in the loop isn't known", b);
+  loop_stage::describe(b, sizeof b, 200, nullptr);  // (kept memory from another firmware)
+  TEST_ASSERT_EQUAL_STRING("Where in the loop isn't known", b);
+  for (uint8_t s = 1; s < loop_stage::Count; s++) TEST_ASSERT_TRUE(loop_stage::name(s)[0] != 0);
+  char small[12];
+  loop_stage::describe(small, sizeof small, loop_stage::Web, "POST /api/show");  // cut, still ended
+  TEST_ASSERT_EQUAL(11, strlen(small));
+}
+
+// T-15: the loop watchdog's sums. A beat made after the watchdog read the time is not "stuck" (it
+// was 4294967 s and restarted a node mid-show); 19,999 ms quiet is fine and 20,000 is not, across
+// the 49.7-day wrap too
+static void test_watchdog_arithmetic() {
+  using namespace loop_stage;
+  TEST_ASSERT_FALSE(stuck(1000, 1005, 20000));
+  TEST_ASSERT_EQUAL_INT32(-5, quietMs(1000, 1005));
+  TEST_ASSERT_FALSE(stuck(20999, 1000, 20000));
+  TEST_ASSERT_TRUE(stuck(21000, 1000, 20000));
+  TEST_ASSERT_EQUAL_INT32(19, quietMs(3, 0xFFFFFFF0u));
+  TEST_ASSERT_FALSE(stuck(3, 0xFFFFFFF0u, 20000));
+  TEST_ASSERT_TRUE(stuck(19984, 0xFFFFFFF0u, 20000));
+  TEST_ASSERT_FALSE(stuck(0xFFFFFFF0u, 3, 20000));  // a beat just after the wrap, read before it
+  // the out-of-memory window
+  TEST_ASSERT_TRUE(failedJustBefore(100, 95));
+  TEST_ASSERT_FALSE(failedJustBefore(100, 94));
+  TEST_ASSERT_FALSE(failedJustBefore(5, 100));  // stamped after the crash: not this crash's
+  char b[24];
+  duration(b, sizeof b, 119);
+  TEST_ASSERT_EQUAL_STRING("119 s", b);
+  duration(b, sizeof b, 900);
+  TEST_ASSERT_EQUAL_STRING("15 min", b);
+  duration(b, sizeof b, 3 * 3600 + 7 * 60 + 5);
+  TEST_ASSERT_EQUAL_STRING("3 h 7 min", b);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_watchdog_arithmetic);
+  RUN_TEST(test_stuck_report_names_the_stage);
   RUN_TEST(test_map_off_cases);
   RUN_TEST(test_map_color_and_brightness);
   RUN_TEST(test_map_white_only);
@@ -194,9 +343,12 @@ int main(int, char **) {
   RUN_TEST(test_parse_mesh_key);
   RUN_TEST(test_parse_targets);
   RUN_TEST(test_console_needs_key_and_never_prints_it);
+  RUN_TEST(test_console_key_in_use_needs_confirm);
   RUN_TEST(test_console_tune);
   RUN_TEST(test_burst_runs_and_reports);
   RUN_TEST(test_ramp_drops_stale_values);
   RUN_TEST(test_sweep_restores_tunables);
+  RUN_TEST(test_light_tests_stop_together);
+  RUN_TEST(test_deadlines);
   return UNITY_END();
 }

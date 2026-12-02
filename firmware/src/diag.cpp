@@ -6,16 +6,21 @@
 #include <esp_core_dump.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <rom/ets_sys.h>
 
 #include <cstdio>
 #include <cstring>
 
+#include "aether/loop_stage.h"
 #include "aether/version.h"
 
 namespace diag {
 namespace {
 
-constexpr uint32_t kMagic = 0xAE7D1A60;
+constexpr uint32_t kMagic = 0xAE7D1A63;  // (...61 before radioStuck, ...62 before stage and route: a new field would be read uninitialised)
 
 // Survives a crash or a watchdog restart (not a power cut)
 struct Kept {
@@ -27,16 +32,46 @@ struct Kept {
   uint32_t failUpS;
   uint32_t fails;
   char failFn[24];
+  uint32_t stuck;  // the watchdog below made it crash: the loop hadn't run for kStuckMs
+  uint32_t netStuck;  // netStuck() restarted it: nothing could be sent for this many s
+  uint32_t netFree, netBlock;  // memory then
+  uint32_t radioStuck, radioError;  // radioStuck() restarted it: every advertisement refused this many s, the last error
+  uint8_t stage;   // where the loop was (aether/loop_stage.h, A-43)
+  char route[40];  // and the request the web server was answering, "" when none
 };
 RTC_NOINIT_ATTR Kept g_kept;
 
 Kept g_atBoot;  // what was kept when this boot started
 bool g_keptValid = false;
 const char *g_restart = "power on";
+int g_code = 0;  // esp_reset_reason, or kNetStuckReason
 bool g_crashed = false;
 std::string g_lastCrash;
 uint32_t g_crashes = 0;
 volatile uint32_t g_fails = 0;
+volatile uint32_t g_beatMs = 0;
+
+void (*volatile g_everySecond)() = nullptr;
+// Each task's stack never used so far, in bytes (T-23: the stack sizes were guesses both ways;
+// now the status and the 10-minute MEM line show the readings to size them from)
+TaskHandle_t g_watchTask = nullptr;
+uint32_t g_loopStackFree = 0;
+
+// Watches the main loop from its own task (core 0, above the loop's priority)
+void watchTask(void *) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    if (void (*fn)() = g_everySecond) fn();
+    const uint32_t beat = g_beatMs;  // first: a beat after millis() made it wrap (a false "stuck")
+    const uint32_t now = millis();
+    if (!aether::loop_stage::stuck(now, beat, kStuckMs)) continue;  // (the arithmetic: loop_stage.h, tested)
+    const int32_t quiet = aether::loop_stage::quietMs(now, beat);
+    g_kept.stuck = quiet / 1000;
+    ets_printf("\nSTUCK: the main loop hasn't run for %u s (in %s %s): crashing on purpose to save where it is\n", (unsigned)(quiet / 1000),
+               aether::loop_stage::name(g_kept.stage), g_kept.route);
+    abort();
+  }
+}
 bool g_lowSaid = false;
 
 // Runs inside the allocator: no allocating, no logging
@@ -57,25 +92,52 @@ void IRAM_ATTR onAllocFailed(size_t size, uint32_t caps, const char *fn) {
 
 std::string duration(uint32_t s) {
   char b[32];
-  if (s < 120) snprintf(b, sizeof(b), "%u s", (unsigned)s);
-  else if (s < 7200) snprintf(b, sizeof(b), "%u min", (unsigned)(s / 60));
-  else snprintf(b, sizeof(b), "%u h %u min", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+  aether::loop_stage::duration(b, sizeof b, s);
   return b;
 }
 
 // The crash report: what happened, where, and the call chain to decode against the build
-std::string report(esp_reset_reason_t why) {
-  std::string r = why == ESP_RST_PANIC ? "Crashed" : "Stuck, restarted by the watchdog";
+std::string report(int why) {
+  if (why == kRadioStuckReason) {
+    char n[240];
+    snprintf(n, sizeof(n),
+             "Bluetooth stuck: the radio refused every advertisement for %u s (last error %08lx), so no light could be sent "
+             "to and the node restarted itself after %s. Firmware %s",
+             (unsigned)g_atBoot.radioStuck, (unsigned long)g_atBoot.radioError, duration(g_atBoot.upS).c_str(), AETHER_FW_LABEL);
+    return n;
+  }
+  if (why == kNetStuckReason) {
+    char n[240];
+    snprintf(n, sizeof(n),
+             "Network stuck: it was on the network but couldn't send anything for %u s (%u KB free, biggest block %u KB), so the "
+             "node restarted itself after %s. Firmware %s",
+             (unsigned)g_atBoot.netStuck, (unsigned)(g_atBoot.netFree / 1024), (unsigned)(g_atBoot.netBlock / 1024),
+             duration(g_atBoot.upS).c_str(), AETHER_FW_LABEL);
+    return n;
+  }
+  std::string r = why != ESP_RST_PANIC ? "Stuck, restarted by the watchdog"
+                  : g_keptValid && g_atBoot.stuck
+                      ? "Stuck: the main loop stopped for " + std::to_string(g_atBoot.stuck) + " s, so the node restarted itself"
+                      : "Crashed";
   if (g_keptValid) r += " after " + duration(g_atBoot.upS);
+  if (g_keptValid && g_atBoot.stuck) {  // where the loop was: the dump below is the watchdog's own task (A-43)
+    char where[96];
+    char route[sizeof(g_atBoot.route) + 1];
+    memcpy(route, g_atBoot.route, sizeof(g_atBoot.route));
+    route[sizeof(g_atBoot.route)] = 0;
+    aether::loop_stage::describe(where, sizeof where, g_atBoot.stage, route);
+    r += std::string(". ") + where;
+  }
   char b[160];
   // Out of memory: an allocation failed within a few seconds of the crash
-  if (g_keptValid && g_atBoot.fails && g_atBoot.upS - g_atBoot.failUpS <= 5) {
-    snprintf(b, sizeof(b), ": out of memory (needed %u bytes; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
-             (unsigned)g_atBoot.failFree, (unsigned)g_atBoot.failBlock);
+  if (g_keptValid && g_atBoot.fails && aether::loop_stage::failedJustBefore(g_atBoot.upS, g_atBoot.failUpS)) {
+    snprintf(b, sizeof(b), ": out of memory (needed %u bytes%s%.*s; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
+             g_atBoot.failFn[0] ? " in " : "", (int)sizeof(g_atBoot.failFn), g_atBoot.failFn, (unsigned)g_atBoot.failFree,
+             (unsigned)g_atBoot.failBlock);
     r += b;
   }
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
-  if (esp_core_dump_image_check() == ESP_OK) {
+  if (why != ESP_RST_WDT && esp_core_dump_image_check() == ESP_OK) {
     esp_core_dump_summary_t *s = static_cast<esp_core_dump_summary_t *>(calloc(1, sizeof(esp_core_dump_summary_t)));
     if (s && esp_core_dump_get_summary(s) == ESP_OK) {
       char task[17];
@@ -95,7 +157,8 @@ std::string report(esp_reset_reason_t why) {
       r += std::string(". Build ") + sha;
     }
     free(s);
-    esp_core_dump_image_erase();  // the next crash starts clean
+    // Kept (the next crash overwrites it): the whole dump, every task's stack, can be read over USB
+    // (esptool read_flash 0x3F0000 0x10000) when the summary isn't enough
   }
 #endif
   r += std::string(". Firmware ") + AETHER_FW_LABEL;
@@ -104,32 +167,48 @@ std::string report(esp_reset_reason_t why) {
 
 }  // namespace
 
+const char *reasonText(int r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_EXT: return "reset button";
+    case ESP_RST_SW: return "restart";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "stuck (watchdog)";
+    case ESP_RST_BROWNOUT: return "power dip";
+    case ESP_RST_DEEPSLEEP: return "wake";
+    case kNetStuckReason: return "network stuck";
+    case kRadioStuckReason: return "Bluetooth stuck";
+    default: return "unknown";
+  }
+}
+
+bool reasonIsCrash(int r) {
+  return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == kNetStuckReason ||
+         r == kRadioStuckReason;
+}
+
 void begin() {
   g_keptValid = g_kept.magic == kMagic;
   if (g_keptValid) g_atBoot = g_kept;
   const esp_reset_reason_t why = esp_reset_reason();
-  switch (why) {
-    case ESP_RST_POWERON: g_restart = "power on"; break;
-    case ESP_RST_EXT: g_restart = "reset button"; break;
-    case ESP_RST_SW: g_restart = "restart"; break;
-    case ESP_RST_PANIC: g_restart = "crash"; break;
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT: g_restart = "stuck (watchdog)"; break;
-    case ESP_RST_BROWNOUT: g_restart = "power dip"; break;
-    case ESP_RST_DEEPSLEEP: g_restart = "wake"; break;
-    default: g_restart = "unknown"; break;
-  }
-  g_crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  g_code = g_keptValid && g_atBoot.netStuck && why == ESP_RST_SW     ? kNetStuckReason
+           : g_keptValid && g_atBoot.radioStuck && why == ESP_RST_SW ? kRadioStuckReason
+                                                                      : static_cast<int>(why);
+  g_restart = reasonText(g_code);
+  g_crashed = reasonIsCrash(g_code);
   memset(&g_kept, 0, sizeof(g_kept));
   g_kept.magic = kMagic;
   heap_caps_register_failed_alloc_callback(onAllocFailed);
+  g_beatMs = millis();
+  xTaskCreatePinnedToCore(watchTask, "loopwatch", 2048, nullptr, 5, &g_watchTask, 0);
 
   Preferences p;
   if (p.begin("diag", false)) {
     g_crashes = p.getUInt("n", 0);
     if (g_crashed) {
-      g_lastCrash = report(why);
+      g_lastCrash = report(g_code);
       g_crashes++;
       p.putUInt("n", g_crashes);
       p.putString("last", g_lastCrash.c_str());
@@ -140,11 +219,60 @@ void begin() {
   }
 }
 
+void everySecond(void (*fn)()) { g_everySecond = fn; }
+
+void beat() { g_beatMs = millis(); }
+
+void stage(uint8_t s) {
+  g_kept.stage = s;
+  if (s != aether::loop_stage::Web) g_kept.route[0] = 0;
+}
+
+void route(const char *method, const char *uri) {
+  size_t i = 0;
+  for (const char *p = method; p && *p && i < sizeof(g_kept.route) - 2; p++) g_kept.route[i++] = *p;
+  if (i) g_kept.route[i++] = ' ';
+  for (const char *p = uri; p && *p && i < sizeof(g_kept.route) - 1; p++) g_kept.route[i++] = *p;
+  g_kept.route[i] = 0;
+}
+
+void netStuck(uint32_t seconds) {
+  g_kept.netStuck = seconds ? seconds : 1;
+  g_kept.netFree = ESP.getFreeHeap();
+  g_kept.netBlock = static_cast<uint32_t>(largestBlock());
+  Serial.printf("\nSTUCK: on the network but nothing could be sent for %u s (%u KB free, biggest block %u KB): restarting\n",
+                (unsigned)seconds, (unsigned)(g_kept.netFree / 1024), (unsigned)(g_kept.netBlock / 1024));
+  Serial.flush();
+  esp_restart();
+}
+
+void radioStuck(uint32_t seconds, uint32_t lastError) {
+  g_kept.radioStuck = seconds ? seconds : 1;
+  g_kept.radioError = lastError;
+  Serial.printf("\nSTUCK: Bluetooth refused every advertisement for %u s (last error %08lx): restarting\n", (unsigned)seconds,
+                (unsigned long)lastError);
+  Serial.flush();
+  esp_restart();
+}
+
+int resetCode() { return g_code; }
+
+uint32_t uptimeS() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
+
+uint32_t loopStackFree() { return g_loopStackFree; }
+int watchStackFree() { return g_watchTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_watchTask)) : -1; }
+
 void loop(uint32_t nowMs) {
+  g_beatMs = nowMs;
   static uint32_t at = 0;
   if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
   at = nowMs;
-  g_kept.upS = nowMs / 1000;
+  g_kept.upS = uptimeS();
+  g_loopStackFree = uxTaskGetStackHighWaterMark(nullptr);  // (this is the loop's task)
+  if (g_kept.upS % 600 == 0)
+    Serial.printf("MEM %u KB free, lowest %u KB, biggest block %u KB; stack never used: loop %u, watch %d bytes\n",
+                  (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMinFreeHeap() / 1024),
+                  (unsigned)(largestBlock() / 1024), (unsigned)g_loopStackFree, watchStackFree());
   if (memoryLow()) {
     if (!g_lowSaid)
       Serial.printf("WARN memory low: %u KB free, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),

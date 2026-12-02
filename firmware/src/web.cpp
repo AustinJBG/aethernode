@@ -2,9 +2,11 @@
 
 #include <ArduinoJson.h>
 #include <WebServer.h>
+#include <base64.h>
 #include <WiFi.h>
 #include <Update.h>
 #include <esp_task_wdt.h>
+#include <sys/time.h>
 #include <time.h>
 #include <esp_mac.h>
 #include <lwip/sockets.h>
@@ -16,12 +18,20 @@
 #include <cmath>
 #include <string>
 
+#include "aether/access.h"
 #include "aether/osc.h"
 #include "aether/version.h"
+#include "aether/api_args.h"
+#include "aether/board_marker.h"
+#include "aether/light_tests.h"
+#include "aether/live_key.h"
+#include "aether/web_guard.h"
 #include "backup.h"
+#include "board.h"
 #include "cluster_link.h"
 #include "ota_guard.h"
-#include "ota_pull.h"
+#include "esp32_advertiser.h"
+#include "kept_show.h"
 #include "sidus_mesh.h"
 #include "wifi_trial.h"
 #include "diag.h"
@@ -31,19 +41,200 @@ namespace aether {
 
 namespace {
 
-WebServer g_server(80);
+// What a request may bring, from its path and who sent it (defined with the access rules, below)
+web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client);
+
+// Wrong logins, per address (A-119)
+access::LoginGuard g_logins;
+constexpr const char *kHeldMsg = "too many wrong logins from this address: wait 30 seconds";
+
+// The stock server behind a gate (see web_guard.h): a request is only handed to it once nothing
+// in it can make the server wait. Left alone it waits inside handleClient() for the rest of a
+// request, and the lights wait with it: a tablet that walked out of range mid-request froze the
+// show, and one request with no login could stop or crash the node.
+class GatedServer : public WebServer {
+ public:
+  using WebServer::WebServer;
+  // A form upload is being read (the upload hook is also called for a body that isn't one, with
+  // no upload behind it)
+  bool inUpload() const { return static_cast<bool>(_currentUpload); }
+  void handleClient() override {
+    if (_currentStatus == HC_NONE) {
+      _currentClient = _server.available();
+      if (!_currentClient) {
+        if (_nullDelay) delay(1);
+        return;
+      }
+      _currentStatus = HC_WAIT_READ;
+      _statusChange = millis();
+      firstData_ = 0;
+      holding_ = false;
+    }
+    if (_currentStatus == HC_WAIT_READ && holding_) return serveHeld(millis());
+    if (_currentStatus == HC_WAIT_READ && _currentClient.connected()) {
+      const int avail = _currentClient.available();
+      if (avail > 0) {
+        const uint32_t now = millis();
+        if (!firstData_) firstData_ = now ? now : 1;
+        static char peek[web_guard::kPeek];
+        const int n = lwip_recv(_currentClient.fd(), peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT);
+        web_guard::Gate g = web_guard::Gate::WaitHead;
+        int status = 0;
+        if (n > 0) {
+          const web_guard::Head h = web_guard::readHead(peek, static_cast<size_t>(n));
+          g = web_guard::requestGate(h, static_cast<size_t>(n), static_cast<size_t>(avail),
+                                     h.complete && !h.bad ? limitsFor(h, _currentClient) : web_guard::Limits(), status);
+          // A large request refused here for a wrong admin login is a guess like any other (A-119;
+          // counted here, once: the gate is asked again each time more of a body arrives)
+          if (g == web_guard::Gate::Refuse && status == 401 && h.authorization.compare(0, 6, "Basic ") == 0)
+            g_logins.failed(_currentClient.remoteIP(), now);
+        }
+        if (g == web_guard::Gate::Refuse) return refuse(status, avail);
+        if (g == web_guard::Gate::WaitHead && n > 0 && avail > n) {
+          // More has arrived than the gate can look at (it sees the first packet): the header
+          // came in pieces. It is collected and served from here (see heldGate).
+          holding_ = true;
+          held_.clear();
+          return serveHeld(now);
+        }
+        if (g != web_guard::Gate::Parse) {
+          if (web_guard::gateAct(g, now - firstData_) == web_guard::Act::Wait) return;  // the rest is on its way
+          // Its sender has gone, or is sending a byte at a time: dropped, not waited for. (A
+          // header still incomplete used to be handed to the server at this point, which then
+          // waited on it.)
+          return close();
+        }
+      }
+    }
+    WebServer::handleClient();
+  }
+  // Closes the connection being served: whatever it was still sending isn't read
+  void drop() { _currentClient.stop(); }
+
+ private:
+  void close() {
+    drop();
+    _currentClient = WiFiClient();
+    _currentStatus = HC_NONE;
+    holding_ = false;
+    std::string().swap(held_);
+  }
+  // A request being collected off the socket (its header came in more than one packet)
+  void serveHeld(uint32_t now) {
+    char buf[512];
+    while (held_.size() <= web_guard::kWindow) {  // what has arrived, without waiting
+      const int r = lwip_recv(_currentClient.fd(), buf, sizeof(buf), MSG_DONTWAIT);
+      if (r <= 0) break;
+      held_.append(buf, static_cast<size_t>(r));
+    }
+    const web_guard::Head h = web_guard::readHead(held_.data(), held_.size());
+    int status = 0;
+    const web_guard::Gate g = web_guard::heldGate(h, held_.size(), status);
+    if (g == web_guard::Gate::Refuse) return refuse(status, 0);
+    if (g != web_guard::Gate::Parse) {
+      if (web_guard::gateAct(g, now - firstData_) == web_guard::Act::Close || !_currentClient.connected()) close();
+      return;
+    }
+    static const struct {
+      const char *name;
+      HTTPMethod m;
+    } kMethods[] = {{"GET", HTTP_GET}, {"POST", HTTP_POST}, {"OPTIONS", HTTP_OPTIONS}, {"PUT", HTTP_PUT}, {"DELETE", HTTP_DELETE}, {"HEAD", HTTP_HEAD}};
+    HTTPMethod m = HTTP_ANY;
+    for (const auto &k : kMethods)
+      if (h.method == k.name) m = k.m;
+    if (m == HTTP_ANY) return refuse(400, 0);
+    // What the server's own parser would have set up, from the collected text
+    _currentMethod = m;
+    _currentUri = h.path.c_str();
+    _currentVersion = 1;
+    _chunked = false;
+    _clientContentLength = h.hasLength ? static_cast<int>(h.length) : 0;
+    for (int i = 0; i < _headerKeysCount; ++i) _currentHeaders[i].value = String();
+    _hostHeader = h.host.c_str();
+    for (const auto &kv : web_guard::headers(held_.data(), h.headLen)) _collectHeader(kv.first.c_str(), kv.second.c_str());
+    const size_t bodyLen = h.hasLength ? static_cast<size_t>(h.length) : 0;
+    String body;
+    if (bodyLen) body = held_.substr(h.headLen, bodyLen).c_str();
+    String search = h.query.c_str();
+    if (h.encoded && bodyLen) search = search.length() ? search + "&" + body : body;
+    _parseArguments(search);  // (leaves room for one more)
+    if (!h.encoded && bodyLen) {
+      RequestArgument &arg = _currentArgs[_currentArgCount++];
+      arg.key = F("plain");
+      arg.value = body;
+    }
+    std::string().swap(held_);
+    RequestHandler *handler;
+    for (handler = _firstHandler; handler; handler = handler->next())
+      if (handler->canHandle(_currentMethod, _currentUri)) break;
+    _currentHandler = handler;
+    _currentClient.setTimeout(HTTP_MAX_SEND_WAIT / 1000);
+    _contentLength = CONTENT_LENGTH_NOT_SET;
+    _handleRequest();
+    _currentClient = WiFiClient();
+    _currentStatus = HC_NONE;
+    _currentUpload.reset();
+    _currentRaw.reset();
+    holding_ = false;
+  }
+  std::string held_;
+  bool holding_ = false;
+  // Answers a request the gate won't hand over, and closes
+  void refuse(int status, int waiting) {
+    const char *reason = "Bad Request", *msg = "this request can't be read";
+    switch (status) {
+      case 401: reason = "Unauthorized", msg = "log in as admin"; break;
+      case 403: reason = "Forbidden", msg = "refused: this request came from a page on another site"; break;
+      case 413: reason = "Payload Too Large", msg = "too large: only the show, the settings and a restore take a large request"; break;
+      case 415: reason = "Unsupported Media Type", msg = "only /api/update takes a form upload, and it takes nothing else (curl -F firmware=@file)"; break;
+      case 423: reason = "Locked", msg = "locked until an admin password is set: on a node with none this only works over its own access point"; break;
+      case 431: reason = "Request Header Fields Too Large", msg = "the request's header is too large"; break;
+      case 421: reason = "Misdirected Request", msg = "refused: reach the node by its address or a local name"; break;
+      case 429: reason = "Too Many Requests", msg = kHeldMsg; break;
+    }
+    char out[420];
+    const int len = snprintf(out, sizeof(out),
+                             "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%sContent-Length: %u\r\nConnection: close\r\n\r\n{\"error\":\"%s\"}",
+                             status, reason, status == 401 ? "WWW-Authenticate: Basic realm=\"AetherNode\"\r\n" : "",
+                             static_cast<unsigned>(strlen(msg) + 12), msg);
+    if (len > 0) _currentClient.write(reinterpret_cast<const uint8_t *>(out), static_cast<size_t>(len) < sizeof(out) ? len : sizeof(out) - 1);
+    // What has arrived is taken off the socket (without waiting for more): closing with it unread
+    // resets the connection, and the sender then often never sees the answer
+    char junk[256];
+    while (waiting > 0) {
+      const int r = lwip_recv(_currentClient.fd(), junk, waiting < static_cast<int>(sizeof(junk)) ? waiting : sizeof(junk), MSG_DONTWAIT);
+      if (r <= 0) break;
+      waiting -= r;
+    }
+    close();
+  }
+
+  uint32_t firstData_ = 0;  // when the request's first bytes were seen (0 = none yet)
+};
+
+GatedServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
 float g_master = 1.0f;
 bool g_blackout = false;
 
-// LED test: one light through each kind of command, 2 s each, so you can see which LEDs a bulb has
-// and which commands it obeys (raw commands: the light's white setting doesn't apply)
-constexpr uint32_t kLedStepMs = 2000;
-constexpr int kLedSteps = 8;
-uint8_t g_ledLight = 0;
-int g_ledStep = -1;  // -1 = not running
-uint32_t g_ledStepAt = 0;
+// The light tests that send raw commands under a hold (aether/light_tests.h). LED test: one light
+// through each kind of command, 2 s each, so you can see which LEDs a bulb has and which commands
+// it obeys (raw commands: the light's white setting doesn't apply).
+LightTests g_tests;
+using TestKind = LightTests::Kind;
+
+// Every test stopped and every hold ended: the page's Release, Flash's or the blink test's Stop
+// (A-140: those ended the holds and left the tests sending)
+void stopTests() {
+  g_tests.stop(TestKind::None);
+  g_ctx.node->stopIdentify();
+}
+
+// One test stopped, and only its light let go
+void stopTest(TestKind k) {
+  if (const uint8_t l = g_tests.stop(k)) g_ctx.node->stopIdentify(l);
+}
 
 LightCommand ledTestCommand(int step) {
   switch (step) {
@@ -88,24 +279,22 @@ String reqPath(unsigned i) {
 
 // Lets another node's page (Nodes list, Update all) read our status and send us firmware:
 // only pages served from a private address or a .local name
-bool corsOrigin(const String &o) {
-  if (!o.startsWith("http://")) return false;
-  String h = o.substring(7);
-  const int colon = h.indexOf(':');
-  if (colon >= 0) h = h.substring(0, colon);
-  if (h.endsWith(".local") || h.startsWith("10.") || h.startsWith("192.168.")) return true;
-  if (h.startsWith("172.")) {
-    const int second = h.substring(4).toInt();
-    return second >= 16 && second <= 31;
-  }
-  return false;
+// Another node's page (a private address or a .local name): may read the answer
+bool corsOrigin(const String &o) { return access::privateOrigin(o.c_str()); }
+
+// The request being answered, kept for a stuck report (A-43). Every API handler starts with
+// addCors() or allow(), so they note it.
+void noteRoute() {
+  const HTTPMethod m = g_server.method();
+  diag::route(m == HTTP_GET ? "GET" : m == HTTP_POST ? "POST" : m == HTTP_OPTIONS ? "OPTIONS" : "", g_server.uri().c_str());
 }
 
 void addCors() {
+  noteRoute();
   const String o = g_server.header("Origin");
   if (!corsOrigin(o)) return;
   g_server.sendHeader("Access-Control-Allow-Origin", o);
-  g_server.sendHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  g_server.sendHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-AetherNode");
   g_server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   g_server.sendHeader("Vary", "Origin");
 }
@@ -123,6 +312,7 @@ void sendJson(int code, const JsonDocument &d) {
   String out;
   serializeJson(d, out);
   g_server.sendHeader("Cache-Control", "no-store");
+  g_server.sendHeader("X-Content-Type-Options", "nosniff");  // (a name or label in it is never read as a page)
   g_server.send(code, "application/json", out);
 }
 
@@ -132,6 +322,15 @@ void sendError(int code, const std::string &msg) {
   sendJson(code, d);
 }
 
+// Aputure lights being removed, waiting for their reset (see handleAputureRemove)
+std::vector<uint8_t> g_removing;
+
+const FixtureConfig *aputureLight(const NodeConfig &c, int id) {
+  for (const FixtureConfig &f : c.fixtures)
+    if (f.lightId == id && f.aputure) return &f;
+  return nullptr;
+}
+
 void sendOk(bool restart = false) {
   JsonDocument d;
   d["ok"] = true;
@@ -139,46 +338,139 @@ void sendOk(bool restart = false) {
   sendJson(200, d);
 }
 
-// Every change needs the admin password or the API token, if a password is set
-bool credentialsOk() {
+// ---- who may do what (the rules are in aether/access.h) -----------------------------------------
+
+using access::Level;
+
+bool tokenOk() {
   const NodeConfig &c = *g_ctx.cfg;
-  if (c.adminPass.empty()) return true;
-  if (!c.apiToken.empty()) {
-    if (reqArg("token") == c.apiToken.c_str()) return true;
-    if (g_server.header("Authorization") == (String("Bearer ") + c.apiToken.c_str())) return true;
+  if (c.apiToken.empty()) return false;
+  // (compared in constant time, like the admin login: no timing to learn the token from)
+  return reqArg("token").equalsConstantTime(c.apiToken.c_str()) ||
+         g_server.header("Authorization").equalsConstantTime(String("Bearer ") + c.apiToken.c_str());
+}
+
+// The verdict on this request, without answering it. badOrigin: it came from another site's page.
+// wrongLogin: it carried an admin login or a token, and neither was right.
+access::Verdict verdict(Level need, bool crossNode, bool &badOrigin, bool *wrongLogin = nullptr) {
+  const NodeConfig &c = *g_ctx.cfg;
+  access::How how;
+  how.reads = g_server.method() == HTTP_GET || g_server.method() == HTTP_OPTIONS || g_server.method() == HTTP_HEAD;
+  how.json = g_server.header("Content-Type").startsWith("application/json");
+  how.mark = g_server.hasHeader("X-AetherNode");
+  badOrigin = !access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), crossNode, how);
+  access::Who w;
+  w.passwordSet = !c.adminPass.empty();
+  w.adminOk = w.passwordSet && g_server.authenticate("admin", c.adminPass.c_str());
+  w.tokenOk = tokenOk();
+  if (wrongLogin) {
+    const String auth = g_server.header("Authorization");
+    const bool basic = w.passwordSet && auth.startsWith("Basic ");
+    const bool token = g_server.hasArg("token") || auth.startsWith("Bearer ");
+    *wrongLogin = (basic || token) && !w.adminOk && !w.tokenOk;
   }
-  return g_server.authenticate("admin", c.adminPass.c_str());
+  // The node's own access point: whoever is on it has its password (or is standing next to it)
+  w.ownAp = g_ctx.net->apOn() && g_server.client().localIP() == WiFi.softAPIP();
+  return access::decide(need, w);
 }
 
-bool authorised() {
-  if (g_control) return true;  // the member checked its own password; the link is the cluster's key
-  if (credentialsOk()) return true;
+constexpr const char *kLockedMsg =
+    "Locked until an admin password is set (Setup > Security). On a node with no password, firmware, backups, resets, "
+    "the cluster and the API token can only be changed over the node's own access point.";
+
+// True if the request may go ahead; otherwise it has been answered. crossNode: a route another
+// node's page calls (Update all, Locate, adding a node to a cluster).
+bool allow(Level need, bool crossNode = false) {
+  if (!g_control) noteRoute();
+  if (g_control) {
+    // Passed on by a member (which checked its own login): the show's controls, nothing else
+    if (need == Level::Control) return true;
+    g_control->code = 403;
+    return false;
+  }
+  const uint32_t from = g_server.client().remoteIP();
+  if (g_logins.held(from, millis())) return sendError(429, kHeldMsg), false;
+  bool badOrigin = false, wrong = false;
+  const access::Verdict v = verdict(need, crossNode, badOrigin, &wrong);
+  if (wrong) g_logins.failed(from, millis());
+  else if (g_server.hasHeader("Authorization") || g_server.hasArg("token")) g_logins.passed(from);
+  if (badOrigin) return sendError(403, "refused: this request came from a page on another site"), false;
+  if (v == access::Verdict::Allow) return true;
+  if (v == access::Verdict::Locked) return sendError(423, kLockedMsg), false;
   g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
   return false;
 }
 
-// Admin only (not the API token): backups, updates, factory reset
-bool adminOnly() {
-  const NodeConfig &c = *g_ctx.cfg;
-  if (c.adminPass.empty() || g_server.authenticate("admin", c.adminPass.c_str())) return true;
-  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
-  return false;
+// Bodies bigger than the gate's window, and the firmware form. The gate asks this before the
+// server reads any of it, so the check is the handler's own, made from the header alone.
+constexpr size_t kMaxShowBody = 128 * 1024, kMaxConfigBody = 48 * 1024, kMaxRestoreBody = 192 * 1024;
+web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client) {
+  web_guard::Limits lim;
+  if (h.method != "POST") return lim;
+  struct Big {
+    const char *path;
+    Level need;
+    bool crossNode, form;
+    size_t maxBody;
+  };
+  static const Big kBig[] = {
+      {"/api/update", Level::Risky, true, true, 0},
+      {"/api/show", Level::Admin, false, false, kMaxShowBody},
+      {"/api/config", Level::Admin, false, false, kMaxConfigBody},
+      {"/api/restore", Level::Risky, false, false, kMaxRestoreBody},
+  };
+  for (const Big &b : kBig) {
+    if (h.path != b.path) continue;
+    lim.formOnly = b.form;
+    const uint32_t from = client.remoteIP();
+    if (g_logins.held(from, millis())) {
+      lim.denied = 429;
+      break;
+    }
+    const NodeConfig &c = *g_ctx.cfg;
+    access::Who w;
+    w.passwordSet = !c.adminPass.empty();
+    w.adminOk = w.passwordSet && h.authorization.size() > 6 && h.authorization.compare(0, 6, "Basic ") == 0 &&
+                String(h.authorization.c_str() + 6).equalsConstantTime(base64::encode(String("admin:") + c.adminPass.c_str()));
+    w.ownAp = g_ctx.net->apOn() && client.localIP() == WiFi.softAPIP();
+    const access::Verdict v = access::decide(b.need, w);
+    access::How how;
+    how.json = h.json;
+    how.mark = h.mark;
+    if (!access::originAllowed(h.origin.c_str(), h.host.c_str(), b.crossNode, how)) lim.denied = 403;
+    else if (v == access::Verdict::Login) lim.denied = 401;
+    else if (v == access::Verdict::Locked) lim.denied = 423;
+    else lim.form = b.form, lim.maxBody = b.maxBody;
+  }
+  return lim;
 }
+
+bool authorised() { return allow(Level::Control); }  // the API token or the admin login
+bool adminOnly() { return allow(Level::Admin); }     // the admin login: the token isn't enough
+bool risky(bool crossNode = false) { return allow(Level::Risky, crossNode); }
 
 // Request values: query/form args first (Companion's generic HTTP), then a JSON body
 struct Params {
   JsonDocument body;
+  bool bodyBad = false;  // there's a body and it isn't JSON (cut off, say)
   Params() {
     const String &plain = reqArg("plain");
-    if (plain.length()) deserializeJson(body, plain);
+    if (plain.length() && deserializeJson(body, plain) != DeserializationError::Ok) bodyBad = true;
   }
   bool has(const char *k) const { return reqHas(k) || !body[k].isNull(); }
-  double num(const char *k, double dflt) const {
-    if (reqHas(k)) return reqArg(k).toDouble();
+  // k's value, the query's before the body's: false when it's missing or isn't a number (true,
+  // false, on and off count: A-85, where ?on=true read as 0)
+  bool get(const char *k, double &out) const {
+    if (reqHas(k)) return api_args::number(reqArg(k).c_str(), out);
     JsonVariantConst v = body[k];
-    if (v.is<double>()) return v.as<double>();
-    if (v.is<bool>()) return v.as<bool>() ? 1 : 0;
-    return dflt;
+    if (v.is<bool>()) return out = v.as<bool>() ? 1 : 0, true;
+    if (v.is<double>()) return out = v.as<double>(), std::isfinite(out);
+    if (v.is<const char *>()) return api_args::number(v.as<const char *>(), out);
+    return false;
+  }
+  double num(const char *k, double dflt) const {
+    double v;
+    return get(k, v) ? v : dflt;
   }
   std::string str(const char *k) const {
     if (reqHas(k)) return reqArg(k).c_str();
@@ -217,6 +509,9 @@ FixtureValues valuesFrom(const Params &p, uint8_t lightId, FixtureValues v) {
   if (p.has("ct")) v.ct = clamp255(p.num("ct", 0));
   if (p.has("kelvin")) v.ct = kelvinCt(static_cast<uint32_t>(std::max(0.0, p.num("kelvin", 0))));
   if (p.has("gm")) v.gm = tintGm(static_cast<int>(std::lround(p.num("gm", 0))));
+  // The light's built-in effect (0 = none, 1-15) and its rate (0 = default, 1-255)
+  if (p.has("fx")) v.setFx(static_cast<uint8_t>(std::min<long>(kFxCount, clamp255(p.num("fx", 0)))), v.fxStep());
+  if (p.has("fxRate")) v.setFx(v.fxEffect(), fxStepOfRate(clamp255(p.num("fxRate", 0))));
   return v;
 }
 
@@ -235,9 +530,9 @@ const char *kindName(SourceKind k) {
 }
 
 void addValues(JsonObject o, const char *key, const FixtureValues &v) {
-  // [dim, r, g, b, w, ct, gm] (ct and gm 0 = the light's own)
+  // [dim, r, g, b, w, ct, gm, fx, fxRate] (ct and gm 0 = the light's own, fx 0 = no effect)
   JsonArray a = o[key].to<JsonArray>();
-  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w), a.add(v.ct), a.add(v.gm);
+  a.add(v.dim), a.add(v.r), a.add(v.g), a.add(v.b), a.add(v.w), a.add(v.ct), a.add(v.gm), a.add(v.fxEffect()), a.add(fxRateOfStep(v.fxStep()));
 }
 
 int pathLight() {
@@ -246,7 +541,22 @@ int pathLight() {
   return id >= 1 && id <= 255 ? static_cast<int>(id) : -1;
 }
 
-void showChanged() { g_ctx.showStore->markDirty(millis()); }
+void showChanged() {
+  if (!++*g_ctx.showVersion) *g_ctx.showVersion = 1;
+  g_ctx.showStore->acceptLoss();  // a show made here replaces one this firmware couldn't read
+  g_ctx.showStore->markDirty(millis());
+  cluster_link::checkNow();
+}
+
+// A member: a request that changes the show has just gone to the leader, and the changed show
+// hasn't come back yet. A whole show saved from this node's page in that gap would go out as the
+// newest and undo it.
+uint32_t g_showAtLeaderMs = 0, g_showAtLeaderRev = 0;
+bool showAtLeader() {
+  if (!g_showAtLeaderMs) return false;
+  if (*g_ctx.showVersion != g_showAtLeaderRev || millis() - g_showAtLeaderMs > 10000) g_showAtLeaderMs = 0;
+  return g_showAtLeaderMs != 0;
+}
 
 // ---- setup -----------------------------------------------------------------------------------
 
@@ -267,21 +577,54 @@ void buildStatus(JsonDocument &d) {
   d["ip"] = g_ctx.net->ip().toString();
   d["ssid"] = g_ctx.net->ssid();
   d["rssi"] = g_ctx.net->rssi();
-  d["uptimeS"] = millis() / 1000;
+  d["uptimeS"] = diag::uptimeS();
+  if (const uint32_t l = g_ctx.locateSecondsLeft()) d["locateS"] = l;
   d["heap"] = ESP.getFreeHeap();
   d["heapMin"] = ESP.getMinFreeHeap();  // lowest since boot
   d["configVersion"] = *g_ctx.configVersion;
-  d["resetReason"] = static_cast<int>(esp_reset_reason());  // 6/7 = watchdog
+  d["showVersion"] = *g_ctx.showVersion;
+  d["resetReason"] = diag::resetCode();  // 6/7 = watchdog, 32 = network stuck
   d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
+  {
+    JsonObject sf = d["stackFree"].to<JsonObject>();  // (T-23: bytes never used, to size the stacks)
+    sf["loop"] = diag::loopStackFree();
+    if (const int w = diag::watchStackFree(); w >= 0) sf["watch"] = w;
+  }
   if (diag::memoryLow()) d["memoryLow"] = true;
+  {
+    // Anything wrong with what's stored, in words for the Setup page
+    std::string s;
+    if (g_ctx.store->unreadable())
+      s = "The stored settings can't be read by this firmware. They are kept; the node is running on defaults. Install the firmware that wrote them, restore a backup, or save new settings to replace them.";
+    else if (g_ctx.store->saveFailures())
+      s = "Settings are not being saved (tried " + std::to_string(g_ctx.store->saveFailures()) + " times). A restart would lose the latest changes.";
+    if (g_ctx.showStore->unreadable())
+      s += std::string(s.empty() ? "" : " ") + "The stored show couldn't be read by this firmware (" + g_ctx.showStore->loadError() + "). It is kept; the node started with an empty show. Install the firmware that wrote it, restore a backup, or record a look to start a new show (the old one is then moved aside).";
+    else if (g_ctx.showStore->saveFailures())
+      s += std::string(s.empty() ? "" : " ") + "The show is not being saved (tried " + std::to_string(g_ctx.showStore->saveFailures()) + " times). A restart would lose the latest changes.";
+    if (!s.empty()) d["storage"] = s;
+  }
   if (diag::allocFails()) d["allocFails"] = diag::allocFails();
   d["restart"] = diag::restart();
+  {
+    // A new node: waiting to be adopted, and the code to check it by
+    const adopt::NewNode &nn = cluster_link::newNode();
+    if (nn.on()) {
+      JsonObject a = d["adopt"].to<JsonObject>();
+      a["code"] = nn.code();
+      a["channel"] = nn.channel();
+      if (nn.anchored()) a["heard"] = nn.heardName();
+    }
+  }
+  if (g_ctx.net->apOn()) d["apSsid"] = g_ctx.net->apSsid(), d["apClients"] = WiFi.softAPgetStationNum();
   if (diag::crashed()) d["crashed"] = true;  // this boot followed a crash
-  if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
+  if (!diag::lastCrash().empty()) d["crashReport"] = true;  // the report itself: GET /api/events (A-41)
   if (diag::crashCount()) d["crashes"] = diag::crashCount();
   if (ota_guard::onTrial()) d["updateTrial"] = true;
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
+  if (c.adminPass.empty()) d["noPassword"] = true;  // the page says so until one is set
+  if (c.clusterName.empty() && c.apPass == access::kOldDefaultApPass) d["apDefault"] = true;
   const InputStats &in = g_ctx.node->stats();
   d["receiving"] = g_ctx.node->receiving();
   d["sacnPackets"] = in.sacnPackets;
@@ -289,21 +632,48 @@ void buildStatus(JsonDocument &d) {
   d["otherUniverse"] = in.otherUniverse;
   const DriverStatus ds = g_ctx.drv->status();
   d["btSends"] = ds.sends;
+  if (g_ctx.bluetoothUp && !*g_ctx.bluetoothUp) d["bluetoothOff"] = true;  // it failed to start: restart the node (A-82)
   d["btQueue"] = ds.queueDepth;
+  if (const uint32_t n = Esp32Advertiser::starts) {  // (O-20: how long a message's HCI commands take)
+    d["btStartUs"] = Esp32Advertiser::startUsTotal / n;
+    d["btStartUsMax"] = Esp32Advertiser::startUsMax;
+  }
   d["sendMs"] = c.sendMs;
   d["localPriority"] = c.localPriority;
   cluster::ShowState live;
   const bool member = cluster_link::liveState(live);  // another node runs the show: show its state
   d["master"] = member ? live.master / 255.0 : g_master;
   {
+    // The submasters, effects and parks are the leader's: a member shows those (they used to be
+    // this node's own: full, none and none, whatever the leader was doing)
+    const bool theirs = member && live.more;
+    if (member) d["leaderExtras"] = theirs;  // false: a leader from before 0.19.19 doesn't send them
     JsonArray gm = d["groupMasters"].to<JsonArray>();
     for (const GroupConfig &g : c.groups) {
       JsonObject o = gm.add<JsonObject>();
       o["id"] = g.id;
-      o["level"] = g_ctx.node->groupMaster(g.id);
+      uint8_t level = theirs ? 255 : g_ctx.node->groupMaster(g.id);
+      if (theirs)
+        for (const cluster::ShowState::Master &x : live.masters)
+          if (x.group == g.id) level = x.level;
+      o["level"] = level;
     }
     JsonArray fx = d["effects"].to<JsonArray>();
+    if (theirs) {
+      for (const cluster::ShowState::Fx &r : live.effects) {
+        JsonObject o = fx.add<JsonObject>();
+        o["id"] = r.id;
+        o["type"] = effectName(static_cast<EffectType>(r.type));
+        JsonArray l = o["lights"].to<JsonArray>();
+        for (uint8_t id : r.lights) l.add(id);
+        if (!r.lightsKnown) o["lightsCut"] = true;
+        o["period"] = r.periodMs / 1000.0;
+        o["size"] = r.size;
+        o["spread"] = r.spread;
+      }
+    }
     for (const Effects::Running &r : g_ctx.node->effects().running()) {
+      if (theirs) break;
       JsonObject o = fx.add<JsonObject>();
       o["id"] = r.id;
       o["type"] = effectName(r.spec.type);
@@ -316,11 +686,11 @@ void buildStatus(JsonDocument &d) {
   }
   d["blackout"] = member ? live.blackout : g_blackout;
   d["blinkTest"] = g_ctx.node->blinkTesting();
-  if (g_ledStep >= 0) {
+  if (g_tests.ledStep() >= 0) {
     JsonObject lt = d["ledTest"].to<JsonObject>();
-    lt["light"] = g_ledLight;
-    lt["step"] = g_ledStep + 1;
-    lt["of"] = kLedSteps;
+    lt["light"] = g_tests.light(TestKind::Led);
+    lt["step"] = g_tests.ledStep() + 1;
+    lt["of"] = LightTests::kLedSteps;
   }
 
   // Who's sending: the console(s) and the node's own layers
@@ -380,6 +750,7 @@ void buildStatus(JsonDocument &d) {
     o["rssi"] = b.rssi;
     o["light"] = b.lightId;
     o["pairing"] = b.pairing;
+    if (b.unsure) o["unsure"] = true;  // still advertising at the end: may not have taken the key
   }
 
   {
@@ -401,10 +772,36 @@ void buildStatus(JsonDocument &d) {
       cl["version"] = k.version().counter;
       cl["synced"] = k.synced();
       cl["framesIn"] = k.framesIn();
+      if (const uint32_t dr = cluster_link::framesDropped()) cl["framesDropped"] = dr;
       cl["framesOut"] = k.framesOut();
       cl["rejected"] = k.rejected();
-      cl["role"] = cluster_link::role();
+      // While it takes new firmware a node is out of the cluster, and what it knew of it is from
+      // before the upload: a leader went on answering "leader" in the second before it
+      // restarted, after another node had taken the lead. (It sent nothing as leader then.)
+      cl["role"] = cluster_link::isUpdating() ? "updating" : cluster_link::role();
       cl["controlsLost"] = k.controlsLost();
+      if (!k.controlResults().empty()) {
+        // What the leader answered to the commands passed on from here: code 0 = no answer
+        JsonArray rs = cl["results"].to<JsonArray>();
+        for (const cluster::Core::ControlResult &r : k.controlResults()) {
+          JsonObject o = rs.add<JsonObject>();
+          o["seq"] = r.seq;
+          o["code"] = r.code;
+        }
+      }
+      const std::vector<cluster::OtherFormat> others = k.otherFormats();
+      if (!others.empty()) {
+        // Members on firmware this node can't talk to (another frame format)
+        JsonArray of = cl["otherFirmware"].to<JsonArray>();
+        for (const cluster::OtherFormat &o : others) {
+          JsonObject x = of.add<JsonObject>();
+          snprintf(id, sizeof(id), "%012llx", (unsigned long long)o.id);
+          x["id"] = id;
+          x["name"] = o.name;
+          x["format"] = o.format;
+        }
+        if (cluster_link::yielding()) cl["yielding"] = true;  // it gives way: they have the older format
+      }
       for (const cluster::Member &m : k.members())
         if (m.id == k.leader()) {
           cl["leaderName"] = m.name;
@@ -426,10 +823,57 @@ void buildStatus(JsonDocument &d) {
         o["version"] = m.version.counter;
         o["uptimeS"] = m.uptimeS;
         o["ageS"] = (now - m.lastSeenMs) / 1000;
+        if (m.ip) {
+          // From its sealed Hello: the address the page may send this cluster's secrets to
+          char mip[16];
+          snprintf(mip, sizeof(mip), "%u.%u.%u.%u", (unsigned)(m.ip >> 24), (unsigned)(m.ip >> 16 & 255), (unsigned)(m.ip >> 8 & 255),
+                   (unsigned)(m.ip & 255));
+          o["ip"] = mip;
+        }
+        if (m.health.known) {
+          // How it's doing (its own report, in its Hello)
+          static const char *const kLink[] = {"none", "wifi", "ethernet", "access-point"};
+          o["link"] = kLink[static_cast<int>(m.health.link)];
+          if (m.health.wifiRssi) o["rssi"] = m.health.wifiRssi;
+          o["heapKB"] = m.health.heapKB;
+          o["restart"] = diag::reasonText(m.health.resetReason);
+          if (m.health.crashes) o["crashes"] = m.health.crashes;
+        }
       }
+    }
+    // What happened to the nodes lately: how many so far, and whether a problem is recent. The
+    // list is GET /api/events, which the page asks for when the count moves (A-41: up to 24
+    // sentences rode in every status, four times a second, growing it from 2.5 to 6 KB)
+    {
+      d["eventCount"] = cluster_link::eventCount();
+      const uint32_t now = millis();
+      for (const cluster_link::Event &e : cluster_link::events())
+        if (e.level == 2 && now - e.atMs < 600000) d["eventProblem"] = true;
     }
     JsonObject ap = d["aputure"].to<JsonObject>();
     ap["state"] = state;
+    // The Aputure sender: what it put on air, what it couldn't and why
+    const SidusStats ss = g_ctx.sidus->stats();
+    ap["sends"] = ss.sends;
+    ap["encodeFails"] = ss.encodeFails;
+    ap["radioFails"] = ss.radioFails;
+    ap["keys"] = sidus_mesh::keysLoaded();
+    ap["addr"] = c.sidusAddr;             // the address this node sends from
+    ap["seq"] = sidus_mesh::sequence();   // of 16,777,216 for that address; then it moves to a fresh one
+    ap["used"] = c.sidusUsed.size();      // addresses the cluster's nodes have sent from, of 255
+    ap["radioError"] = Esp32Advertiser::lastError;
+    if (const uint32_t sf = sidus_mesh::sequenceStoreFails()) ap["seqStoreFails"] = sf;  // A-138: nothing goes out
+    if (const int sf = sidus_mesh::taskStackFree(); sf >= 0) ap["taskStackFree"] = sf;  // (O-02: to size it)
+    if (!g_removing.empty()) {
+      JsonArray rm = ap["removing"].to<JsonArray>();
+      for (uint8_t id : g_removing) {
+        const FixtureConfig *f = aputureLight(c, id);
+        if (!f) continue;
+        JsonObject o = rm.add<JsonObject>();
+        o["id"] = id;
+        o["state"] = sidus_mesh::resetState(f->meshAddr) == sidus_mesh::ResetState::Resetting ? "resetting" : "no answer";
+      }
+    }
     if (!msg.empty()) ap["msg"] = msg;
   }
 
@@ -445,7 +889,33 @@ void buildStatus(JsonDocument &d) {
       o["type"] = "aputure";
       o["meshAddr"] = f.meshAddr;
       o["kelvin"] = f.kelvin;
+      o["colour"] = f.sidusRgb ? "rgb" : "hsi";
+      // Its battery: read here, or by the cluster node that sends to it
+      sidus::Battery b;
+      uint32_t age = 0;
+      bool have = sidus_mesh::battery(f.meshAddr, b, age) && age <= sidus_mesh::kBatteryFreshMs;
+      cluster::LightBattery lb;
+      if (have) lb.pct = b.pct, lb.cable = b.cable(), lb.minutes = b.minutes;
+      else if (!c.clusterName.empty()) {
+        // The freshest reading of the members' (A-125: the last one listed won, however old)
+        const uint32_t now = millis();
+        uint32_t at = 0;
+        for (const cluster::Member &mem : cluster_link::core().members())
+          for (const cluster::LightBattery &x : mem.health.batteries) {
+            const uint32_t heard = mem.batteriesAtMs ? mem.batteriesAtMs : mem.lastSeenMs;
+            if (x.light == f.lightId && (!have || cluster::fresherBattery(x.ageS, heard, lb.ageS, at, now)))
+              lb = x, at = heard, have = true;
+          }
+      }
+      if (have) {
+        JsonObject bo = o["battery"].to<JsonObject>();
+        bo["pct"] = lb.pct;
+        bo["cable"] = lb.cable;
+        bo["minutes"] = lb.minutes;
+        if (age && age <= sidus_mesh::kBatteryFreshMs) bo["mv"] = b.mv;
+      }
     }
+    o["speed"] = f.speed;  // 255 = its type's default
     o["white"] = f.whiteRgb ? "rgbonly" : "auto";
     JsonArray tw = o["rgbWhite"].to<JsonArray>();
     for (uint8_t c : f.rgbWhite) tw.add(c);
@@ -455,14 +925,19 @@ void buildStatus(JsonDocument &d) {
     const int i = patch.indexOfLight(f.lightId);
     if (i >= 0 && static_cast<size_t>(i) < m.fixtureCount()) {
       const size_t k = static_cast<size_t>(i);
-      o["parked"] = m.parked(k);
+      bool parked = m.parked(k);
+      if (member && live.more) {
+        parked = false;
+        for (uint8_t id : live.parked) parked = parked || id == f.lightId;
+      }
+      o["parked"] = parked;
       // Who controls it: "" (nobody: holding its last look), local, park, identify, or a
       // console (sacn/artnet, with its name)
       const bool held = m.controller(k)[0] == '\0';
       o["control"] = held ? "" : kindName(m.controllerKind(k));
       if (!held) o["source"] = m.controller(k);
       FixtureValues lv0;
-      addValues(o, "out", cluster_link::liveValue(f.lightId, lv0) ? lv0 : m.output(k));  // what the light gets, after master
+      addValues(o, "out", cluster_link::liveValue(f.lightId, lv0) ? lv0 : g_ctx.node->output(k));  // what the light gets, after master
       if (const uint64_t ow = cluster_link::ownerOf(f.lightId)) {
         char oid[16];
         snprintf(oid, sizeof(oid), "%012llx", (unsigned long long)ow);
@@ -478,6 +953,18 @@ void buildStatus(JsonDocument &d) {
         if (g_ctx.playback->target(f.lightId, lv)) addValues(o, "local", lv);  // what Live set
       }
       if (g_ctx.playback->inProgrammer(f.lightId)) o["prog"] = true;
+    }
+  }
+  if (const auto js = g_ctx.net->joinState(); js != net_policy::WifiJoin::State::None) {
+    static const char *const kJoin[] = {"", "joining", "joined", "failed"};
+    JsonObject wj = d["wifiJoin"].to<JsonObject>();
+    wj["state"] = kJoin[static_cast<int>(js)];
+    wj["ssid"] = g_ctx.net->joinSsid();
+    if (js == net_policy::WifiJoin::State::Failed) wj["why"] = g_ctx.net->joinWhy();
+    if (js == net_policy::WifiJoin::State::Joined) {
+      wj["ip"] = WiFi.localIP().toString();
+      wj["host"] = g_ctx.cfg->name + ".local";
+      wj["closeInS"] = (g_ctx.net->joinCloseInMs() + 999) / 1000;
     }
   }
   if (wifi_trial::state() != wifi_trial::State::None) {
@@ -502,47 +989,100 @@ void handleStatus() {
   sendJson(200, d);
 }
 
+// What happened lately (newest last) and the last crash's report: asked for by the page when the
+// status's eventCount moves, not sent in every status (A-41)
+void handleEvents() {
+  addCors();
+  JsonDocument d;
+  JsonArray ev = d["events"].to<JsonArray>();
+  const uint32_t now = millis();
+  for (const cluster_link::Event &e : cluster_link::events()) {
+    JsonObject o = ev.add<JsonObject>();
+    o["agoS"] = (now - e.atMs) / 1000;
+    if (e.at) o["at"] = e.at;
+    o["level"] = e.level;
+    o["text"] = e.text;
+  }
+  d["count"] = cluster_link::eventCount();
+  if (!diag::lastCrash().empty()) d["lastCrash"] = diag::lastCrash();
+  sendJson(200, d);
+}
+
 void handleGetConfig() {
+  const std::string json = configToJson(*g_ctx.cfg, false);
+  if (json.empty()) return sendError(503, "not enough free memory just now: try again");
   g_server.sendHeader("Cache-Control", "no-store");
-  g_server.send(200, "application/json", configToJson(*g_ctx.cfg, false).c_str());
+  g_server.send(200, "application/json", json.c_str());
 }
 
 void handlePostConfig() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   NodeConfig next = *g_ctx.cfg;
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
+  if (!access::adminPassOk(g_ctx.cfg->adminPass, next.adminPass))
+    return sendError(400, "admin password: at least 8 characters");
+  if (handsOverNode(*g_ctx.cfg, next)) {
+    // The lock on a node with no password covers these too: it used to be that anyone on the
+    // network could set the first password (and so take the firmware, the keys and the cluster),
+    // or put the node in a cluster of their own, through this one request
+    bool badOrigin = false;
+    if (verdict(Level::Risky, false, badOrigin) == access::Verdict::Locked)
+      return sendError(423, "This node has no admin password yet. Its first password, the API token, the access-point password, the "
+                            "cluster and the update feed are only taken over the node's own access point (or come with its cluster). "
+                            "Join the node's access point and set them there.");
+  }
   const bool restart = networkChanged(*g_ctx.cfg, next);
   *g_ctx.cfg = next;
+  g_ctx.store->acceptLoss();  // settings saved from the page replace stored ones that couldn't be read
   g_ctx.configChanged();
   if (restart) {
     g_ctx.store->saveNow(next);  // before the restart, not batched
-    g_restartAt = millis() + 1500;
+    g_restartAt = armDeadline(millis(), 1500);
   }
   sendOk(restart);
 }
 
 void handlePairing() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
-  g_ctx.setPairingMode(p.num("on", 0) != 0);
+  g_ctx.store->acceptLoss();  // lights paired now are new settings, to be kept
+  if (const char *why = g_ctx.setPairingMode(p.num("on", 0) != 0)) return sendError(409, why);
   sendOk();
 }
 
 void handleReboot() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  g_restartAt = millis() + 500;
+  g_restartAt = armDeadline(millis(), 500);
   sendOk(true);
 }
 
+// Wi-Fi scan: POST /api/wifi/scan starts one in the background (admin only, at most one every
+// 30 s), GET returns what it found. The scan used to run inside the GET, with no login: the
+// lights stopped for the seconds it took, and any page could ask for it again and again.
+constexpr uint32_t kScanEveryMs = 30000;
+uint32_t g_scanAt = 0;  // when the last scan started (0 = never)
+
+void handleScanStart() {
+  if (!adminOnly()) return;
+  const uint32_t now = millis();
+  if (WiFi.scanComplete() != WIFI_SCAN_RUNNING && (!g_scanAt || now - g_scanAt >= kScanEveryMs)) {
+    g_ctx.net->holdProbes(20000);
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);  // in the background: the loop carries on
+    g_scanAt = now ? now : 1;
+  }
+  sendOk();
+}
+
 void handleScan() {
-  esp_task_wdt_reset();
-  const int n = WiFi.scanNetworks();  // blocks for a few seconds
+  const int n = WiFi.scanComplete();
   JsonDocument d;
-  JsonArray a = d.to<JsonArray>();
+  d["scanning"] = n == WIFI_SCAN_RUNNING;
+  JsonArray a = d["networks"].to<JsonArray>();
   for (int i = 0; i < n && i < 20; i++) {
     if (WiFi.SSID(i).isEmpty()) continue;
     JsonObject o = a.add<JsonObject>();
@@ -550,25 +1090,36 @@ void handleScan() {
     o["rssi"] = WiFi.RSSI(i);
     o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
   }
-  WiFi.scanDelete();
   sendJson(200, d);
 }
 
+// GET /api/auth: 200 if this request's login would be accepted for a change, else 401. The page
+// asks before it uploads firmware, because a refused upload is cut off instead of answered.
+// GET /api/auth: is this browser allowed the risky actions (or, with ?level=admin, the admin
+// ones)? A page asks before it sends something large: the gate refuses a large request from
+// someone not logged in without reading it, and a refusal sent that way doesn't always reach the
+// browser's login prompt.
+void handleAuth() {
+  addCors();
+  if (reqArg("level") == "admin" ? !allow(Level::Admin, true) : !risky(true)) return;
+  sendOk();
+}
+
 void handleGetToken() {
-  // Shown only to someone who could change settings anyway
-  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
-    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  // The token, and the access point's password with it (each board has its own since 0.19.15)
+  if (!risky()) return;
   JsonDocument d;
   d["token"] = g_ctx.cfg->apiToken;
+  d["apPass"] = g_ctx.cfg->clusterName.empty() ? g_ctx.cfg->apPass : Net::clusterApPass(*g_ctx.cfg);
   sendJson(200, d);
 }
 
 void handleNewToken() {
-  if (!g_ctx.cfg->adminPass.empty() && !g_server.authenticate("admin", g_ctx.cfg->adminPass.c_str()))
-    return g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  if (!risky()) return;
   char t[17];
   snprintf(t, sizeof(t), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
   g_ctx.cfg->apiToken = t;
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(*g_ctx.cfg);
   JsonDocument d;
   d["token"] = g_ctx.cfg->apiToken;
@@ -670,10 +1221,39 @@ void handleFixture() {
   sendOk();
 }
 
+// Fires the lights' one-shot effects again (Explosion): the page's Fire button
+void handleFire() {
+  if (!authorised()) return;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->fire(id);
+  sendOk();
+}
+
+// Puts Aputure lights to sleep (they dim to 0, then power down); a level wakes them
+void handleSleep() {
+  if (!authorised()) return;
+  std::vector<uint8_t> ids;
+  const char *err = "";
+  if (!parsePathTargets(reqPath(0), ids, err)) return sendError(404, err);
+  for (uint8_t id : ids) g_ctx.node->sleep(id);
+  sendOk();
+}
+
+// A body that isn't JSON, or a value given that isn't a number, is refused: it used to read as
+// "nothing given", so a cut-off request set the grand master to full or blacked the stage out
+bool badBody(const Params &p) {
+  if (p.bodyBad) sendError(400, "the body is not valid JSON");
+  return p.bodyBad;
+}
+
 void handleMaster() {
   if (!authorised()) return;
   Params p;
-  double v = p.num("value", 1);
+  if (badBody(p)) return;
+  double v;
+  if (!p.get("value", v)) return sendError(400, "value: a number from 0 to 1");
   v = v < 0 ? 0 : v > 1 ? 1 : v;
   g_master = static_cast<float>(v);
   g_ctx.node->merger().setGrandMaster(static_cast<uint8_t>(std::lround(v * 255)));
@@ -683,7 +1263,10 @@ void handleMaster() {
 void handleBlackout() {
   if (!authorised()) return;
   Params p;
-  g_blackout = p.num("on", 1) != 0;
+  if (badBody(p)) return;
+  double on = 1;  // with nothing given it turns blackout on (docs/api.md)
+  if (p.has("on") && !p.get("on", on)) return sendError(400, "on: true or false (or 1 or 0)");
+  g_blackout = on != 0;
   g_ctx.node->merger().setBlackout(g_blackout);
   sendOk();
 }
@@ -765,13 +1348,27 @@ void handleRelease() {
   g_ctx.node->effects().stopAll();
   g_ctx.playback->release();
   g_ctx.node->releaseParks();
+  stopTests();
   sendOk();
 }
 
 // Sidus diagnostics: POST /api/sidus?cmd=selftest|scan runs a "sidus" command, GET returns the output
-void handleSidusGet() { g_server.send(200, "text/plain", sidus_mesh::output().c_str()); }
+void handleSidusGet() {
+  // In pieces from the log itself (O-17: two more copies of up to 6 KB were made to send it). The
+  // log only grows until it is full, so the length said first is there to send.
+  const size_t n = sidus_mesh::outputSize();
+  g_server.setContentLength(n);
+  g_server.send(200, "text/plain", "");
+  char b[256];
+  for (size_t at = 0; at < n;) {
+    size_t got = sidus_mesh::outputPiece(at, b, std::min(sizeof b, n - at));
+    if (!got) got = std::min(sizeof b, n - at), memset(b, ' ', got);  // (couldn't read it: the length still holds)
+    g_server.sendContent(b, got);
+    at += got;
+  }
+}
 void handleSidusPost() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;  // a diagnostic that takes the radio: not for the API token
   sidus_mesh::command(std::string("sidus ") + reqArg("cmd").c_str());
   sendOk();
 }
@@ -791,6 +1388,7 @@ void nodeJson(JsonObject o, const peers::Info &n) {
   if (n.heapKB) o["heapKB"] = n.heapKB, o["heapMinKB"] = n.heapMinKB;
   if (!n.restart.empty()) o["restart"] = n.restart;
   if (n.crashes) o["crashes"] = n.crashes;
+  if (n.clash) o["clash"] = true;  // two addresses are sending this ID
 }
 
 void handleNodes() {
@@ -807,11 +1405,62 @@ void handleNodes() {
   sendJson(200, d);
 }
 
+// ---- adopting new nodes ------------------------------------------------------------------------
+
+std::string idHex(uint64_t id) {
+  char b[13];
+  snprintf(b, sizeof(b), "%012llx", static_cast<unsigned long long>(id));
+  return b;
+}
+
+// GET /api/adopt: the new nodes this node hears, and how the last adoption went
+void handleAdoptList() {
+  JsonDocument d;
+  const adopt::Scout &s = cluster_link::scout();
+  d["on"] = s.on();
+  JsonArray a = d["nearby"].to<JsonArray>();
+  const uint32_t now = millis();
+  for (const adopt::Found &f : s.nearby()) {
+    JsonObject o = a.add<JsonObject>();
+    o["id"] = idHex(f.id);
+    o["name"] = f.name;
+    o["board"] = f.board;
+    o["fw"] = f.fw;
+    o["code"] = f.code;
+    if (f.rssi) o["rssi"] = f.rssi;
+    o["ageS"] = (now - f.lastSeenMs) / 1000;
+    if (f.clash(now)) o["clash"] = true;
+  }
+  const adopt::Scout::Job &j = s.job();
+  if (j.id) {
+    static const char *const kState[] = {"none", "sending", "done", "no answer"};
+    JsonObject o = d["job"].to<JsonObject>();
+    o["id"] = idHex(j.id);
+    o["name"] = j.name;
+    o["state"] = kState[static_cast<int>(j.state)];
+  }
+  sendJson(200, d);
+}
+
+// POST /api/adopt {"id"}: send a new node this node's Wi-Fi and cluster (sealed for it alone)
+void handleAdopt() {
+  if (!risky()) return;
+  Params p;
+  const std::string id = p.str("id");
+  if (id.size() != 12) return sendError(400, "id: the node's 12-character ID");
+  char *end = nullptr;
+  const uint64_t v = strtoull(id.c_str(), &end, 16);
+  if (!end || *end) return sendError(400, "id: the node's 12-character ID");
+  std::string err;
+  if (!cluster_link::adoptNode(v, err)) return sendError(409, err);
+  sendOk();
+}
+
 // ---- cluster ---------------------------------------------------------------------------------
 
 // POST /api/cluster/create {"name"}: a new cluster, with this node's settings and show as its first
 void handleClusterCreate() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   NodeConfig &c = *g_ctx.cfg;
   if (!c.clusterName.empty()) return sendError(409, "this node is already in cluster " + c.clusterName);
@@ -822,13 +1471,14 @@ void handleClusterCreate() {
   c.clusterChannel = cluster_link::wifiChannel();
   g_ctx.configChanged();
   cluster_link::created();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(c);
   sendOk();
 }
 
 // GET /api/cluster/invite: what another node needs to join (the key: admin only, never cross-origin)
 void handleClusterInvite() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   const NodeConfig &c = *g_ctx.cfg;
   if (c.clusterName.empty()) return sendError(409, "this node isn't in a cluster");
   char key[33];
@@ -837,6 +1487,9 @@ void handleClusterInvite() {
   d["name"] = c.clusterName;
   d["key"] = key;
   d["channel"] = c.clusterChannel;
+  // The network every member opens when none of them has Wi-Fi
+  d["apSsid"] = Net::clusterApSsid(c);
+  d["apPass"] = Net::clusterApPass(c);
   sendJson(200, d);
 }
 
@@ -844,7 +1497,7 @@ void handleClusterInvite() {
 // settings and show are replaced by the cluster's at the first sync.
 void handleClusterJoin() {
   addCors();
-  if (!adminOnly()) return;
+  if (!risky(true)) return;
   Params p;
   NodeConfig next = *g_ctx.cfg;
   const std::string name = p.str("name"), key = p.str("key");
@@ -867,12 +1520,13 @@ void handleClusterJoin() {
   next.clusterChannel = static_cast<uint8_t>(ch);
   std::string err;
   if (!validateConfig(next, err)) return sendError(400, err);
-  const bool restart = !onWifi && g_ctx.net->apOn() && cluster_link::wifiChannel() != ch;  // the access point moves
+  const bool restart = !onWifi && g_ctx.net->apOn();  // its access point becomes the cluster's (name, channel)
   *g_ctx.cfg = next;
   g_ctx.configChanged();
   cluster_link::joined();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
-  if (restart) g_restartAt = millis() + 1500;
+  if (restart) g_restartAt = armDeadline(millis(), 1500);
   sendOk(restart);
 }
 
@@ -880,49 +1534,156 @@ void handleClusterJoin() {
 // itself if it isn't joined in 90 s. Sent to every member when a cluster moves network.
 void handleWifiTry() {
   addCors();
-  if (!adminOnly()) return;
+  if (!allow(Level::Admin, true)) return;
   Params p;
   std::string err;
   NodeConfig next = *g_ctx.cfg;
   if (!wifi_trial::start(next, p.str("ssid"), p.str("pass"), err)) return sendError(400, err);
   *g_ctx.cfg = next;
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(next);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  g_restartAt = millis() + 1500;
+  g_restartAt = armDeadline(millis(), 1500);
   sendOk(true);
 }
 
+// POST /api/wifi/join {"ssid","pass"}: from the node's own access point, join this network with
+// the access point still up, no restart. Joined: the network is saved, the status's wifiJoin says
+// the node's address, and the access point closes a few seconds later so the phone goes back to
+// its own Wi-Fi, where the page opens the node. Not joined in 25 s: nothing is saved.
+void handleWifiJoin() {
+  if (!allow(Level::Admin)) return;
+  Params p;
+  NodeConfig next = *g_ctx.cfg;
+  next.wifiSsid = p.str("ssid");
+  next.wifiPass = p.str("pass");
+  // (the password left blank for the network it already has: the one it has)
+  if (next.wifiPass.empty() && next.wifiSsid == g_ctx.cfg->wifiSsid) next.wifiPass = g_ctx.cfg->wifiPass;
+  std::string err;
+  if (next.wifiSsid.empty()) return sendError(400, "choose a Wi-Fi network");
+  if (!validateConfig(next, err)) return sendError(400, err);
+  err = g_ctx.net->join(next.wifiSsid, next.wifiPass);
+  if (!err.empty()) return sendError(409, err);
+  JsonDocument d;
+  d["ok"] = true;
+  d["joining"] = true;
+  sendJson(200, d);
+}
+
+// The network a join from the access point got onto: saved now (a restart then comes up on it)
+void wifiJoinLoop() {
+  std::string ssid, pass;
+  if (!g_ctx.net->takeJoined(ssid, pass)) return;
+  g_ctx.cfg->wifiSsid = ssid;
+  g_ctx.cfg->wifiPass = pass;
+  g_ctx.store->acceptLoss();
+  g_ctx.store->saveNow(*g_ctx.cfg);
+}
+
 void handleClusterLeave() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   NodeConfig &c = *g_ctx.cfg;
   c.clusterName.clear();
   memset(c.clusterKey, 0, 16);
   g_ctx.configChanged();
+  g_ctx.store->acceptLoss();
   g_ctx.store->saveNow(c);
   sendOk();
 }
 
 void handleAputurePair() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   const std::string err = g_ctx.startAputurePairing();
   if (!err.empty()) return sendError(409, err);
   sendOk();
 }
 
-// Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app)
+// Aputure lights being removed. A-137: Remove dropped the light (and its device key) at once, as
+// the reset went out; a light that missed it stayed paired to this node's network, and the node had
+// nothing left to reset it with. Now it stays until the light answers the reset (checkRemovals);
+// one that doesn't answer is shown, and "Remove anyway" (force) drops it regardless.
+// (g_removing and aputureLight are above the status)
+
+void stopRemoving(uint8_t id) {
+  for (size_t i = 0; i < g_removing.size(); i++)
+    if (g_removing[i] == id) g_removing.erase(g_removing.begin() + static_cast<long>(i)), i--;
+}
+
+void dropAputure(NodeConfig &c, uint8_t id, uint16_t addr) {
+  removeLight(c, id);
+  stopRemoving(id);
+  g_ctx.configChanged();
+  sidus_mesh::forgetReset(addr);
+}
+
+// Removes an Aputure light, resetting it first so it can be paired again (here or in the Sidus app):
+// 202 while the reset goes out, the light leaving the list once it answers
 void handleAputureRemove() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = static_cast<int>(p.num("id", 0));
   NodeConfig &c = *g_ctx.cfg;
-  for (const FixtureConfig &f : c.fixtures)
-    if (f.lightId == id && f.aputure) {
-      sidus_mesh::resetLight(f.meshAddr, f.devKey);
-      removeLight(c, static_cast<uint8_t>(id));
-      g_ctx.configChanged();
-      return sendOk();
+  const FixtureConfig *f = aputureLight(c, id);
+  if (!f) return sendError(404, "no such Aputure light");
+  const uint16_t addr = f->meshAddr;
+  if (p.num("force", 0)) {
+    sidus_mesh::resetLight(addr, f->devKey);  // one more try as it goes (it may still be in range)
+    dropAputure(c, static_cast<uint8_t>(id), addr);
+    return sendOk();
+  }
+  if (!sidus_mesh::resetLight(addr, f->devKey))
+    return sendError(409, "the node is busy with other Aputure lights: try again in a moment");
+  stopRemoving(static_cast<uint8_t>(id));
+  g_removing.push_back(static_cast<uint8_t>(id));
+  JsonDocument d;
+  d["ok"] = true;
+  d["resetting"] = true;
+  sendJson(202, d);
+}
+
+// The lights whose reset was answered leave the settings
+void checkRemovals() {
+  if (g_removing.empty()) return;
+  NodeConfig &c = *g_ctx.cfg;
+  for (size_t i = 0; i < g_removing.size(); i++) {
+    const FixtureConfig *f = aputureLight(c, g_removing[i]);
+    if (!f) {  // gone some other way (the settings replaced, the light removed)
+      g_removing.erase(g_removing.begin() + static_cast<long>(i)), i--;
+    } else if (sidus_mesh::resetState(f->meshAddr) == sidus_mesh::ResetState::Done) {
+      dropAputure(c, g_removing[i], f->meshAddr);
+      i = static_cast<size_t>(-1);  // (the list changed: from the start)
     }
-  sendError(404, "no such Aputure light");
+  }
+}
+
+// Locate this node: its blue status LED on solid (every other pattern blinks). This node only,
+// never passed to the leader; other nodes' pages call it here directly.
+void handleLocate() {
+  addCors();
+  if (!allow(Level::Control, true)) return;
+  Params p;
+  if (!p.num("on", 1)) {
+    g_ctx.locate(0);
+    return sendOk();
+  }
+  double s = p.num("s", 120);  // 5 s to 10 min (default 2 min)
+  s = s < 5 ? 5 : s > 600 ? 600 : s;
+  g_ctx.locate(static_cast<uint32_t>(s * 1000));
+  sendOk();
+}
+
+// POST /api/time {t: Unix seconds}: the page's clock, for a node whose clock isn't set (no
+// internet: A-76, the schedule never ran). Once the clock is set (NTP, the cluster or this) it's
+// refused, so nothing on the network can move a set clock.
+void handleTime() {
+  if (!authorised()) return;
+  Params p;
+  if (time(nullptr) >= 1700000000) return sendError(409, "the clock is already set");
+  const double t = p.num("t", 0);
+  if (!(t >= 1700000000 && t < 4102444800.0)) return sendError(400, "t: the time in Unix seconds");
+  struct timeval tv = {static_cast<time_t>(t), 0};
+  settimeofday(&tv, nullptr);
+  sendOk();
 }
 
 void handleIdentify() {
@@ -931,7 +1692,12 @@ void handleIdentify() {
   int id = pathLight();
   if (reqPath(0).isEmpty()) id = static_cast<int>(p.num("id", 0));
   if (p.num("stop", 0)) {
-    g_ctx.node->stopIdentify();
+    if (id >= 1 && id <= 255) {  // that light's Flash, and any test on it (its hold is gone)
+      g_ctx.node->stopIdentify(static_cast<uint8_t>(id));
+      g_tests.stopOn(static_cast<uint8_t>(id));
+    } else {
+      stopTests();
+    }
     return sendOk();
   }
   // ms: how long it flashes, 0.5-120 s (default 5 s)
@@ -942,48 +1708,48 @@ void handleIdentify() {
 }
 
 void handleBlinkTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   const long hz = static_cast<long>(p.num("hz", 5));
   if (p.num("stop", 0) != 0) {
-    g_ctx.node->stopIdentify();
+    stopTests();
     return sendOk();
   }
   if (id < 0 || hz < 1 || hz > 25 || !g_ctx.node->blinkTest(static_cast<uint8_t>(id), static_cast<uint8_t>(hz), 5000))
     return sendError(400, "light and 1-25 blinks a second needed");
+  g_tests.stop(TestKind::None);  // (starting it ended every hold: the tests' too)
   sendOk();
 }
 
 void handleLedTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
+  Params p;
+  if (p.num("stop", 0)) {  // (A-140: it had none, and ran its 16 s whatever)
+    stopTest(TestKind::Led);
+    return sendOk();
+  }
   const int id = pathLight();
   // Flash holds the light over every input for the whole test; the node won't send it anything
   // else meanwhile, and when Flash ends the light goes back to its look
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kLedStepMs * kLedSteps + 200, false))
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Led), false))
     return sendError(404, "no such light");
-  g_ledLight = static_cast<uint8_t>(id);
-  g_ledStep = 0;
-  g_ledStepAt = millis();
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Led);
+  g_tests.startLed(static_cast<uint8_t>(id), millis());
   sendOk();
 }
 
 // Command tester: send one raw command, exactly as typed, to a light. The light is held (steady,
-// over every input) for kRawHoldMs after the last one, then goes back to its look.
+// over every input) for LightTests::kRawHoldMs after the last one, then goes back to its look.
 // {"mode":"color"|"white","bri":1-127,"r","g","b":0-255,"warm","cold":0-255}, or {"stop":true}
-constexpr uint32_t kRawHoldMs = 60000;
-uint8_t g_rawLight = 0;
-uint32_t g_rawSendAt = 0;  // 0 = nothing waiting
-uint32_t g_rawHeldUntil = 0;
 LightCommand g_rawCmd;
 
 void handleRawTest() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
-    g_rawSendAt = g_rawHeldUntil = 0;
-    g_ctx.node->stopIdentify();
+    stopTest(TestKind::Raw);
     return sendOk();
   }
   auto byte = [&](const char *k, int hi) { return static_cast<uint8_t>(std::max(0, std::min(hi, static_cast<int>(p.num(k, 0))))); };
@@ -992,63 +1758,52 @@ void handleRawTest() {
   if (mode == "white") g_rawCmd = LightCommand::white(bri, byte("warm", 255), byte("cold", 255));
   else if (mode == "color") g_rawCmd = LightCommand::color(bri, byte("r", 255), byte("g", 255), byte("b", 255), byte("warm", 255), byte("cold", 255));
   else return sendError(400, "mode must be color or white");
-  const bool held = g_rawLight == id && static_cast<int32_t>(g_rawHeldUntil - millis()) > 0;
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kRawHoldMs, false)) return sendError(404, "no such light");
-  g_rawLight = static_cast<uint8_t>(id);
-  g_rawHeldUntil = millis() + kRawHoldMs;
-  // A new hold first sends the hold's own white: wait for it, then send ours (the driver's
-  // refresh resends it after that)
-  g_rawSendAt = millis() + (held ? 0 : 150);
-  if (g_rawSendAt == 0) g_rawSendAt = 1;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Raw), false))
+    return sendError(404, "no such light");
+  // A new hold first sends the hold's own white: ours goes after it (the driver's refresh resends
+  // it after that)
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Raw);
+  g_tests.startRaw(static_cast<uint8_t>(id), millis());
   sendOk();
 }
 
 // White match: flips a light between its white LEDs and its RGB white every kMatchHalfMs, so the
 // RGB white can be tuned until the two look the same. The tint is read from the settings at each
 // flip, so changing it on the page shows at the next one.
-constexpr uint32_t kMatchHalfMs = 1500, kMatchMs = 60000;
-uint8_t g_matchLight = 0;
-uint32_t g_matchStart = 0, g_matchUntil = 0;  // until 0 = not running
-int g_matchPhase = -1;
 
 void handleWhiteMatch() {
-  if (!authorised()) return;
+  if (!adminOnly()) return;
   Params p;
   const int id = pathLight();
   if (p.num("stop", 0)) {
-    if (g_matchUntil) g_ctx.node->stopIdentify();
-    g_matchUntil = 0;
+    stopTest(TestKind::Match);
     return sendOk();
   }
-  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), kMatchMs + 200, false)) return sendError(404, "no such light");
-  g_matchLight = static_cast<uint8_t>(id);
-  g_matchStart = millis() + 150;  // after the hold's own white has gone out
-  g_matchUntil = g_matchStart + kMatchMs;
-  if (g_matchUntil == 0) g_matchUntil = 1;
-  g_matchPhase = -1;
+  if (id < 0 || !g_ctx.node->identify(static_cast<uint8_t>(id), LightTests::holdMs(TestKind::Match), false))
+    return sendError(404, "no such light");
+  g_tests.stopOn(static_cast<uint8_t>(id), TestKind::Match);
+  g_tests.startMatch(static_cast<uint8_t>(id), millis());  // (it starts after the hold's own white)
   sendOk();
 }
 
-void matchLoop() {
-  if (!g_matchUntil) return;
-  const uint32_t now = millis();
-  if (static_cast<int32_t>(now - g_matchStart) < 0) return;
-  if (static_cast<int32_t>(now - g_matchUntil) >= 0) {
-    g_matchUntil = 0;
-    return;  // the hold ends by itself just after
+// What the light tests send now: each in turn
+void testsLoop() {
+  for (int n = 0; n < 4; n++) {
+    const LightTests::Send s = g_tests.due(millis());
+    if (s.kind == TestKind::None) return;
+    if (s.kind == TestKind::Led) g_ctx.drv->send(s.light, ledTestCommand(s.step), true);
+    if (s.kind == TestKind::Raw) g_ctx.drv->send(s.light, g_rawCmd, true);
+    if (s.kind != TestKind::Match) continue;
+    const FixtureConfig *f = nullptr;
+    for (const FixtureConfig &x : g_ctx.cfg->fixtures)
+      if (x.lightId == s.light) f = &x;
+    if (!f) continue;
+    FixtureValues w;
+    w.dim = 255, w.w = 255;
+    g_ctx.drv->send(s.light,
+                    mapBrMesh5ch(w, s.step ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
+                    true);
   }
-  const int phase = static_cast<int>(((now - g_matchStart) / kMatchHalfMs) % 2);
-  if (phase == g_matchPhase) return;
-  g_matchPhase = phase;
-  const FixtureConfig *f = nullptr;
-  for (const FixtureConfig &x : g_ctx.cfg->fixtures)
-    if (x.lightId == g_matchLight) f = &x;
-  if (!f) return;
-  FixtureValues w;
-  w.dim = 255, w.w = 255;
-  g_ctx.drv->send(g_matchLight,
-                  mapBrMesh5ch(w, phase ? WhiteSource::Rgb : WhiteSource::Auto, RgbWhite{f->rgbWhite[0], f->rgbWhite[1], f->rgbWhite[2]}),
-                  true);
 }
 
 // ---- group submasters and effects ----------------------------------------------------------
@@ -1057,8 +1812,10 @@ void matchLoop() {
 void handleGroupMaster() {
   if (!authorised()) return;
   Params p;
+  if (badBody(p)) return;
   const long id = reqPath(0).toInt();
-  double v = p.num("value", 1);
+  double v;
+  if (!p.get("value", v)) return sendError(400, "value: a number from 0 to 1");
   v = v < 0 ? 0 : v > 1 ? 1 : v;
   if (id < 1 || id > 255 || !g_ctx.node->setGroupMaster(static_cast<uint8_t>(id), static_cast<uint8_t>(std::lround(v * 255))))
     return sendError(404, "no such group");
@@ -1107,49 +1864,139 @@ void handleEffectStop() {
 // ---- system: update, backup, restore, factory reset ----------------------------------------
 
 bool g_updateAllowed = false;
+bool g_updatePaused = false;  // this upload paused Bluetooth and the inputs (see WebContext::updating)
 std::string g_updateError;
+board_marker::Finder g_updateBoard;  // which board the file being uploaded is for (A-54)
+
+void liveUpdating(bool on);  // the live-update server, below
+
+// The whole upload runs inside one handleClient() call, so the loop (and the lights) wait for it.
+// That's only allowed for a logged-in upload of something that can be firmware, for so long.
+constexpr size_t kMaxUploadBytes = 0x1E0000;      // the app slot: nothing bigger can be firmware
+constexpr uint32_t kMaxUploadMs = 4 * 60 * 1000;  // a good link takes under a minute
+uint32_t g_updateStartMs = 0;
+// The upload being read: its socket and when its last piece arrived. The server's form reader
+// waits for the next byte with no time limit, with the main loop inside it, so an upload from a
+// laptop that went to sleep or out of range held the node until its watchdog restarted it. The
+// watch task (diag::everySecond) shuts such a socket, which ends the read as "interrupted".
+volatile int g_uploadFd = -1;
+volatile uint32_t g_uploadBeatMs = 0;
+constexpr uint32_t kUploadSilentMs = 10000;
+void uploadWatch() {
+  const int fd = g_uploadFd;
+  if (fd < 0) return;
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - g_uploadBeatMs) < static_cast<int32_t>(kUploadSilentMs)) return;
+  g_uploadFd = -1;
+  lwip_shutdown(fd, SHUT_RDWR);
+}
 
 void handleUpdateChunk() {
+  // The server also calls this for a body that isn't a form upload, and then there is no upload
+  // to look at: reading it crashed the node, from one request with no login. The gate refuses
+  // those now; this is in case one ever gets past it.
+  if (!g_server.inUpload()) return g_server.drop();
   HTTPUpload &u = g_server.upload();
-  esp_task_wdt_reset();  // the whole upload runs inside one handleClient() call
+  static size_t logged = 0;
   if (u.status == UPLOAD_FILE_START) {
     g_updateError.clear();
-    g_updateAllowed = credentialsOk();
-    if (!g_updateAllowed) return;
-    g_ctx.drv->clearQueue();
-    if (ota_pull::busy()) g_updateError = "the node is installing a downloaded update";
-    else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
+    g_updatePaused = false;
+    g_updateBoard = board_marker::Finder();
+    {
+      // The admin login (the API token used to do: it's for running the show, not for replacing
+      // the firmware), from the node's own page or another node's, and on a node with no
+      // password only over its own access point
+      bool badOrigin = false;
+      g_updateAllowed = verdict(Level::Risky, true, badOrigin) == access::Verdict::Allow && !badOrigin;
+    }
+    if (!g_updateAllowed) {
+      // Not logged in: the rest isn't read. (It used to be read to the end with the watchdogs
+      // fed, so anyone could hold the loop for as long as they kept sending.) The page checks
+      // the login first (GET /api/auth), so nobody using it gets here.
+      g_server.drop();
+      return;
+    }
+    esp_task_wdt_reset(), diag::beat();
+    g_updateStartMs = millis();
+    g_uploadBeatMs = millis();
+    g_uploadFd = g_server.client().fd();
+    // (what the lights were waiting for stays queued: the advertiser is paused for the upload, and if
+    // it fails they get it. Clearing it here left them on the step before, A-147)
+    g_ctx.updating(true);
+    liveUpdating(true);
+    g_updatePaused = true;
+    logged = 0;
+    Serial.printf("UPDATE receiving new firmware (free memory %u KB)\n", (unsigned)(ESP.getFreeHeap() / 1024));
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) g_updateError = Update.errorString();
   } else if (u.status == UPLOAD_FILE_WRITE) {
-    if (g_updateAllowed && g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
+    if (!g_updateAllowed) return;
+    esp_task_wdt_reset(), diag::beat();
+    g_uploadBeatMs = millis();
+    const bool tooBig = u.totalSize + u.currentSize > kMaxUploadBytes;
+    if (tooBig || millis() - g_updateStartMs > kMaxUploadMs) {
+      if (g_updateError.empty()) g_updateError = tooBig ? "the file is too big to be firmware" : "the upload took too long";
+      g_server.drop();  // the "interrupted" call that follows puts the radio and inputs back
+      return;
+    }
+    // Built for the other board: nothing more is written, and the end refuses it
+    if (g_updateError.empty()) {
+      g_updateBoard.feed(u.buf, u.currentSize);
+      if (g_updateBoard.otherBoard(AETHER_BOARD_NAME))
+        g_updateError = "this file is for the " + g_updateBoard.board() + " board, and this node is a " AETHER_BOARD_NAME;
+    }
+    if (g_updateError.empty() && Update.write(u.buf, u.currentSize) != u.currentSize)
       g_updateError = Update.errorString();
+    if (u.totalSize - logged >= 128 * 1024) {  // where it got to, if it ever stops
+      logged = u.totalSize;
+      Serial.printf("UPDATE %u KB (free memory %u KB, biggest block %u KB)\n", (unsigned)(u.totalSize / 1024),
+                    (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(diag::largestBlock() / 1024));
+    }
   } else if (u.status == UPLOAD_FILE_END) {
-    if (g_updateAllowed && g_updateError.empty() && !Update.end(true)) g_updateError = Update.errorString();
+    g_uploadFd = -1;
+    if (g_updateAllowed) esp_task_wdt_reset(), diag::beat();
+    if (g_updateAllowed && g_updatePaused && g_updateError.empty()) {
+      // The trial first: Update.end() makes the new firmware the boot image, and a power cut
+      // straight after it used to start that firmware with no trial, so nothing could roll it back
+      ota_guard::startTrial();
+      if (!Update.end(true)) g_updateError = Update.errorString(), ota_guard::clearTrial();
+    }
+    if (g_updateAllowed) Serial.printf("UPDATE received %u KB%s%s\n", (unsigned)(u.totalSize / 1024), g_updateError.empty() ? "" : ": ", g_updateError.c_str());
   } else if (u.status == UPLOAD_FILE_ABORTED) {
+    g_uploadFd = -1;
+    // Only an upload that began writing has anything to undo. (Update belongs to a pull
+    // download while one is running: aborting it from here corrupted that.)
+    if (!g_updatePaused) return;
     Update.abort();
-    g_updateError = "upload interrupted";
+    if (g_updateError.empty()) g_updateError = "upload interrupted";
+    Serial.printf("UPDATE stopped after %u KB (%s): keeping the current firmware\n", (unsigned)(u.totalSize / 1024), g_updateError.c_str());
+    g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
   }
 }
 
 void handleUpdateDone() {
+  g_uploadFd = -1;
   addCors();
-  if (!g_updateAllowed) return adminOnly() ? sendError(403, "not allowed") : void();
-  if (!g_updateError.empty()) {
-    Update.abort();
+  const bool allowed = g_updateAllowed;
+  g_updateAllowed = false;  // each upload earns it again (a POST with no file used to inherit the last one's)
+  if (!allowed) return risky(true) ? sendError(400, "no firmware file in the request") : void();
+  if (!g_updateError.empty() || !g_updatePaused) {
+    if (g_updatePaused) Update.abort(), g_ctx.updating(false), liveUpdating(false), g_updatePaused = false;
+    if (g_updateError.empty()) g_updateError = "no firmware file in the request";
     return sendError(400, "update failed: " + g_updateError + " (the node keeps its current firmware)");
   }
+  g_updatePaused = false;
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
-  ota_guard::startTrial();
-  g_restartAt = millis() + 800;
+  g_restartAt = armDeadline(millis(), 800);  // (the trial was set before the image was taken)
   sendOk(true);
 }
 
 void handleBackup() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   const std::string pw = p.str("password");
   if (pw.size() < 6) return sendError(400, "backup password: at least 6 characters");
-  esp_task_wdt_reset();
+  esp_task_wdt_reset(), diag::beat();
   const std::string b = makeBackup(*g_ctx.cfg, *g_ctx.show, pw);
   if (b.empty()) return sendError(500, "couldn't encrypt the backup");
   g_server.sendHeader("Cache-Control", "no-store");
@@ -1157,7 +2004,7 @@ void handleBackup() {
 }
 
 void handleRestore() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   JsonDocument d;
   if (deserializeJson(d, reqArg("plain")) != DeserializationError::Ok) return sendError(400, "not valid JSON");
   std::string backupJson;
@@ -1166,50 +2013,90 @@ void handleRestore() {
   NodeConfig cfg;
   Show show;
   std::string err;
-  esp_task_wdt_reset();
+  esp_task_wdt_reset(), diag::beat();
   if (!readBackup(backupJson, pw, cfg, show, err)) return sendError(400, err);
+  keepSidusUsed(*g_ctx.cfg, cfg);  // the backup's list of used Aputure sender addresses is older than ours
   *g_ctx.cfg = cfg;
   *g_ctx.show = show;
-  g_ctx.store->saveNow(cfg);
-  g_ctx.showStore->saveNow(show);
-  g_restartAt = millis() + 1000;
+  kept_show::forget();  // the backup's show starts afresh after the restart
+  g_ctx.store->acceptLoss();
+  g_ctx.showStore->acceptLoss();
+  const bool savedCfg = g_ctx.store->saveNow(cfg), savedShow = g_ctx.showStore->saveNow(show);
+  if (!savedCfg || !savedShow)
+    return sendError(507, std::string("restored, but the ") + (savedCfg ? "show" : "settings") +
+                              " couldn't be saved to the node's storage: it would be gone after a restart. Try again.");
+  g_restartAt = armDeadline(millis(), 1000);
   sendOk(true);
 }
 
 void handleFactoryReset() {
-  if (!adminOnly()) return;
+  if (!risky()) return;
   Params p;
   if (p.str("confirm") != "RESET") return sendError(400, "send confirm=RESET");
   g_ctx.store->erase();
   g_ctx.showStore->erase();
   g_ctx.store->markClean();
-  g_restartAt = millis() + 800;
+  kept_show::forget();  // (not the old show back after the restart)
+  wifi_trial::forget();  // (a trial's networks: A-133)
+  g_restartAt = armDeadline(millis(), 800);
   sendOk(true);
 }
 
 // ---- show editing ----------------------------------------------------------------------------
 
 void handleGetShow() {
+  const std::string json = showToJson(*g_ctx.show);
+  if (json.empty()) return sendError(503, "not enough free memory just now: try again");
   g_server.sendHeader("Cache-Control", "no-store");
-  g_server.send(200, "application/json", showToJson(*g_ctx.show).c_str());
+  g_server.sendHeader("X-Show-Version", String(*g_ctx.showVersion));  // to send back as ?base= with a save
+  g_server.send(200, "application/json", json.c_str());
 }
 
+// POST /api/show?base=<revision>: the whole show, on top of the revision the page loaded (the
+// X-Show-Version of its GET, or the status's showVersion). 409 if the show has changed since: a
+// page open since morning used to undo everything recorded and re-timed from other pages. With no
+// base (Companion, a script, a page from before 0.19.19) it's taken as it is.
 void handlePostShow() {
-  if (!authorised()) return;
-  Show next;
+  if (!adminOnly()) return;
+  const bool hasBase = g_server.hasArg("base");
+  // A browser page that names no revision is a page loaded under firmware from before 0.19.19,
+  // still open: its copy of the show is as old as it is. (Scripts and Companion send no Origin.)
+  if (!hasBase && g_server.header("Origin").length())
+    return sendError(409, "this page was loaded before the node was updated: reload it");
+  if (hasBase && showAtLeader())
+    return sendError(409, "the cluster's leader is still making the last change to the show: try again in a moment");
+  // A member holds a newer version of the show than this node: what this page loaded is not the
+  // newest, whatever revision it names. Saved here, it would go out over the other change or be
+  // thrown away when that one arrives.
+  if (hasBase && !g_ctx.cfg->clusterName.empty() && cluster_link::core().behind())
+    return sendError(409, "this node hasn't got the cluster's newest show yet: try again in a moment");
+  const String &body = reqArg("plain");
   std::string err;
-  if (!showFromJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
-  *g_ctx.show = next;
+  uint32_t rev = *g_ctx.showVersion;
+  const ShowEdit r = applyShowEdit(body.c_str(), body.length(), hasBase, strtoul(g_server.arg("base").c_str(), nullptr, 10), rev,
+                                   *g_ctx.show, err);
+  if (r == ShowEdit::Stale) return sendError(409, err);
+  if (r == ShowEdit::Bad) return sendError(400, err);
   showChanged();
-  sendOk();
+  JsonDocument d;
+  d["ok"] = true;
+  d["showVersion"] = *g_ctx.showVersion;
+  sendJson(200, d);
 }
 
 void handleRecord() {
   if (!authorised()) return;
   Params p;
   const int32_t fade = fadeArgMs(p);
+  const double want = p.num("id", 0);
+  if (!(want >= 0 && want <= 999)) return sendError(400, "look id must be 1-999");
+  // new: the id is for a new look (a page on a member picks it, as the leader can't send one
+  // back). If a look has it by now, nothing is recorded: it used to be replaced.
+  const bool isNew = p.num("new", 0) != 0;
+  if (isNew && want > 0 && findScene(*g_ctx.show, static_cast<uint16_t>(want)))
+    return sendError(409, "look " + std::to_string(static_cast<int>(want)) + " already exists");
   const uint16_t id = g_ctx.playback->record(p.str("name"), fade < 0 ? 2000 : static_cast<uint32_t>(fade),
-                                             static_cast<uint16_t>(p.num("id", 0)));
+                                             static_cast<uint16_t>(want), isNew);
   if (!id) return sendError(409, "the show is full");
   showChanged();
   JsonDocument d;
@@ -1221,6 +2108,25 @@ void handleRecord() {
 void handleSceneDelete() {
   if (!authorised()) return;
   if (!g_ctx.playback->deleteScene(static_cast<uint16_t>(reqPath(0).toInt()))) return sendError(404, "no such scene");
+  showChanged();
+  sendOk();
+}
+
+// POST /api/scene/{id}/set {name, fade}: a look's name or stored fade, and nothing else
+void handleSceneSet() {
+  if (!authorised()) return;
+  Params p;
+  if (badBody(p)) return;
+  int32_t fadeMs = -1;
+  if (p.has("fade")) {
+    double s;
+    if (!p.get("fade", s) || !(s >= 0 && s <= 600)) return sendError(400, "fade must be 0-600 s");
+    fadeMs = static_cast<int32_t>(std::lround(s * 1000));
+  }
+  const std::string name = p.str("name");
+  if (fadeMs < 0 && name.empty()) return sendError(400, "give a name or a fade");
+  if (!g_ctx.playback->setScene(static_cast<uint16_t>(reqPath(0).toInt()), name, fadeMs))
+    return sendError(404, "no such look");
   showChanged();
   sendOk();
 }
@@ -1259,6 +2165,7 @@ const ControlRoute kControlRoutes[] = {
     {"/api/scene/{}/delete", handleSceneDelete},
     {"/api/scene/{}/edit", handleSceneEdit},
     {"/api/scene/{}/update", [] { handleSceneUpdate(static_cast<uint16_t>(reqPath(0).toInt())); }},
+    {"/api/scene/{}/set", handleSceneSet},
     {"/api/programmer/clear", handleProgClear},
     {"/api/programmer/update", [] { handleSceneUpdate(0); }},
     {"/api/programmer/cancel", handleProgCancel},
@@ -1272,6 +2179,8 @@ const ControlRoute kControlRoutes[] = {
     {"/api/list/{}/back", handleListBack},
     {"/api/list/{}/cue/{}/go", handleListGoTo},
     {"/api/fixture/{}", handleFixture},
+    {"/api/fire/{}", handleFire},
+    {"/api/sleep/{}", handleSleep},
     {"/api/master", handleMaster},
     {"/api/blackout", handleBlackout},
     {"/api/park/{}", handlePark},
@@ -1357,29 +2266,65 @@ bool passToLeader() {
   }
   cmd += '\n';
   if (g_server.hasArg("plain")) cmd += g_server.arg("plain");
-  if (!cluster_link::sendControl(std::string(cmd.c_str(), cmd.length()))) {
+  const uint16_t seq = cluster_link::sendControl(std::string(cmd.c_str(), cmd.length()));
+  if (!seq) {
     sendError(cmd.length() > cluster::kMaxControl ? 413 : 503,
               cmd.length() > cluster::kMaxControl ? "too long to pass on to the cluster's leader"
                                                   : "the cluster has no leader to pass this to");
     return true;
   }
+  {
+    // the show changes there, and comes back as a new version of the cluster's show
+    const String u = g_server.uri();
+    if (u.endsWith("/record") || u.endsWith("/update") || u.endsWith("/delete") || u == "/api/powerup" ||
+        (u.startsWith("/api/scene/") && u.endsWith("/set"))) {
+      g_showAtLeaderMs = millis() | 1;
+      g_showAtLeaderRev = *g_ctx.showVersion;
+    }
+  }
+  // Accepted, not done (A-62: it answered 200 before the leader had run it, so a refused Record
+  // or a lost GO looked done). It runs on the leader: its result shows in the status under
+  // cluster.results with this sequence number, a moment later.
   JsonDocument d;
   d["ok"] = true;
-  d["via"] = "leader";  // runs there: its result shows in the status a moment later
-  sendJson(200, d);
+  d["via"] = "leader";
+  d["seq"] = seq;
+  sendJson(202, d);
   return true;
 }
 
 void liveBegin();  // the live-update server, below
 void liveLoop();
+
+// The page's validator: a hash of the page as built, so a firmware with a changed page is never
+// served from a stale copy. A reload of an unchanged page is answered 304, one small packet,
+// where the whole 44 KB used to go each time, on the loop, the lights waiting (O-07)
+const char *pageTag() {
+  static char tag[12] = "";
+  if (!tag[0]) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < kPageGzLen; i++) h = (h ^ kPageGz[i]) * 16777619u;
+    snprintf(tag, sizeof tag, "\"%08lx\"", static_cast<unsigned long>(h));
+  }
+  return tag;
+}
 }  // namespace
 
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
-  static const char *headers[] = {"Authorization", "Origin"};
-  g_server.collectHeaders(headers, 2);
+  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode", "If-None-Match"};
+  g_server.collectHeaders(headers, 5);
+  diag::everySecond(uploadWatch);
 
   g_server.on("/", HTTP_GET, [] {
+    // No other site may show the page in a frame (one could lay a lure over Blackout, A-50)
+    g_server.sendHeader("X-Frame-Options", "DENY");
+    g_server.sendHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    g_server.sendHeader("X-Content-Type-Options", "nosniff");
+    // The browser may keep it, asking each time whether it changed (O-07)
+    g_server.sendHeader("Cache-Control", "no-cache");
+    g_server.sendHeader("ETag", pageTag());
+    if (g_server.header("If-None-Match").indexOf(pageTag()) >= 0) return g_server.send(304);
     g_server.sendHeader("Content-Encoding", "gzip");
     g_server.send_P(200, "text/html", reinterpret_cast<const char *>(kPageGz), kPageGzLen);
   });
@@ -1389,11 +2334,15 @@ void Web::begin(const WebContext &ctx) {
     g_server.send_P(200, "application/json", reinterpret_cast<const char *>(kChangelogGz), kChangelogGzLen);
   });
   g_server.on("/api/status", HTTP_GET, handleStatus);
+  g_server.on("/api/events", HTTP_GET, handleEvents);
   g_server.on("/api/config", HTTP_GET, handleGetConfig);
   g_server.on("/api/config", HTTP_POST, handlePostConfig);
   g_server.on("/api/pairing", HTTP_POST, handlePairing);
   g_server.on("/api/reboot", HTTP_POST, handleReboot);
   g_server.on("/api/wifi/scan", HTTP_GET, handleScan);
+  g_server.on("/api/wifi/scan", HTTP_POST, handleScanStart);
+  g_server.on("/api/auth", HTTP_GET, handleAuth);
+  g_server.on("/api/auth", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/token", HTTP_GET, handleGetToken);
   g_server.on("/api/token/new", HTTP_POST, handleNewToken);
 
@@ -1413,10 +2362,16 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/update", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/create", HTTP_POST, handleClusterCreate);
   g_server.on("/api/cluster/invite", HTTP_GET, handleClusterInvite);
+  g_server.on("/api/locate", HTTP_POST, handleLocate);
+  g_server.on("/api/time", HTTP_POST, handleTime);
+  g_server.on("/api/locate", HTTP_OPTIONS, handleOptions);
+  g_server.on("/api/adopt", HTTP_GET, handleAdoptList);
+  g_server.on("/api/adopt", HTTP_POST, handleAdopt);
   g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);
   g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);
   g_server.on("/api/wifi/try", HTTP_POST, handleWifiTry);
+  g_server.on("/api/wifi/join", HTTP_POST, handleWifiJoin);
   g_server.on("/api/wifi/try", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/aputure/remove", HTTP_POST, handleAputureRemove);
   g_server.on(UriBraces("/api/blinktest/{}"), HTTP_POST, handleBlinkTest);
@@ -1429,7 +2384,6 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
-  ota_pull::addRoutes(g_server, [] { return adminOnly(); }, addCors);  // pull updates
   g_server.onNotFound(handleNotFound);
   g_server.begin();
   liveBegin();
@@ -1438,29 +2392,10 @@ void Web::begin(const WebContext &ctx) {
 void Web::loop() {
   g_server.handleClient();
   liveLoop();
-  if (g_ledStep >= 0) {
-    // Each step is sent twice: 150 ms in (after the node has sent Flash's white, which it does
-    // once when the test starts) and again at 1 s, in case the bulb missed it
-    static uint8_t sent = 0;
-    uint32_t in = millis() - g_ledStepAt;
-    if (in >= kLedStepMs) {
-      g_ledStepAt = millis();
-      in = 0;
-      sent = 0;
-      if (++g_ledStep >= kLedSteps) g_ledStep = -1;
-    }
-    if (g_ledStep >= 0 && ((sent == 0 && in >= 150) || (sent == 1 && in >= 1000))) {
-      sent++;
-      g_ctx.drv->send(g_ledLight, ledTestCommand(g_ledStep), true);
-    }
-    if (g_ledStep == 0 && in < 150) sent = 0;  // a new test
-  }
-  matchLoop();
-  if (g_rawSendAt && static_cast<int32_t>(millis() - g_rawSendAt) >= 0) {
-    g_rawSendAt = 0;
-    g_ctx.drv->send(g_rawLight, g_rawCmd, true);
-  }
-  if (g_restartAt && static_cast<int32_t>(millis() - g_restartAt) >= 0) ESP.restart();
+  checkRemovals();
+  testsLoop();
+  wifiJoinLoop();
+  if (deadlinePassed(g_restartAt, millis())) ESP.restart();
 }
 
 // ---- live updates: a minimal WebSocket server on port 81 ---------------------------------------
@@ -1476,31 +2411,36 @@ constexpr uint16_t kLivePort = 81;
 constexpr int kLiveClients = 3;
 WiFiServer g_live(kLivePort);
 WiFiClient g_liveC[kLiveClients];
-String g_liveLast;
+uint32_t g_liveKey = 0;  // what was sent last, without its counters (aether/live_key.h, O-08)
 uint32_t g_liveAt = 0, g_liveFullAt = 0;
 
-bool wsHandshake(WiFiClient &c) {
-  c.setTimeout(400);
-  String key;
-  const uint32_t start = millis();
-  for (int n = 0; n < 40 && millis() - start < 600; n++) {  // at most 0.6 s for a slow or silent one
-    String line = c.readStringUntil('\n');
-    line.trim();
-    if (line.isEmpty()) break;
-    if (line.length() > 19 && line.substring(0, 18).equalsIgnoreCase("Sec-WebSocket-Key:")) key = line.substring(18), key.trim();
-  }
-  if (key.isEmpty() || key.length() > 64) return false;
-  const String in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+// A page that has connected and is still sending its request. The request is collected as it
+// arrives, a loop pass at a time: nothing here waits. (It used to be read with a timeout meant as
+// 400 ms that WiFiClient takes in seconds, so one connection that sent nothing held the loop
+// until the watchdog restarted the node.)
+struct LivePending {
+  bool on = false;
+  WiFiClient c;
+  uint32_t at = 0;
+  std::string head;
+};
+constexpr int kLivePending = 2;
+LivePending g_livePend[kLivePending];
+
+// The reply that makes it a WebSocket; false if it couldn't be made or sent
+bool wsAccept(WiFiClient &c, const std::string &key) {
+  const std::string in = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   uint8_t sha[20];
-  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.length(), sha) != 0) return false;
+  if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1), reinterpret_cast<const unsigned char *>(in.c_str()), in.size(), sha) != 0) return false;
   unsigned char acc[32];
   size_t n = 0;
   if (mbedtls_base64_encode(acc, sizeof(acc) - 1, &n, sha, sizeof(sha)) != 0) return false;
   acc[n] = 0;
-  c.print("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
-  c.print(reinterpret_cast<const char *>(acc));
-  c.print("\r\n\r\n");
-  return true;
+  char reply[160];
+  const int len = snprintf(reply, sizeof(reply),
+                           "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                           reinterpret_cast<const char *>(acc));
+  return lwip_send(c.fd(), reply, static_cast<size_t>(len), MSG_DONTWAIT) == len;
 }
 
 // One frame in one go, without waiting. False if it didn't all go: the page isn't keeping up
@@ -1508,41 +2448,86 @@ bool wsHandshake(WiFiClient &c) {
 bool wsSend(WiFiClient &c, const String &msg) {
   const size_t n = msg.length();
   if (n > 0xFFFF) return false;
-  const size_t hl = n < 126 ? 2 : 4;
-  std::string f;
-  f.reserve(hl + n);
-  f += static_cast<char>(0x81);  // FIN + text
+  // The frame header and the message go out in one call, straight from the message: no copy
+  // (a 3 KB copy per page is what ran out of memory on a busy leader)
+  uint8_t h[4] = {0x81, 0, 0, 0};  // FIN + text
+  size_t hl = 2;
   if (n < 126) {
-    f += static_cast<char>(n);
+    h[1] = static_cast<uint8_t>(n);
   } else {
-    f += static_cast<char>(126);
-    f += static_cast<char>(n >> 8);
-    f += static_cast<char>(n & 0xFF);
+    h[1] = 126, h[2] = static_cast<uint8_t>(n >> 8), h[3] = static_cast<uint8_t>(n & 0xFF), hl = 4;
   }
-  f.append(msg.c_str(), n);
   const int fd = c.fd();
   if (fd < 0) return false;
-  const int sent = lwip_send(fd, f.data(), f.size(), MSG_DONTWAIT);
-  return sent == static_cast<int>(f.size());
+  struct iovec iov[2];
+  iov[0].iov_base = h, iov[0].iov_len = hl;
+  iov[1].iov_base = const_cast<char *>(msg.c_str()), iov[1].iov_len = n;
+  struct msghdr m = {};
+  m.msg_iov = iov, m.msg_iovlen = 2;
+  const int sent = lwip_sendmsg(fd, &m, MSG_DONTWAIT);
+  return sent == static_cast<int>(hl + n);
 }
 
 void liveBegin() { g_live.begin(); }
 
+// An update is coming in: the open pages are dropped and the live server closed, so nothing
+// piles up in memory while the loop is busy writing flash (the pages reconnect afterwards)
+void liveUpdating(bool on) {
+  if (on) {
+    for (WiFiClient &c : g_liveC) c.stop();
+    for (LivePending &p : g_livePend) p.c.stop(), p.head = std::string(), p.on = false;
+    g_live.end();
+  } else {
+    g_live.begin();
+  }
+}
+
 void liveLoop() {
-  // New connections
+  // New connections wait in a pending slot until their request has arrived
   WiFiClient nc = g_live.available();
   if (nc) {
+    LivePending *free = nullptr;
+    for (LivePending &p : g_livePend)
+      if (!p.on) free = &p;
+    if (free) {
+      free->on = true;
+      free->c = nc;
+      free->at = millis();
+      free->head.clear();
+    } else {
+      nc.stop();  // two are already mid-request: this one tries again in 3 s
+    }
+  }
+  for (LivePending &p : g_livePend) {
+    if (!p.on) continue;
+    web_guard::Ws r = web_guard::Ws::More;
+    std::string key, origin, host;
+    char buf[256];
+    while (r == web_guard::Ws::More && p.c.available() > 0) {
+      const int n = p.c.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf));
+      if (n <= 0) break;
+      r = web_guard::wsFeed(p.head, buf, static_cast<size_t>(n), key, &origin, &host);
+    }
+    if (r == web_guard::Ws::Ready && !web_guard::wsOriginAllowed(origin, host)) {
+      static const char no[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+      lwip_send(p.c.fd(), no, sizeof(no) - 1, MSG_DONTWAIT);
+      r = web_guard::Ws::Bad;
+    }
+    if (r == web_guard::Ws::More && p.c.connected() && millis() - p.at < web_guard::kWsHandshakeMs) continue;
     int slot = -1;
     for (int i = 0; i < kLiveClients; i++)
       if (!g_liveC[i] || !g_liveC[i].connected()) slot = i;
-    if (slot < 0 || !wsHandshake(nc)) {
-      nc.print("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
-      nc.stop();
-    } else {
-      g_liveC[slot] = nc;
+    if (r == web_guard::Ws::Ready && slot >= 0 && wsAccept(p.c, key)) {
+      g_liveC[slot] = p.c;
       g_liveC[slot].setNoDelay(true);
       g_liveFullAt = 0;  // send the new page everything at once
+    } else if (r == web_guard::Ws::Ready) {
+      static const char busy[] = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n";
+      lwip_send(p.c.fd(), busy, sizeof(busy) - 1, MSG_DONTWAIT);
     }
+    p.c.stop();  // (a page that got a slot keeps its connection: g_liveC holds it too)
+    p.head = std::string();
+    p.on = false;
   }
   // Drop closed ones; a close frame (opcode 8) from a page closes it
   bool any = false;
@@ -1567,11 +2552,15 @@ void liveLoop() {
   g_liveAt = now;
   JsonDocument d;
   buildStatus(d);
-  String out;
-  serializeJson(d, out);
-  if (out == g_liveLast && now - g_liveFullAt < 2000) return;
-  g_liveLast = out;
+  // A change on stage goes at once; counters and memory alone once a second (O-08: the whole
+  // status went four times a second, as its counters never matched the copy kept to compare)
+  const uint32_t key = live_key::of(d.as<JsonVariantConst>());
+  if (key == g_liveKey && now - g_liveFullAt < 1000) return;
+  g_liveKey = key;
   g_liveFullAt = now;
+  String out;
+  out.reserve(static_cast<unsigned>(measureJson(d)) + 1);
+  serializeJson(d, out);
   for (WiFiClient &c : g_liveC)
     if (c && c.connected() && !wsSend(c, out)) c.stop();
 }

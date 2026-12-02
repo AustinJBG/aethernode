@@ -8,20 +8,36 @@
 //
 // Refresh: a bulb misses the odd command, and a light that then stops changing (Out, the end of a
 // fade, a blink) would stay wrong. So once a light's value has settled, it goes out again
-// refresh1Ms and then refresh2Ms after its last send. Refreshes only use air time nothing else
-// wants: they go out when no new value is waiting.
+// refresh1Ms and then refresh2Ms after its last send. Refreshes use the air time nothing else
+// wants: they go out when no new value is waiting. One exception: while other lights keep
+// changing (an effect, a chase) there is always a new value waiting, and a refresh would wait for
+// as long as the effect ran, so a bulb that missed its cue to black stayed lit. A refresh that is
+// kRefreshLateMs overdue takes one slot in kRefreshEvery, once every light now waiting has been
+// sent to since it came due. It never goes ahead of a value that hasn't had its turn.
+//
+// Keep-alive (A-107): after those two, nothing went out to a light whose value didn't change, so
+// a bulb that lost power and came back during a held look stayed in its own state until the
+// value next changed. With keepAliveMs set, each settled light's value goes out again that often,
+// in turn, only when nothing else wants the radio (no new value, no refresh, no raw packet, and
+// the router says no Aputure message is waiting).
+//
+// A radio that refuses (A-108): a failed start is tried again after a gap that doubles from gapMs
+// up to kMaxRetryGapMs, so a controller that has stopped answering doesn't hold the loop in its
+// timeouts on every pass. failingForMs() says how long it has refused; main.cpp restarts the
+// node when the controller has been gone too long.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 
+#include "by_light.h"
 #include "channel_map.h"
 #include "fastcon_codec.h"
 #include "hal.h"
 #include "light_command.h"
 #include "output_driver.h"
+#include "ring.h"
 
 namespace aether {
 
@@ -34,6 +50,12 @@ struct BrMeshTunables {
   uint16_t refresh1Ms = 0;            // resend a settled value this long after its last send (0 = off)
   uint16_t refresh2Ms = 0;            // and again this long after that (0 = off)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
+  uint16_t keepAliveMs = 0;           // idle: each settled light's value again this often (0 = off)
+  // A rush (O-10): once busyQueue or more lights are waiting, each new value's first send is this
+  // short (0 = off) until the queue has emptied; refresh1 repairs a light that missed it. A cue
+  // across 16 bulbs reached the last 0.9 s after the first, a visible ripple. Needs refresh1Ms.
+  uint16_t busyDurMs = 0;
+  uint8_t busyQueue = 4;
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
 
@@ -77,7 +99,20 @@ class BrMeshDriver : public OutputDriver {
   bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
   uint32_t refreshes() const { return refreshes_; }
+  uint32_t keepAlives() const { return keepAlives_; }
+  // Drops everything waiting. The values dropped aren't lost: cleared() counts up, and NodeCore
+  // then sends every light's value again (A-147: a light whose last step was dropped kept the
+  // one before until its value changed).
   void clearQueue();
+  uint32_t cleared() const override { return cleared_; }
+  // The light may not have its state (another node sent to it): its next value goes out even
+  // if it's the one sent last
+  void resend(uint16_t id) override;
+  // The router: keep-alives may go (no Aputure message is waiting)
+  void setKeepAliveOk(bool ok) { keepOk_ = ok; }
+  // How long every start has been refused (0 while it works)
+  uint32_t failingForMs() const { return failStreak_ ? clock_.millis() - failSince_ : 0; }
+  static constexpr uint32_t kMaxRetryGapMs = 1000;
   void resetStats();
 
   // The last command that went on air for a light (valid if everSent).
@@ -97,6 +132,8 @@ class BrMeshDriver : public OutputDriver {
     uint8_t advLen = 0;
 
     bool refreshing = false;  // the pending send is a refresh
+    bool keeping = false;     // ... or a keep-alive
+    bool forceNext = false;   // resend(): the next value goes even if it's the same
     uint8_t refreshStage = 0;  // 0 none due, 1 first refresh due, 2 second due
     uint32_t refreshAtMs = 0;
 
@@ -106,41 +143,51 @@ class BrMeshDriver : public OutputDriver {
   };
 
   bool pickNext(uint32_t now, uint8_t &id);
-  void queueRefresh(uint32_t now);
+  static constexpr uint32_t kRefreshLateMs = 300;
+  static constexpr uint8_t kRefreshEvery = 4;
+  bool queueRefresh(uint32_t now, uint32_t lateMs, bool first);
+  uint8_t busySlots_ = 0;  // sends that weren't refreshes, since the last refresh or idle slot
   void settled(Slot &s, uint32_t now);
   uint8_t refreshCursor_ = 1;
+  bool queueKeepAlive(uint32_t now);
+  uint8_t keepCursor_ = 1;
+  bool keepOk_ = true;
   void startSend(uint8_t id, uint32_t now);
+  void refused(uint32_t now);  // a start failed: wait, longer each time
+  uint8_t failStreak_ = 0;
+  uint32_t failSince_ = 0, retryGapMs_ = 0;
+  uint32_t cleared_ = 0;
 
   Advertiser &adv_;
   const Clock &clock_;
   fastcon::Encoder encoder_;
   BrMeshTunables tun_;
 
-  std::array<Slot, 256> slots_{};
-  std::array<WhiteSource, 256> white_ = makeWhite();
-  std::array<RgbWhite, 256> tint_{};
-  static std::array<WhiteSource, 256> makeWhite() {
-    std::array<WhiteSource, 256> a;
-    a.fill(WhiteSource::Auto);
-    return a;
-  }
-  std::deque<uint8_t> order_;  // light IDs with a pending value, in service order
+  // By light ID, for the lights in use only (these were 256 entries each: 18 KB)
+  ByLight<Slot> slots_;
+  ByLight<WhiteSource> white_{WhiteSource::Auto};
+  ByLight<RgbWhite> tint_;
+  // Light IDs with a pending value, in service order. A light is in it at most once (its slot's
+  // pending flag), so 256 places always do; fixed, so no heap on the radio path (O-09)
+  Ring<uint8_t, 256> order_;
 
   struct RawPacket {
     uint8_t payload[fastcon::kPayloadSize];
   };
   static constexpr size_t kMaxRaw = 32;
-  std::deque<RawPacket> raw_;
+  Ring<RawPacket, kMaxRaw> raw_;
   bool rawTurn_ = true;  // alternate raw and light sends when both are waiting
   void startRaw(uint32_t now);
 
   State state_ = State::Idle;
   uint32_t stateStartMs_ = 0;
+  uint32_t burstMs_ = 0;  // how long the send now on air lasts
+  bool rush_ = false;     // a rush of new values: short first sends (busyDurMs)
   bool begun_ = false;
   bool paused_ = false;
 
   // stats
-  uint32_t refreshes_ = 0;
+  uint32_t refreshes_ = 0, keepAlives_ = 0;
   uint32_t sends_ = 0, valuesSent_ = 0, superseded_ = 0, skipped_ = 0, errors_ = 0, maxDepth_ = 0;
   uint32_t latMin_ = 0, latMax_ = 0;
   uint64_t latSum_ = 0;

@@ -8,6 +8,7 @@ uint8_t footprint(Personality p) {
     case Personality::Ch4: return 4;
     case Personality::Ch1: return 1;
     case Personality::Ch7: return 7;
+    case Personality::Ch9: return 9;
   }
   return 5;
 }
@@ -28,6 +29,12 @@ uint8_t applyCurve(DimmerCurve c, uint8_t minLevel, uint8_t v) {
   if (out < minLevel) out = minLevel;
   if (out == 0) out = 1;  // non-zero in, non-zero out
   return static_cast<uint8_t>(out > 255 ? 255 : out);
+}
+
+uint8_t fxFromDmx(uint8_t v) {
+  // 0-9 none, then 16 values per effect (10-25 the first, ... 234-249 the 15th), 250-255 none
+  if (v < 10 || v >= 10 + 16 * kFxCount) return 0;
+  return static_cast<uint8_t>(1 + (v - 10) / 16);
 }
 
 int Patch::indexOfLight(uint8_t lightId) const {
@@ -82,6 +89,10 @@ bool Patch::decode(size_t i, const uint8_t *slots, size_t slotCount, FixtureValu
       break;
     case Personality::Ch7:
       out.dim = c[0], out.r = c[1], out.g = c[2], out.b = c[3], out.w = c[4], out.ct = c[5], out.gm = c[6];
+      break;
+    case Personality::Ch9:
+      out.dim = c[0], out.r = c[1], out.g = c[2], out.b = c[3], out.w = c[4], out.ct = c[5], out.gm = c[6];
+      out.setFx(fxFromDmx(c[7]), fxStepOfRate(c[8]));
       break;
   }
   out.dim = applyCurve(f.curve, f.minLevel, out.dim);

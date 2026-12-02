@@ -80,10 +80,11 @@ void Console::printHelp() {
       "  sweep <t> <rounds> [pause_ms]  burst over a grid of dur/gap values\n"
       "  stop                      abort a running test\n"
       "  verbose on|off            log every queued value in tests\n"
-      "  tune [dur|gap|imin|imax|repeat|minint|tx <v>]  show or set tunables\n"
+      "  tune [dur|gap|imin|imax|repeat|minint|keep|busy|tx <v>]  show or set tunables\n"
       "  lights [<list>]           show or set the 'all' light list (RAM only)\n"
-      "  key <8 hex>               set the mesh key (RAM only, never printed)\n"
-      "  newkey                    make a new site mesh key (4 digits); printed ONCE, copy it to config\n"
+      "  key <8 hex>               set the mesh key: saved on the board at once, never printed\n"
+      "  newkey                    make a new mesh key (4 digits): saved on the board, printed ONCE\n"
+      "                            (with lights paired, both need the word confirm after them)\n"
       "Pairing (bulbs advertise for a short window after power-up):\n"
       "  scan on|off               listen for unpaired bulbs (logs SEEN / GONE / BACK with timings)\n"
       "  list | clear              unpaired bulbs heard so far | forget them\n"
@@ -99,9 +100,9 @@ void Console::printHelp() {
 void Console::printTunables() {
   const BrMeshTunables &t = drv_.tunables();
   const PairingTunables &p = pairing_.tunables();
-  log_.printf("tune: dur=%u ms gap=%u ms imin=0x%02x imax=0x%02x (x0.625 ms) repeat=%u minint=%u ms tx=%d advlen=%s\n",
+  log_.printf("tune: dur=%u ms gap=%u ms imin=0x%02x imax=0x%02x (x0.625 ms) repeat=%u minint=%u ms tx=%d advlen=%s keep=%u ms busy=%u ms\n",
               t.advDurationMs, t.gapMs, t.advIntervalMin, t.advIntervalMax, t.repeat, t.perLightMinIntervalMs,
-              adv_.txPower(), t.advLength == fastcon::AdvLength::Strict ? "strict" : "esphome");
+              adv_.txPower(), t.advLength == fastcon::AdvLength::Strict ? "strict" : "esphome", t.keepAliveMs, t.busyDurMs);
   log_.printf("pairing: wake=%lu ms pairms=%lu pairint=%lu ms gonems=%lu group=%u\n", (unsigned long)p.wakeIntervalMs,
               (unsigned long)p.pairDurationMs, (unsigned long)p.pairIntervalMs, (unsigned long)p.goneMs, p.group);
 }
@@ -160,6 +161,8 @@ void Console::cmdTune(const std::vector<std::string> &w) {
   else if (n == "imax") ok = parseLong(w[2], 0x20, 0x4000, v) && (t.advIntervalMax = (uint16_t)v, true);
   else if (n == "repeat") ok = parseLong(w[2], 1, 5, v) && (t.repeat = (uint8_t)v, true);
   else if (n == "minint") ok = parseLong(w[2], 0, 5000, v) && (t.perLightMinIntervalMs = (uint16_t)v, true);
+  else if (n == "keep") ok = parseLong(w[2], 0, 60000, v) && (t.keepAliveMs = (uint16_t)v, true);  // until the next settings change
+  else if (n == "busy") ok = parseLong(w[2], 0, 2000, v) && (t.busyDurMs = (uint16_t)v, true);  // (O-10; 0 = off, until the next settings change)
   else if (n == "tx") ok = parseLong(w[2], -1, 7, v) && adv_.setTxPower((int)v);
   else if (n == "advlen") {
     if (w[2] == "strict") t.advLength = fastcon::AdvLength::Strict;
@@ -230,11 +233,20 @@ void Console::handleLine(const std::string &line) {
     test_.verbose = (w[1] == "on");
     return log_.printf("OK verbose %s\n", test_.verbose ? "on" : "off");
   }
+  // A new key replaces the one the paired bulbs answer to, on the board's storage too, and the old
+  // one can't be read back: every bulb would have to be reset and paired again. With lights paired
+  // it takes the word "confirm". (The help used to call this "RAM only".)
+  const bool keyInUse = drv_.hasMeshKey() && !lights_.empty();
   if (c == "key") {
     uint8_t k[4];
-    if (w.size() != 2 || !parseMeshKey(w[1], k)) return log_.write("ERR usage: key <8 hex characters>\n");
+    if (w.size() < 2 || w.size() > 3 || !parseMeshKey(w[1], k) || (w.size() == 3 && w[2] != "confirm"))
+      return log_.write("ERR usage: key <8 hex characters>\n");
+    if (keyInUse && w.size() != 3)
+      return log_.printf("ERR %u lights are paired with the key this board has. A new key is saved at once and they stop "
+                         "answering until each is reset and paired again. To go ahead: key <8 hex characters> confirm\n",
+                         (unsigned)lights_.size());
     drv_.setMeshKey(k);
-    return log_.write("OK mesh key set (RAM only)\n");
+    return log_.write("OK mesh key set (the board saves it)\n");
   }
   if (c == "seq") return cmdSeq(w);
   if (c == "scan" && w.size() == 2) {
@@ -260,13 +272,17 @@ void Console::handleLine(const std::string &line) {
     return log_.printf("OK autopair %s\n", pairing_.autoPair() ? "on" : "off");
   }
   if (c == "newkey") {
+    if (keyInUse && !(w.size() == 2 && w[1] == "confirm"))
+      return log_.printf("ERR %u lights are paired with the key this board has. A new key is saved at once and they stop "
+                         "answering until each is reset and paired again. To go ahead: newkey confirm\n",
+                         (unsigned)lights_.size());
     // Four ASCII digits, the form the BR Mesh app uses (known to work)
     uint8_t k[4];
     for (int i = 0; i < 4; i++) k[i] = static_cast<uint8_t>('0' + rnd_() % 10);
     drv_.setMeshKey(k);
     return log_.printf(
-        "OK new mesh key %02x%02x%02x%02x (digits %c%c%c%c). Shown ONCE: copy the hex into meshKey in "
-        "config/lights.local.json now. Losing it means re-pairing every light.\n",
+        "OK new mesh key %02x%02x%02x%02x (digits %c%c%c%c). Shown ONCE, and saved on this board: keep a "
+        "copy (a backup from the Setup page holds it). Losing it means re-pairing every light.\n",
         k[0], k[1], k[2], k[3], k[0], k[1], k[2], k[3]);
   }
   if (c == "lights") {

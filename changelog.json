@@ -1,6 +1,1499 @@
 {
   "releases": [
     {
+      "version": "0.28.0",
+      "stage": "Alpha",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "The first Alpha",
+          "detail": "Everything planned for the first Alpha is in: the Nodes list with Update all, clusters (shared settings and show, the leader runs playback, any input reaches every light, a new leader takes over), and the Aputure MC Pro's effects. A full review found and fixed what had to be fixed before Alpha, in nine batches (0.21.0 to this release)."
+        },
+        {
+          "type": "added",
+          "title": "Stack readings",
+          "detail": "The status (stackFree) and the console's 10-minute MEM line show how much of the main loop's and the loop watchdog's stacks has never been used, so the stack sizes can be set from readings instead of guesses. Review batch 9 (T-23)."
+        },
+        {
+          "type": "fixed",
+          "title": "A scheduled event can't run twice when the leader changes",
+          "detail": "When the cluster's leader changed within the same minute as a scheduled event, the new leader could run it again (a Go twice). Every node now notes the minute it last saw, leader or not. T-10."
+        },
+        {
+          "type": "fixed",
+          "title": "A battery read that couldn't start keeps its turn",
+          "detail": "Which Aputure light to ask for its battery, and when, is now its own tested piece: no asks while the lights change, one a minute once they are still for 2 s, switched-off lights only every 10th round, and a light whose ask couldn't start is asked next instead of being skipped. T-24."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure sequence number never passes 24 bits",
+          "detail": "The node already takes a fresh address long before the count runs out; as a backstop, no number past the 24-bit limit is ever handed out (one more would wrap to a number the lights have seen and be ignored). T-13."
+        },
+        {
+          "type": "fixed",
+          "title": "A cluster version too big to share is refused at once",
+          "detail": "A cluster's settings and show over 64 KB were dropped a piece at a time without a word: the node asked for them again every 2 s, the sender sent all of it each time, and the cluster link never went quiet. Such a version is now refused at its first piece, the node says once that it is bigger than a cluster can share, and it is left alone for 30 s. T-12."
+        },
+        {
+          "type": "changed",
+          "title": "Stricter builds and release checks",
+          "detail": "The board builds now fail on any compiler warning in the node's own code. CI also checks that every route that changes something checks who is asking, checks the changelog, fails a build that grows past its flash, memory or page budget, pins the build tools, and runs a report-only static analysis and test coverage. New tests cover failures at every memory allocation in reading and writing shows and settings, the radio failing and recovering, the router's share between the two radios, the watchdog's arithmetic and more. Review batch 9."
+        },
+        {
+          "type": "changed",
+          "title": "The web installer's flasher comes from this project's site",
+          "detail": "The installer page loaded ESP Web Tools from a public CDN at whatever version it served. It is now one pinned version served with the installer, checked against npm's published hash when a release is made. A-154."
+        }
+      ]
+    },
+    {
+      "version": "0.27.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Joining the Wi-Fi takes you to the node",
+          "detail": "Choosing a Wi-Fi network from the node's own access point saved it and restarted the node, which dropped your phone with no way to find the node's new address. The node now joins the network without a restart, saves it once joined and shows where it is (its name.local and its address). A few seconds later it closes its access point, your phone goes back to its own Wi-Fi, and the page opens the node there: at its .local name, or at its address where .local names don't work (some Android phones). A network it can't join in 25 s is not saved, and the page says why. New route POST /api/wifi/join, status wifiJoin. Not yet tried on hardware or a phone."
+        }
+      ]
+    },
+    {
+      "version": "0.26.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Updates are downloaded by the page, not the node",
+          "detail": "Check for updates and Install now run in your browser: it reads the update feed, downloads the board's file, checks its size and sha256 and uploads it to the node, one member at a time for Install on every member. The node never goes to the internet, so it no longer needs internet access to update. Its own HTTPS download took a TLS connection's memory and about 210 KB of firmware: the firmware is now 80% of its slot (esp32dev) and 82% (WT32-ETH01), where it was 91% and 93%. The node also no longer looks for updates at night: Look for updates when this page opens checks when the page opens and every 6 hours while it stays open. GET /api/ota, POST /api/ota/check and /api/ota/install are gone. The feed now has to allow the page to read it (GitHub Pages does). Not yet tried on hardware."
+        },
+        {
+          "type": "added",
+          "title": "A frozen node says where it was",
+          "detail": "The report a node keeps when its loop stops for too long now names the part of the loop it was in (the network, the cluster, the inputs, playback, the Aputure sender, the web page and so on) and, in the web page, the last request. Before, it only said that it had frozen."
+        },
+        {
+          "type": "added",
+          "title": "Readings for sizing the firmware",
+          "detail": "The status has btStartUs and btStartUsMax (how long starting a Bluetooth message takes), aputure.taskStackFree (how much of the Aputure task's stack has never been used) and cluster.framesDropped (messages from other members the node was too busy to take). CI fails a build that fills more than 90% of the firmware slot."
+        },
+        {
+          "type": "fixed",
+          "title": "A cue reaches every bulb sooner",
+          "detail": "A cue across 16 BR Mesh bulbs reached them one at a time, 60 ms each: the last changed almost a second after the first. While 4 or more bulbs wait, each one's first send is now 20 ms, and the repeat a moment later catches any that missed it, so 16 bulbs change within about half a second. Not yet measured on hardware: if bulbs miss changes, the console command tune busy 0 turns it off until the next settings change."
+        },
+        {
+          "type": "fixed",
+          "title": "The live status sends only what changed",
+          "detail": "The page's live connection sent the status nearly every quarter second, because the uptime, free memory and packet counts in it always move. It now sends when something that matters changes, and once a second otherwise."
+        },
+        {
+          "type": "fixed",
+          "title": "The status is smaller",
+          "detail": "The list of what happened to the nodes (up to 24 sentences) and the last crash report rode in every status, four times a second, taking it from 2.5 KB to 6 KB. The status now has eventCount, eventProblem and crashReport, and the page reads the list from GET /api/events when the count moves."
+        },
+        {
+          "type": "fixed",
+          "title": "The page reloads from the browser's copy",
+          "detail": "Each visit downloaded the whole page again. A reload of the same firmware's page is now answered from the browser's copy with one small reply."
+        },
+        {
+          "type": "fixed",
+          "title": "Less memory for nodes with no Aputure lights",
+          "detail": "The Aputure jobs task (12 KB of stack) and its queue of scan reports (1.3 KB) were made at start on every node. They now start with the first Aputure pairing, battery read or reset."
+        },
+        {
+          "type": "fixed",
+          "title": "A cluster compares its show only after a change",
+          "detail": "Every 2 s each member wrote its settings and show out in full to see whether they had changed: 10-30 KB of memory each time. It now does so only after a change was made or saved, when it has more to send, and once a minute in any case."
+        },
+        {
+          "type": "fixed",
+          "title": "Steadier memory under a console",
+          "detail": "Each sACN or Art-Net packet, each input name and each cluster message used memory that was given back straight away, which fragments it over a long show. The light queue, the per-address priorities, the input names and the Aputure diagnostic log now use space set aside once, and the cluster's receive buffer holds 2 KB of messages in place of 6.2 KB of fixed slots."
+        },
+        {
+          "type": "fixed",
+          "title": "Fewer flash writes from the Aputure sender",
+          "detail": "Its sequence number was stored to flash every 64 messages, every 4 s during a fade, each write a short stall. It is now stored every 1024, and a restart skips at most 2048 of the 16.7 million numbers."
+        },
+        {
+          "type": "fixed",
+          "title": "Bluetooth messages start faster",
+          "detail": "Each BR Mesh message set the advertising parameters again although they rarely change. They are now sent only when they do."
+        },
+        {
+          "type": "fixed",
+          "title": "The time settings aren't rebuilt every loop",
+          "detail": "The node built a new text of the time zone and time server on every pass of its loop to see whether they had changed."
+        }
+      ]
+    },
+    {
+      "version": "0.25.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A restart carries on with the show",
+          "detail": "After a crash, a watchdog or a software restart, a node on its own came back with blackout off, the masters at full, no parks or effects, the cue lists at the start and the power-up look in place of the show. It now keeps the show in memory a restart leaves alone and carries on: each light's look, every cue list's place (a fade goes on from where it was), the grand master, blackout, submasters, effects, parks, sleeping lights and the schedule's place. A power cut, new firmware, a factory reset or a restored backup start as before. A cluster's next leader already carries on. Not yet tried on hardware."
+        },
+        {
+          "type": "added",
+          "title": "The clock can be set without internet",
+          "detail": "On a show network with no internet the clock never set and the schedule silently never ran. The Schedule panel and Setup > Network > Clock now say so and offer Use this device's time (POST /api/time, only while the clock isn't set). A member of a cluster with no clock takes it from one that has one, so a node that takes over the lead can run the schedule."
+        },
+        {
+          "type": "fixed",
+          "title": "The schedule runs a minute it missed",
+          "detail": "An event ran only if the node looked in its exact minute: one due during a restart, a busy moment or the hour skipped in spring was lost, and the hour repeated in autumn ran it twice. A minute missed by up to 90 minutes now runs once, as soon as it can; the repeated hour runs nothing again; and the day count no longer jumps at the new year."
+        },
+        {
+          "type": "fixed",
+          "title": "A sleeping light stays asleep over a hand-over",
+          "detail": "An Aputure light put to sleep woke and came back up when another node took over the lead, or the node restarted, with the console still sending its level. It now stays asleep until its look changes."
+        },
+        {
+          "type": "fixed",
+          "title": "Recalling the same look wakes a sleeping light",
+          "detail": "A light put to sleep stayed dark when the look it was put to sleep under was recalled again. A look recalled, a cue run or a light set on it now wakes it."
+        },
+        {
+          "type": "fixed",
+          "title": "Consoles can't lock out the node's own layers",
+          "detail": "Eight senders filled every place in the merge, and then park, Flash and the looks and cues could not show. Consoles now have 8 places of their own and the node's layers always have room; packets turned away are counted."
+        },
+        {
+          "type": "fixed",
+          "title": "A console that comes back is heard at once",
+          "detail": "A console that restarted or went quiet and came back with a lower sequence number was refused for up to 20 packets. One silent for the merge's timeout, or that ended its stream, now starts afresh."
+        },
+        {
+          "type": "fixed",
+          "title": "A sender with no name still controls the lights",
+          "detail": "A console that left its source name blank was taken as nobody: its lights showed as not controlled and a light waiting for its first source stayed as it was. It now shows as (unnamed)."
+        },
+        {
+          "type": "fixed",
+          "title": "Only sACN sources end with a stream-terminated packet",
+          "detail": "A stream-terminated packet whose CID matched one of the node's own layers dropped that layer: anyone on the network could release parks or the looks."
+        },
+        {
+          "type": "fixed",
+          "title": "Effects and the merge keep time for weeks",
+          "detail": "After about 25 days an effect's phase jumped, and a look left unchanged for weeks could keep beating a newer change at the same priority. Both now hold however long the node runs."
+        },
+        {
+          "type": "fixed",
+          "title": "OSC refuses numbers it can't use",
+          "detail": "NaN and infinity were taken as levels, and a look, group or cue number too big wrapped round to another one. They are now refused with a message: looks 1-65535, groups 1-255, cues 1-99999."
+        },
+        {
+          "type": "fixed",
+          "title": "Deleting a look keeps the cue lists in place",
+          "detail": "Deleting a look reset every cue list that used it to the start, and one being edited was left as the edit target for the next look given its number. Each list now stays on the cue it was on (or just before it, if that cue went), and an edit of a deleted look ends. A show changed under a list some other way (a restore, the leader's) is found again too."
+        },
+        {
+          "type": "fixed",
+          "title": "Updating a look off stage leaves the stage alone",
+          "detail": "Update into a look that wasn't the one on stage snapped all of its lights on. Only the lights in the programmer take their new values now."
+        },
+        {
+          "type": "fixed",
+          "title": "The schedule's Clear all clears everything",
+          "detail": "A Clear all event released the looks and cues but left effects running and lights parked, unlike Release on the page, OSC and the console."
+        },
+        {
+          "type": "fixed",
+          "title": "Light tests stop together",
+          "detail": "Stopping a test or Flash let go of every held light but left the other tests sending: a white match went on flipping its light for up to a minute, the LED test for up to 16 s. One stop now ends every test it let go of, Release ends them all, and the LED test has a Stop."
+        },
+        {
+          "type": "fixed",
+          "title": "A battery read gives the radio back",
+          "detail": "Asking an Aputure light for its battery held every light this node drives for up to a second, the whole wait each minute when the light was switched off. A cue or fader move now ends the wait at once, and a light that missed 3 asks is asked every 10 minutes. Not yet measured on hardware."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node that can't send restarts",
+          "detail": "The check that restarts a node that has been unable to send anything for a minute ran on the Wi-Fi only, so a WT32-ETH01 in that state stayed silent. It now runs on the cable too."
+        },
+        {
+          "type": "fixed",
+          "title": "A Wi-Fi trial's result is shown once",
+          "detail": "The Setup tab said Couldn't join after every restart, for ever, and a factory reset kept both networks' names. The result now shows on the boot after the trial (and for 10 minutes), and a factory reset or the button's network reset wipes the trial."
+        },
+        {
+          "type": "fixed",
+          "title": "Nothing goes wrong at 49.7 days",
+          "detail": "At 49.7 days of uptime the status LED could stick inverted, the uptime and a crash report's time started again from zero, a battery reading 49.7 days old passed for new, a restart could be skipped, and the command tester's hold read as on again. Each now holds over the clock's wrap."
+        },
+        {
+          "type": "changed",
+          "title": "Packet reads are tested off the board",
+          "detail": "Reading sACN and Art-Net packets moved behind a socket interface into the shared core, with tests: a datagram too big for the buffer is dropped rather than read cut short, 16 are taken a pass, and an ArtPoll is answered to its sender."
+        }
+      ]
+    },
+    {
+      "version": "0.24.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Lights get their value again when the air is quiet",
+          "detail": "A bulb or Aputure light that was switched off and on, or missed every copy of a message, kept its own state until the value changed. When nothing else is being sent, each settled light now gets what it holds again, one at a time: a bulb every 12 s, an Aputure light every 15 s (Off if it's asleep; never an effect, which would start over). A light whose sends are switched back on gets everything again. Console: tune keep. Not yet measured on hardware."
+        },
+        {
+          "type": "changed",
+          "title": "Removing an Aputure light waits for it to answer",
+          "detail": "Remove dropped the light, and the key the node needs to reset it, as soon as the reset went out; a light that missed it stayed paired to the node's network. The light now stays in the list, marked Resetting, until it answers. One that doesn't shows No answer and Remove anyway. API clients: POST /api/aputure/remove answers 202, and force=1 removes it at once (docs/api.md)."
+        },
+        {
+          "type": "fixed",
+          "title": "A bulb that may not have taken the key is marked",
+          "detail": "A bulb was added as a light whether or not it accepted the key. One still advertising at the end of its pairing is now listed as may not have paired, with a line in the log: check it with Flash."
+        },
+        {
+          "type": "fixed",
+          "title": "A bulb heard again in pairing mode is paired again",
+          "detail": "A bulb that went quiet and came back was never sent the key again until the node restarted. It's now paired again, as the same light."
+        },
+        {
+          "type": "fixed",
+          "title": "Pairing mode says when the radio won't listen",
+          "detail": "When the radio refused to scan, the page showed pairing mode on for 5 minutes, hearing nothing. Now it's tried twice and the page says why it couldn't start. It also can't start while an Aputure light is being paired or read, and a bulb pairing interrupted by an Aputure job carries on afterwards: each used to end the other's scan."
+        },
+        {
+          "type": "fixed",
+          "title": "A radio that keeps refusing is backed off, then restarted",
+          "detail": "Every refused message was tried again 10 ms later, for ever. Now the wait doubles up to a second; after 10 s of refusals the node saves its settings and restarts, and the restart is recorded as Bluetooth stuck. Bluetooth that didn't start at boot is tried again every 5 s for a minute."
+        },
+        {
+          "type": "fixed",
+          "title": "Values dropped from the bulbs' queue still go out",
+          "detail": "A firmware upload cleared the queue of values waiting for the bulbs, and they were never sent, so lights stayed at old values afterwards. The upload no longer clears it, and anything cleared from it is sent again."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure keys that change during a pairing are no longer lost",
+          "detail": "New Aputure keys or address that arrived while a light was being paired or read were dropped, and the node sent with the old ones until some later settings change. They now go in when the job ends."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure pairing fails if the light can't take commands",
+          "detail": "Pairing said done when the light never answered the bind of its Sidus model, and the light then ignored the node; replies too short were read past their end. Pairing now fails (and resets the light) unless every Sidus model was bound."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure pairing won't guess between two lights",
+          "detail": "Pairing took the strongest device waiting to pair, which could be someone else's light at a shared venue. When two are within 10 dB of each other it now stops and says so."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure message count is kept safely",
+          "detail": "A failed write of the message count was taken as done, so after the next restart numbers were used again and the lights ignored the node. Numbers now go out only below a count that was stored; a failed write is tried again each second, counted in the status, and nothing goes to the Aputure lights until it works."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure self-test leaves the live keys alone",
+          "detail": "sidus selftest swapped the live keys and count out from under the sender while it ran. It now works on its own copy, and also checks the node's own encryption against the chip's."
+        },
+        {
+          "type": "changed",
+          "title": "The Bluetooth Mesh code is tested on every build",
+          "detail": "The Aputure encryption, the network and transport layers, PB-ADV, the composition walk and the message count moved out of the ESP32 code into the shared core, with tests against the published vectors (FIPS-197, RFC 4493, RFC 3610, SP 800-38C, Mesh Profile 8.1 and 8.3.1). The parsing of Bluetooth events and advertisements is tested too, with buffers of exactly their size."
+        }
+      ]
+    },
+    {
+      "version": "0.23.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A node on firmware the cluster can't talk to is shown, and doesn't start a second cluster",
+          "detail": "A node that heard a member on firmware with another cluster format dropped its frames without a word, so at a format change each updated node led a cluster of its own beside the old one and the lights fought. Such a member now shows as Needs the same firmware, and the node with the newer firmware neither leads nor sends to its lights while it hears one on an older format. No format change is planned; this makes the next one safe."
+        },
+        {
+          "type": "fixed",
+          "title": "A new leader carries on with the fades, follows, effects and submasters",
+          "detail": "When the leader went, the next one held every light where it was mid-fade, showed the cue as reached, never ran its follow, stopped every effect and put every submaster back to full. The leader now sends how long each fade, cue delay and follow has left, and the next leader carries them on from there, with the effects, submasters and parked lights as they were. The programmer still isn't carried over: its lights hold their level."
+        },
+        {
+          "type": "changed",
+          "title": "Control from a member's page says when the leader refused it or didn't answer",
+          "detail": "A member answered OK as soon as it had passed a command on, even when the leader then refused it (a full show, a bad value) or never got it. It now answers 202 with the command's number, the leader's answer comes back in the status, and the page shows a refusal or a lost command. API clients: see docs/api.md, Clusters."
+        },
+        {
+          "type": "fixed",
+          "title": "Commands from a member reach the leader in order",
+          "detail": "Each command passed on was tried again on its own timer, so on a busy radio an older one (a master drag, say) could land after a newer one and win. The next command now waits until the leader has answered the one before."
+        },
+        {
+          "type": "fixed",
+          "title": "A member's commands run after it restarts",
+          "detail": "A restarted member could number its commands as it had before, and the leader, which remembered those numbers, answered them without running them (about one restart in a hundred). Numbers start at random each time now, and the leader remembers them per run."
+        },
+        {
+          "type": "fixed",
+          "title": "A light paired on a node in a cluster is sent by that node",
+          "detail": "A paired light was left to the leader, which could be out of its Bluetooth range. The node that paired it now sends to it. When a light's node goes quiet the leader takes over after 3 s, not 6, and goes on until the node is back and has settled, so the light is never left without a sender."
+        },
+        {
+          "type": "fixed",
+          "title": "Console input is passed to the leader only when it changes",
+          "detail": "Every member that heard a console passed every packet on to the leader, about 33 times a second, on the radio the lights share. It now goes when something changes, and once a second otherwise."
+        },
+        {
+          "type": "fixed",
+          "title": "A change made anywhere saves only what changed",
+          "detail": "Every new version of the settings and show was applied and written to flash whole, on every node, at once inside the main loop, whatever was edited. Now only the half that changed is applied, and it's saved with the node's usual batching."
+        },
+        {
+          "type": "fixed",
+          "title": "Adopting a node no longer reports no answer when it joined",
+          "detail": "If the new node's one answer was lost, it had already taken the settings and stopped listening, so the page said no answer for a node that was joining. It answers again until it restarts."
+        },
+        {
+          "type": "fixed",
+          "title": "A new node's setup access point stays on its channel",
+          "detail": "Looking for other nodes, a new node moved its radio, and its setup access point with it, to another channel every 0.45 s, so a phone often couldn't join. It now stays on the access point's channel three quarters of the time, and not at all for a minute after a phone was on it. Not yet measured on hardware."
+        },
+        {
+          "type": "fixed",
+          "title": "Every battery light reaches the other nodes, freshest reading first",
+          "detail": "A node passed on the battery of eight lights at most, and a page took whichever member's reading came last, however old. All of them now go, with their age, and the newest reading is shown."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose memory was wiped is heard again by the cluster",
+          "detail": "A node erased and adopted again counted its frames from the start, and the others refused them as a replay until they were restarted. They now tell it where to carry on from."
+        }
+      ]
+    },
+    {
+      "version": "0.22.3",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Signed heartbeats work for a cluster whose name has a quote or an & in it",
+          "detail": "0.22.2 compared a heartbeat's cluster name, cleaned of quotes and similar characters, with the node's own name as typed. A cluster named with one of them never matched, so its members' rows on the Nodes list weren't protected. Both are now cleaned the same way."
+        }
+      ]
+    },
+    {
+      "version": "0.22.2",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Backups no longer hold the cluster key and the Aputure keys readable",
+          "detail": "A backup encrypted the Wi-Fi, access-point and admin passwords, the API token and the mesh key, but the cluster key, the Sidus network and app keys and each Aputure light's own key went into the readable part of the file. Every field named as a key, password or token is now encrypted with the backup password. Backups made before still restore. Treat a backup file you made earlier as holding those keys in the clear."
+        },
+        {
+          "type": "fixed",
+          "title": "A recording of the cluster link can't be played back to a node that restarted",
+          "detail": "A node that had just restarted took the first frame from any member whatever its number, so frames recorded earlier (a blackout, old levels) could be played back to it while that member was away. Each node now starts with a random session number every time its link comes up, and takes another node's frames only once that node echoes it. Nodes on older firmware are still heard as before, so a cluster can be updated a node at a time."
+        },
+        {
+          "type": "fixed",
+          "title": "Another device can't take a new node's credentials by copying its beacon",
+          "detail": "While adopting, a beacon with a new node's ID and another key replaced the key, so the Wi-Fi password and cluster key went to whoever sent it. The first key is kept, and a node that two devices answer for, or that shows the same name or check code as another, can't be adopted until only one is heard: the list says Two answering. A node that really restarted is taken with its new key once the old one goes quiet (15 s)."
+        },
+        {
+          "type": "fixed",
+          "title": "A stray Here can't pull a new node's access point off the phone's channel",
+          "detail": "A new node moved its radio, and its setup access point, to whatever channel any Here frame named. It now moves only while nobody is on its access point, and only after two Heres name that channel."
+        },
+        {
+          "type": "fixed",
+          "title": "Made-up heartbeats can't crowd real nodes off the Nodes list",
+          "detail": "A full Nodes list (32) refused every newcomer. The node heard longest ago now makes room. In a cluster heartbeats are signed with the cluster key: a member's row can't be taken over by an unsigned heartbeat or pushed out."
+        },
+        {
+          "type": "fixed",
+          "title": "Another website can't read a node through its own name",
+          "detail": "A site on the internet could point its own name at a node's address after its page had loaded and then read the node's answers through the browser. A request for /api/ must now reach the node by its address or a local name (.local, .lan and the like), or gets 421. No other site can show the node's page in a frame."
+        },
+        {
+          "type": "fixed",
+          "title": "Wrong logins are held off",
+          "detail": "Guesses at the admin password or the API token ran as fast as they could be sent. Five wrong ones from one address hold it off for 30 seconds (429). A new admin password needs at least 8 characters; one set before keeps working. The token is compared in constant time. The docs now say the node speaks plain HTTP, and to send the token as a header rather than in the URL where you can."
+        },
+        {
+          "type": "fixed",
+          "title": "CI looks for this project's keys",
+          "detail": "The secrets scan only knew general patterns and missed the 8-digit mesh key and the Sidus and cluster keys. It now has rules for them, and CI fails if a local config or a generated key header is ever committed. The page is also checked for names joined into its button handlers, where escaping doesn't protect them."
+        }
+      ]
+    },
+    {
+      "version": "0.22.1",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "New firmware is kept only once it is on the network",
+          "detail": "After an update the node used to keep the new firmware once it had run for a minute, even if it never got on the network: a node that then couldn't be reached kept it. It is now kept once it has run a minute and has an address on Ethernet or Wi-Fi, or its own access point open. Five minutes without counts as a failed start, and three failed starts go back to the previous firmware."
+        },
+        {
+          "type": "fixed",
+          "title": "A power cut during an update can't leave the new firmware without its safety net",
+          "detail": "The trial that rolls a bad update back was set a moment after the new firmware became the one the node starts. A power cut or crash in between started the new firmware with no way back. The trial is now set first. A trial whose firmware never became the start image is dropped rather than held against the firmware that did start."
+        },
+        {
+          "type": "fixed",
+          "title": "A rollback that can't happen is no longer reported as done",
+          "detail": "If the previous firmware couldn't be started, the node still recorded the update as undone and carried on with the new one, off trial. It now says so on the USB console and records nothing. The check also runs before anything else at start-up."
+        },
+        {
+          "type": "fixed",
+          "title": "Install no longer says \"Not installed: idle\" for a node that updated",
+          "detail": "A node says \"restarting\" for a moment only, and a page on a slow link could miss it: it then reported the install as failed, and Install on every member stopped there. A node that comes back on the new version now counts as installed, \"restarting\" lasts 4 seconds, and each look at the node gives up after 5."
+        },
+        {
+          "type": "fixed",
+          "title": "The daily update check waits for the night and for the show to end",
+          "detail": "Check once a day ran 3 minutes after power-up and every 24 hours from then, so a rig powered just before a show checked mid-show every day of the run, and ticking it did nothing for up to a day. It now runs between 03:00 and 05:00 local time, never while a console is sending or a fade is running, and once a couple of minutes after it is ticked."
+        },
+        {
+          "type": "fixed",
+          "title": "A download that trickles is given up after 10 minutes",
+          "detail": "A link that delivered a few bytes at a time kept the node downloading for days, refusing uploads until it was restarted."
+        },
+        {
+          "type": "fixed",
+          "title": "Releases: only from main, never older than the live feed, and checked once published",
+          "detail": "A tag on any branch went straight to every node's update feed, and re-running an old tag put old firmware back in it. A tag now publishes only when its commit is on main and passed CI, and only a version newer than the feed's (or by hand, with republish). The feed's notes cover every release since the one nodes were last offered, not only the newest. The feed is checked the way a node reads it before publishing, and downloaded and checked after."
+        },
+        {
+          "type": "fixed",
+          "title": "Release scripts refuse a build that carries this PC's mesh key",
+          "detail": "release_images.py and ota_feed.py packaged whatever was built, and a build made with config/lights.local.json carries that rig's mesh key. They now refuse it, unless --local is given, which names the files -local."
+        }
+      ]
+    },
+    {
+      "version": "0.22.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Rename a look or change its fade from the API",
+          "detail": "POST /api/scene/{id}/set with a name, a fade, or both changes that look and nothing else in the show. The page now uses it, and so can Companion or a script."
+        },
+        {
+          "type": "fixed",
+          "title": "Changing a look's fade or name no longer saves unsaved cue edits",
+          "detail": "The page saved the whole show to change a look's fade or name, so cue and schedule edits not yet saved went live on the node while the page still said Unsaved."
+        },
+        {
+          "type": "fixed",
+          "title": "Unsaved cues on a look deleted elsewhere no longer stop Save",
+          "detail": "If a look was deleted from another page or from Companion while cue edits were unsaved here, Save was refused. Its cues and schedule events now leave the unsaved list too, as they leave the saved one."
+        },
+        {
+          "type": "fixed",
+          "title": "A cue's number waits for Save after the order is changed",
+          "detail": "With cues moved, added or deleted and not yet saved, tapping a cue's number ran the cue with that number in the saved list, which could be another one. The page now says to save first, and marks no cue as the current one until the list is saved."
+        },
+        {
+          "type": "fixed",
+          "title": "Two faders moved at once both reach the light",
+          "detail": "On a slow Wi-Fi link, an Intensity change still waiting to be sent was replaced by a Red change made meanwhile: the light stayed at the earlier level and the fader jumped back. Every channel's newest value is now sent."
+        },
+        {
+          "type": "fixed",
+          "title": "The master and submasters follow the node after a drag",
+          "detail": "A fader that had been dragged kept its own level until something else was clicked. If Companion or another page moved the master meanwhile, one wheel tick took the rig from that level back to near the old one."
+        },
+        {
+          "type": "fixed",
+          "title": "Buttons in the status areas take the first click",
+          "detail": "Stop on a running effect, the chips at the top, the effect target list and the network panel were drawn again up to 4 times a second, which lost clicks and closed the list while it was open. They are now drawn again only when they change."
+        }
+      ]
+    },
+    {
+      "version": "0.21.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Choose the password of the cluster's own Wi-Fi",
+          "detail": "When no member can join the Wi-Fi, every member opens the cluster's own network, AetherNode <cluster name>. Its password used to be made from the cluster key, and the only places to see it were the Cluster panel and the USB console. Setup > Nodes now has \"choose your own\": type a password of 8 to 63 characters and every member uses it, at once, without restarting. \"Back to the one made from the key\" undoes it. Changing it needs the admin password. Anyone on the access point with the old password is dropped and joins again with the new one."
+        },
+        {
+          "type": "fixed",
+          "title": "Settings no longer stop saving past about 30 lights",
+          "detail": "The settings were kept in a small part of the flash (NVS) that held about 30 lights' worth. Past that, every save failed and a restart brought back the old light list. They are now kept in a file beside the show, with room for a full universe of lights and groups. A copy stays in NVS while it fits, for older firmware. Going back to a version before 0.21.0 on a node with more lights than fit there starts it with no settings: restore a backup."
+        },
+        {
+          "type": "fixed",
+          "title": "Removing a light no longer moves a park or a Flash onto its neighbour",
+          "detail": "Lights were held in the order of the light list, so deleting one moved the park, the Flash and the held look of each light after it onto the next one. They now stay with their own light. A Flash that was running when a setting was saved now ends on time; it used to leave the light white until it was flashed again."
+        },
+        {
+          "type": "fixed",
+          "title": "Blackout and the masters reach a holding light after a setting is saved",
+          "detail": "When the console had stopped and lights were holding their last look, saving any setting made them ignore Blackout, the grand master and their glides until a console sent again. Blackout now also darkens the lights when it's pressed before any console or look has sent anything since the node started."
+        },
+        {
+          "type": "fixed",
+          "title": "A finished fade no longer plays again 49.7 days later",
+          "detail": "A node left running for 49.7 days replayed every finished fade from its start values, so a power-up look faded up from black again, and did so every 49.7 days."
+        },
+        {
+          "type": "fixed",
+          "title": "A Sleep that was called off stays off",
+          "detail": "A Sleep cancelled by a new look straight away, or by the leader on a member that drives the light, stayed armed and switched the light off at its next 0%, however much later."
+        },
+        {
+          "type": "fixed",
+          "title": "Editing one light can't delete others",
+          "detail": "Renaming a light, changing its address, speed or colour, or removing it sent the page's whole copy of the light list. A page holding an old copy, from before bulbs were paired or from a member not yet in step, deleted the lights it didn't know about. Each edit now names only the light it changes."
+        },
+        {
+          "type": "fixed",
+          "title": "Wi-Fi Scan no longer drops the node's own network",
+          "detail": "With more than 20 networks around, or a hidden one, Scan could leave the network list on \"(none)\", and Save and restart then erased the Wi-Fi. The current network now stays in the list (\"current, not heard\"), and the page asks before saving with no Wi-Fi network."
+        },
+        {
+          "type": "fixed",
+          "title": "Firmware for the other board is refused",
+          "detail": "An esp32dev image installed on a WT32-ETH01 (or the other way round) took the node off the network. Images from 0.21.0 on say which board they are for, and the node refuses one for the other board before installing it. Images from before 0.21.0 don't say, and are still taken."
+        },
+        {
+          "type": "fixed",
+          "title": "Blackout, the masters and Companion read on=true properly",
+          "detail": "/api/blackout?on=true turned blackout off, because true read as 0. true, false, on, off, yes and no now work everywhere. A request with a broken body, or a value that isn't a number, is refused instead of setting the grand master to full or blacking the stage out. The grand master and group masters now need a value."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose update failed listens before it leads",
+          "detail": "When an upload to a member broke off part-way, the member could lead straight away for a moment and send its own look to the lights. It now listens for the cluster's leader first, as it does after a restart."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose Bluetooth didn't start no longer restarts again and again",
+          "detail": "If Bluetooth failed to start, every look at the node's page restarted it. The page now opens, and a Bluetooth off chip says to restart the node."
+        },
+        {
+          "type": "fixed",
+          "title": "The page tries again, and says when a press didn't reach the node",
+          "detail": "A page opened while the node was busy could load the lights but not the looks, cues and settings, and stayed that way until reloaded; it now tries again until they arrive. A button pressed while the Wi-Fi was away failed with nothing on screen; after 4 seconds the page now says there was no answer from the node."
+        },
+        {
+          "type": "fixed",
+          "title": "Other websites can't watch the live status",
+          "detail": "The page's live connection to a node took any website's page. Now only a node's own page, another node's page, or a tool such as Companion can open it."
+        }
+      ]
+    },
+    {
+      "version": "0.20.0",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A script that updates a whole cluster",
+          "detail": "scripts/flash-cluster.ps1 uploads new firmware to every node you name, members first and the leader last. It asks for the admin password once, waits for each node to come back on the new version with its trial passed before it goes on, checks that the new version still takes an upload, and stops at the first node that fails so the others stay as they were. scripts/cluster-leaders.mjs shows who each node says leads. Both come with every release."
+        },
+        {
+          "type": "fixed",
+          "title": "A node taking an update no longer says it leads",
+          "detail": "A leader that had just taken new firmware answered leader on its status for the second before it restarted, after another node had taken the lead. It sent nothing to the lights or the cluster in that second; only the status was wrong. It now says updating, and its page shows an Updating chip."
+        },
+        {
+          "type": "changed",
+          "title": "Version numbers say what kind of release it is",
+          "detail": "From this version on, a release that adds something moves the middle number and one that only changes or fixes things moves the last. CI checks it. Up to 0.19.27 that was not kept to: 14 of the 39 releases numbered as fixes also added something. Those numbers stay, because the nodes, the commits and the docs carry them."
+        }
+      ]
+    },
+    {
+      "version": "0.19.27",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Clear all, Restart and Remove password ask first",
+          "detail": "Clear all sits beside Blackout, and one tap on it stopped every effect and let go of the programmer, looks, cue lists and parks. It now asks, as do Restart and Remove password."
+        },
+        {
+          "type": "fixed",
+          "title": "Space is GO whatever was clicked last",
+          "detail": "On the Cues tab and in Show mode, Space pressed after clicking a button pressed that button again: BACK twice, or a blackout after releasing one. Space is now GO unless a field is being typed in, a dialog is open, or a button was reached with Tab."
+        },
+        {
+          "type": "changed",
+          "title": "Easier to read and to touch",
+          "detail": "The faint text (addresses, column headings, tips) is brighter on the dark themes and darker on the light one. On a touch screen the small buttons, colour swatches and tick boxes are finger-sized, with a gap before Delete. The side panels on Live and in Show mode scroll by themselves when they are taller than the screen, so Effects and Park can be reached."
+        },
+        {
+          "type": "added",
+          "title": "Keyboard and screen reader use",
+          "detail": "A light's tile can be reached with Tab and selected with Space or Enter, says whether it is selected, and shows a tick when it is. Fields and faders have names a screen reader can say, the open tab is marked, and messages are announced. A message about something that failed is red and stays 9 seconds; tap it to dismiss."
+        },
+        {
+          "type": "fixed",
+          "title": "A removed light is no longer selected",
+          "detail": "A light removed from the node stayed in the page's selection: Clear sel failed with no such light until you tapped None, and a new bulb given that number was already selected."
+        },
+        {
+          "type": "changed",
+          "title": "The console's key and newkey ask for confirm when lights are paired",
+          "detail": "Both replace the mesh key and the board saves it at once, though the help said RAM only. On a node with lights paired they now need the word confirm, because every bulb would have to be reset and paired again. The help and the messages say what happens."
+        },
+        {
+          "type": "fixed",
+          "title": "Small things",
+          "detail": "The pairing countdown could show 4,294,967 seconds for a moment as the 5 minutes ran out. A network reset with the BOOT button (hold 10 seconds) now also makes a new API token, so the old one stops working along with the old passwords."
+        },
+        {
+          "type": "added",
+          "title": "docs/api.md, and docs that match the node",
+          "detail": "A reference for scripting a node: every HTTP route with its parameters and who may call it, the live connection, the OSC addresses and the limits. SPEC.md now marks what was built and what was not, and its API table points to the reference. The README's status is current and its version is checked by CI. The guide gives the watchdog's real time (20 seconds) and what a BOOT reset does. The installer's menu names match the page. THIRD_PARTY.md lists what is inside the firmware images, and the licence and notices are published beside every release."
+        }
+      ]
+    },
+    {
+      "version": "0.19.26",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Smaller faults in the network, the cluster and storage",
+          "detail": "Holding BOOT for 3 seconds to open a node's access point no longer takes it off a working Wi-Fi, and a node that had lost the Wi-Fi goes on looking for it beside the hand-started access point. A node whose settings can't be read runs with its own access-point password, printed on the USB console, not the word every old node shared; and joining a cluster, pairing or making a token on such a node is now kept. A cluster member's console prints the cluster's access-point name and password, which is the one its access point uses. A version of the settings and show whose sender lost power halfway is given up after 10 seconds, where the node used to wait for it for good and share nothing more. A wired node that has found the others again looks for them after 10 seconds the next time they go quiet, not a minute. A node waits for the cluster's newest settings before it picks a new Aputure sender address. The check for enough memory to download an update allows for the download's own working memory."
+        },
+        {
+          "type": "changed",
+          "title": "A show this firmware can't read stays where it is",
+          "detail": "A stored show that the running firmware couldn't read was moved aside at once, to a file nothing could read back, the firmware that wrote it included. It now stays in place until you start a new show (record a look, restore a backup, or take the cluster's), so reinstalling the firmware that wrote it brings it back."
+        },
+        {
+          "type": "fixed",
+          "title": "Page details",
+          "detail": "A page left open across a firmware update reloads itself, and a save from one that didn't is refused with a message to reload it. The page loads the show again whenever it changes, unless a field in it is being typed in (a focused button used to hold it back), and a rename no longer goes missing when the show is reloaded under its dialog. A show that couldn't be loaded when the page opened is fetched as soon as the node can send it. After an update or a restore the red bar stays up with one message until the node is back. On a member's page the notice that newer firmware is out appears within a second, not five minutes."
+        },
+        {
+          "type": "fixed",
+          "title": "Docs",
+          "detail": "The web installer's update instructions give the login the node now asks for, and say that a node with no admin password only takes firmware over its own access point. The setup guide says what BOOT's 3-second hold does to the Wi-Fi, and that a spare prepared on firmware before 0.19.18 needs aputure newaddr once."
+        }
+      ]
+    },
+    {
+      "version": "0.19.25",
+      "stage": "InDev",
+      "date": "2026-12-01",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Looking for a lost Wi-Fi no longer takes the radio off the cluster's channel",
+          "detail": "0.19.17 has a node that loses the Wi-Fi try it every 5 seconds on the channel it was on. Asked to join a network that isn't on air, though, the Wi-Fi driver searches every channel, so for a good part of each 5 seconds the node heard nothing of the cluster. The node now first looks on that one channel and only joins when the network is there. Every sixth try still looks everywhere, in case the network came back on another channel."
+        },
+        {
+          "type": "fixed",
+          "title": "A router that drops a node a certain way is noticed",
+          "detail": "Some routers disconnect a node (when their Wi-Fi restarts, say) in a way the Wi-Fi driver doesn't report as a lost connection. The node thought it was still on the Wi-Fi, tried nothing, and restarted itself a minute later as stuck. It now checks that it still has its address, and treats that as the Wi-Fi going away."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node with a fixed address and a Wi-Fi network set has its access point at power-up",
+          "detail": "After a power cycle a wired node with a fixed address keeps its access point up for 3 minutes, as a way back in if the address was wrong for the network. A wired node that also had a Wi-Fi network in its settings didn't open it. It does now."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with borrowed Aputure keys sends nothing until it has its own address",
+          "detail": "A node that got its Aputure keys and sender address from a backup or the cluster moves to an address of its own (0.19.18), but for up to a second before that it sent to the lights from the borrowed address with its own count. Lights that had heard a higher count ignored it, and a low one could leave them ignoring the address's real owner. It now sends nothing to Aputure lights for that second."
+        },
+        {
+          "type": "fixed",
+          "title": "Saving the show within seconds of a change on another node",
+          "detail": "A cue list saved on one member a second or two after a look was recorded on another could still replace it, or be replaced, because the first change hadn't arrived yet. A change is now sent on at once (it could wait up to 2 seconds), and a node that knows a member holds a newer show refuses a save and says to try again in a moment."
+        },
+        {
+          "type": "changed",
+          "title": "Save only asks when the cue lists really clash",
+          "detail": "With unsaved cue edits, Save asked whether to load the newest show or keep yours whenever anything had changed elsewhere, even a look being recorded, and its Load button threw the edits away. It now saves your cue edits on top of the newest show without asking, and only asks when someone else changed the cue lists or the schedule too."
+        },
+        {
+          "type": "fixed",
+          "title": "The installer and README give the right access-point password",
+          "detail": "They still said a new node's access-point password is aethernode. Since 0.19.15 each board makes its own at first start. Both now say where to read it: the installer's Logs & Console, before the board is unplugged."
+        }
+      ]
+    },
+    {
+      "version": "0.19.24",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A backup made when memory is short is refused, not made with parts missing",
+          "detail": "Making a backup of a larger show on a node short of memory could run out partway. The node then sent a file that looked like a good backup but lacked looks, cue lists, lights or keys, and that only showed when it was restored. The node now says there isn't enough free memory and makes no file, and a restore that runs short changes nothing."
+        },
+        {
+          "type": "fixed",
+          "title": "A node whose show storage was wiped takes the show from the cluster",
+          "detail": "If a node's show storage couldn't be mounted at start, it was formatted and the node began with an empty show, which it then sent to the whole cluster as the newest: every member dropped its looks and cues. Such a node now takes the cluster's show back, as one with an unreadable show already did."
+        },
+        {
+          "type": "fixed",
+          "title": "Two memory problems",
+          "detail": "Writing out a large show or the settings needed one block of memory that grew as it went; when the node's free memory was in pieces that growth could fail, and the node restarted in the middle of a show. The size is now measured first and the save or cluster update is put off if there's no room. And pressing Clear, or editing, updating or cancelling a look, took about 10 KB of memory the first time, whatever the size of the rig: that is gone."
+        },
+        {
+          "type": "fixed",
+          "title": "A change made while the leader was off still reaches it",
+          "detail": "If the last change to the settings or show was made while one node was switched off, and the node that made the change wasn't there at the next event, the node that had been off could lead without the change and nobody sent it: the rig ran the old show, and nothing changed afterwards was shared. A member that holds the newest version now sends it to a leader that lacks it."
+        },
+        {
+          "type": "fixed",
+          "title": "Two versions with the same number can't corrupt a member's memory",
+          "detail": "Two members could send different text under one version number when both had something to add at the same moment. A member collecting it from both wrote one text's last piece past the end of the room made for the other. Pieces that don't fit the version being collected are now ignored, and a node that takes another's version stops sending its own under that number. A node also no longer publishes in its first seconds after starting, before it has heard whether a member holds something newer."
+        }
+      ]
+    },
+    {
+      "version": "0.19.23",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A page on the venue network can't use your login to change a node",
+          "detail": "The routes that another node's page may call (Update all, Add to cluster, moving the Wi-Fi) accepted a request from any page at a private address. Your browser attaches your stored admin login to a form it submits, so a page on somebody's laptop on the venue network could have sent a node new firmware or moved it into another cluster, if you opened that page while logged in. Those routes now only take a change sent the way a node's page sends it, which a form can't do. One consequence: a node's page from before 0.19.23 can't send firmware to a node on 0.19.23 or later, so update from the newer node's page."
+        },
+        {
+          "type": "fixed",
+          "title": "A site on the internet can't pose as the node's own page",
+          "detail": "A web site can point its own name at a node's address after its page has loaded, and its requests then looked like the node's own page (a known trick, DNS rebinding). On a node with no admin password that was enough to change it. The node now only treats a page as its own when it was reached by an address or a local name: an IP address, a name with no dot, or a name ending in .local, .lan, .home, .home.arpa, .internal or .localdomain."
+        },
+        {
+          "type": "fixed",
+          "title": "A firmware upload that goes silent is cut off",
+          "detail": "If the laptop sending a firmware upload went to sleep or out of range, the node waited for the rest with its lights and inputs paused, until its watchdog restarted it 20 seconds later. An upload that sends nothing for 10 seconds is now cut off: the node keeps its current firmware and carries on."
+        },
+        {
+          "type": "fixed",
+          "title": "Controllers that send a request a line at a time work again",
+          "detail": "A request whose header arrives in several pieces (a button box built on an Arduino or ESP32 that writes one line at a time) ran 2 seconds late before 0.19.20, and 0.19.20 dropped it. Such a request is now collected and served as soon as it is whole. That also lifts the limit 0.19.20 put on header size: up to 4 KB is fine, in any number of pieces."
+        }
+      ]
+    },
+    {
+      "version": "0.19.22",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "The cluster's own access point opens on the channel the cluster is on",
+          "detail": "When the Wi-Fi is away for more than 3 minutes, every member opens the cluster's access point. A node that had been running since before the router changed channel opened it on the old channel, while a node restarted since opened it on the new one: the members could no longer hear each other, and one led on its own until the Wi-Fi came back. The access point now uses the channel, name and key the cluster has at that moment."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node with a Wi-Fi network set no longer drowns out the cluster link",
+          "detail": "A wired node that also had a Wi-Fi network in its settings (Use on every member puts one there) kept searching every channel for that network, without a pause, for as long as it wasn't on air: at a venue without that network the node heard little of the cluster and its lights stopped following. On the cable the Wi-Fi is now tried for 8 seconds every 2 minutes, and the radio stays on the cluster's channel the rest of the time. No access point is opened while the cable is in."
+        },
+        {
+          "type": "fixed",
+          "title": "Restoring a backup can no longer send a node back to a used Aputure address",
+          "detail": "Restoring a backup replaced the list of Aputure sender addresses already used with the backup's older list. A node that had since moved to a new address could be moved back to it later and start counting from 1 there, and the lights ignored it until it had counted past where it had been: minutes, or days. A restore now keeps what the node knows, and each board also keeps its own record of every address it has sent from, apart from the settings."
+        }
+      ]
+    },
+    {
+      "version": "0.19.21",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A leader that restarts no longer takes the show back with nothing in it",
+          "detail": "Since 0.19.16 the leader keeps the lead, but two cases went wrong. A leader that crashed and was back within 6 seconds was handed the lead again, because it was still first in line, and ran its just-started state: the look and the cue positions were lost. A member that has been running now goes before one that has just started. And a member that lost touch with the others twice (out of range, a failed update) came back and took the lead from the running leader, because the newest claim won. A node that leads only because it hears nobody now gives way to the leader that has the cluster, and between two equal leaders the one that has led longest keeps it."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired node on its own keeps its lights running while it looks for the cluster",
+          "detail": "A wired node that hears no other member looks for them on each Wi-Fi channel in turn. Every hop was treated as the cluster moving channel, which restarts the listening period before a node runs anything: the node stopped driving its lights and refused control for about 26 seconds in every 77, for as long as it was alone. Looking no longer counts as moving."
+        },
+        {
+          "type": "fixed",
+          "title": "A node that restarts can no longer send an old show over a newer one",
+          "detail": "The version number of the settings and show was written to flash at once, but the show itself up to 3 seconds later, or after a whole burst of edits. A node that lost power in between came back with the old show under the new number and sent it to every member as the newest. The number is now written only once the data it describes is on the flash, so that node comes back behind the others and takes theirs. A save that fails when the cluster's show arrives is also tried again; it used to fail once and for good."
+        },
+        {
+          "type": "fixed",
+          "title": "Updating a cluster no longer makes every node republish its own copy",
+          "detail": "On its first start after an update, each node saw its settings written out in the new version's format, took that for a change, and sent its own copy out as the newest. After an update from before 0.19.15, where each node had its own admin password and most had none, the last node updated replaced everyone's password with its own, a blank one included. A new firmware version's first start is no longer a change. And a member with no password no longer takes away the others': a password is only removed across the cluster when someone removes it."
+        },
+        {
+          "type": "fixed",
+          "title": "Refusals reach the sender, and two page slips",
+          "detail": "A request the node refuses (0.19.20) is now answered so that the sender sees why; the answer was often lost because the connection was closed with the request unread. On the page, the out-of-step notice now names the member that is behind (it always said this node was catching up), and opening the page straight onto Setup no longer logs an error before the first status arrives."
+        }
+      ]
+    },
+    {
+      "version": "0.19.20",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "One request with no login could crash a node",
+          "detail": "A request to the firmware address that wasn't a proper firmware upload (a typing slip with curl is enough, or a page on another site sending it through your browser) made the node read an upload that didn't exist, crash and restart. It needed no login, and repeating it kept a node down. Those requests are now refused before the node reads them. This had been there since before 0.19.11."
+        },
+        {
+          "type": "fixed",
+          "title": "A request with no login can no longer stall the lights",
+          "detail": "0.19.12 stopped a half-sent request from freezing the node, but three ways were left, none needing a login: a form upload sent to any address but the firmware one (the node read it for ever, until its watchdog restarted it), a request that claimed a large body and sent nothing, and a request whose header arrived slowly. A form upload is now only read at the firmware address, from someone allowed to update. A large request is only read for the show, the settings and a restore, from someone allowed to change them. A header that hasn't arrived whole within 2 seconds, or is too long to check, is dropped or refused. One limit to know: a request's header must arrive in one piece of at most 1.4 KB, which every browser and Companion do."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with no admin password can no longer be taken over from the network",
+          "detail": "On a node with no admin password, firmware, backups, resets, the cluster and the token were locked unless you were on the node's own access point, but the settings request was not: anyone on the network could set the first password and then do all of those, or move the node into a cluster of their own. The first admin password, the API token, the access-point password, the cluster and the update feed are now only taken over the node's own access point (or arrive with its cluster) until a password is set. Setting up a new node is otherwise unchanged; set its password while you're on its access point."
+        }
+      ]
+    },
+    {
+      "version": "0.19.19",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Record on a member's page no longer replaces a look recorded elsewhere",
+          "detail": "A page open on a member chose the number for a new look from its own copy of the show. If another page had recorded a look since, Record replaced that look, changed every cue using it, and said Recorded. The page now picks the number from the newest show and sends it as a new look: if the number has been taken, the leader records nothing and the page takes the next one. Re-record still replaces, as it should."
+        },
+        {
+          "type": "fixed",
+          "title": "A page that has been open for hours no longer undoes other people's changes",
+          "detail": "Renaming a look, changing a fade, editing a cue list or the schedule sent the page's whole copy of the show. A page open since the morning sent a copy from the morning: every look recorded and every cue changed since, from other pages, Companion or another member, was undone across the cluster, and the page said Saved. A save is now only taken from a page holding the show as the node has it. Otherwise nothing is changed, the page loads the newest show and says so. Pages also load the show again whenever it changes anywhere, and unsaved cue edits are kept through that: if someone else changed the cue lists meanwhile, Save asks which to keep."
+        },
+        {
+          "type": "fixed",
+          "title": "The page says when it has lost the node",
+          "detail": "When a node lost power, restarted or dropped off the Wi-Fi, an open page went on showing the last levels and cue as if they were live, for a minute or for good on some tablets. After 7 seconds with nothing from the node the page now shows a red Connection lost bar and greys out until the node answers again. After a firmware update or a restore, the page waits for the node to come back and then reloads, where it used to reload after a fixed 15 seconds whether the node was back or not."
+        },
+        {
+          "type": "fixed",
+          "title": "Effects, submasters and parked lights on a member's page",
+          "detail": "On a member's page an effect could be started but not stopped (no Stop appeared), a submaster jumped back to 100% while the lights stayed where you put them, and a parked light couldn't be unparked. Those three live on the leader, and the page was showing the member's own. The leader now sends them to the members once a second with the rest of the show's state, and a fader you have just moved waits for the leader before it follows."
+        },
+        {
+          "type": "added",
+          "title": "Saved on all nodes, out of step, and firmware that differs",
+          "detail": "In a cluster, the top of every page now says Saved on all 3 nodes once a change you made has reached every member, and names any member that stays out of step for more than a few seconds. Tap it for each member: whether it holds the newest settings and show, its network link, when it was last heard, and how control from this page travels (settings and the show go over the cluster link, ESP-NOW, not the Wi-Fi). A Firmware differs notice appears when a member runs another version than the node you're on, and leads to the update page. The notice that a newer firmware is out now shows on members' pages too, not only the leader's (it needs Check once a day turned on)."
+        }
+      ]
+    },
+    {
+      "version": "0.19.18",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A bulb that missed its cue no longer stays wrong while an effect runs",
+          "detail": "Each value is sent to a bulb again 120 ms and 1 second later, to catch the ones a bulb misses. Those repeats only went out when no light had anything new to send, so while an effect or a chase ran on any lights they never went out at all: a bulb that missed its cue to black stayed lit until the effect stopped. A repeat that is 300 ms overdue now takes one sending slot in four. It still never goes ahead of a light that is waiting for a new value for the first time since the repeat came due, so a cue to many lights is as fast as before."
+        },
+        {
+          "type": "fixed",
+          "title": "A failed Aputure pairing, battery read or scan no longer stops every light",
+          "detail": "Pairing an Aputure light, reading its battery and the scan command borrow the radio from the lights. If the node was too busy to hand it over within 2 seconds, or the radio refused to listen, the job gave up without handing it back: from then on nothing was sent to any light, bulbs included, until the node was restarted. The radio is now handed back every time."
+        },
+        {
+          "type": "fixed",
+          "title": "Aputure lights keep answering after 16.7 million messages",
+          "detail": "Each message to an Aputure light carries a count, and the light ignores a sender whose count doesn't go up. The count has room for 16,777,216 messages (about 13 days of a non-stop effect); after that it started again from the bottom and the lights ignored the node until they were paired again. A node that is nearly out now moves to a new sender address, where the count starts again, and never uses the old one again."
+        },
+        {
+          "type": "fixed",
+          "title": "A spare node restored from a backup can run the Aputure lights",
+          "detail": "A backup restored onto a spare node, or a node joining a cluster, got the Aputure keys along with a sender address that another node had already counted up on, and started its own count from 1: the lights ignored it, for hours or days if the first node had run a long time. A node that gets its keys or its address from a backup or from the cluster now takes a new sender address of its own. The cluster keeps a list of every sender address its nodes have used, so none is used twice, even one whose node is switched off. The address and the count are on the status page, and the console command aputure newaddr moves a node to a new one, to test that the lights follow."
+        }
+      ]
+    },
+    {
+      "version": "0.19.17",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A Wi-Fi drop no longer sends the node to its access point",
+          "detail": "When the Wi-Fi dropped, even for a moment, a node opened its own access point at once and then looked for the Wi-Fi only 15 seconds in every minute, and not at all while a phone was connected to it: a router restarting took the nodes off the network for minutes. A node that has been on the Wi-Fi now waits 3 minutes before opening its access point and tries the network every 5 seconds meanwhile, so it's back within seconds of the network returning. It tries on the channel the cluster link uses, so a cluster keeps running while the router is away. On its access point it keeps trying whoever is connected."
+        },
+        {
+          "type": "added",
+          "title": "Fixed address",
+          "detail": "A node can be given a fixed address, subnet mask, gateway and DNS server on Setup > Network, for a network with no DHCP. It applies to the cable on a wired node and to the Wi-Fi on others, and all four left blank means automatic, as before. The settings are checked before they're saved, the BOOT-button network reset clears them, and a wired node with a fixed address keeps its own access point up for 3 minutes after power-up as a way back in."
+        }
+      ]
+    },
+    {
+      "version": "0.19.16",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "The schedule runs at the same times whichever node leads",
+          "detail": "The time zone was each node's own setting, and the leader runs the schedule: with one node left on UTC, events ran hours out whenever that node led. The time zone is now the cluster's, set on one member and shared with the rest. After this update a cluster settles on one member's time zone, so check it on Setup > Network > Clock."
+        },
+        {
+          "type": "fixed",
+          "title": "One leader, and it stays the leader",
+          "detail": "Each node worked out the leader from when every node had started, as it estimated that from its own clock. Nodes switched on together drifted apart over days until two of them each led, running their own cues and schedule, and past 24.8 days of difference the comparison turned round. The leader now says that it leads and keeps the lead while it's running; another node takes over only when the leader is gone, or when its own priority number is lower. Two leaders that couldn't hear each other for a while settle on one when they can."
+        },
+        {
+          "type": "fixed",
+          "title": "A wired member finds the cluster again when the Wi-Fi changes channel",
+          "detail": "The cluster link runs on the Wi-Fi's channel. The channel was fixed when the cluster was made, so when a router changed channel, a wired member stayed on the old one, heard nobody and led by itself. Members on the Wi-Fi now remember the channel they're on, and a wired member that hears nobody for 10 seconds listens on each channel in turn and moves its link to where the others are."
+        }
+      ]
+    },
+    {
+      "version": "0.19.15",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "A node with no admin password can't be taken over from the network",
+          "detail": "A new node has no admin password, and until now anyone on its network could replace its firmware, download a backup with its keys, reset it or pull it into another cluster. Those actions (firmware, backup and restore, factory reset, cluster changes and the API token) are now locked on a node with no password unless you're connected to its own access point. Running the show and setting the node up still work from anywhere, and the page shows 'No admin password' until you set one. Updating over the network, with curl or Update all, now needs the admin password."
+        },
+        {
+          "type": "changed",
+          "title": "The API token only runs the show",
+          "detail": "The token, meant for Companion, could also upload firmware, change settings and remove the admin password. It now covers lights, looks, cues, masters, effects and Locate, and nothing else. Settings, the show file, pairing, the light tests and restart need the admin login."
+        },
+        {
+          "type": "changed",
+          "title": "One admin password and one API token for a cluster",
+          "detail": "The admin password and the token were each node's own, so a node adopted into a cluster had no password and could change every member's lights and show. They are now the cluster's: set either on one member and all members have it, and a node that joins takes them. After this update a cluster settles on one member's token, so check the one Companion uses on Setup > Security."
+        },
+        {
+          "type": "changed",
+          "title": "Each node has its own access-point password",
+          "detail": "Every node's own Wi-Fi network used the same published password. A board now makes its own 8-character one the first time it starts, printed on the USB console and shown by Show on Setup > Security. Nodes already set up keep theirs, and the page warns while one still uses the old shared password. A wired node also stops its access point once Ethernet has an address, where it used to keep it up for good."
+        },
+        {
+          "type": "fixed",
+          "title": "Another site's web page can't drive the node through your browser",
+          "detail": "A page on any site, open in a browser that had logged in to a node, could send that node commands with your login. Requests that come from a page are now only accepted from the node's own page, or from another node's page for Update all, Locate and adding a node to a cluster. Companion and scripts are unaffected."
+        },
+        {
+          "type": "fixed",
+          "title": "A device on the network can't run script in the Nodes list",
+          "detail": "Node names in the Nodes list and the new-nodes list come from unsigned announcements that any device can send, and a name with a quote in it ran as script in the page. Names from the network are now cleaned of everything a node name can't hold, and the page no longer builds script from them."
+        },
+        {
+          "type": "fixed",
+          "title": "Only a node nobody has set up can be adopted",
+          "detail": "Any node running on its own access point could be adopted by any AetherNode in radio range, with no login, and had its settings, key and show replaced. A node that has an admin password or looks and cues of its own no longer listens for adoption."
+        },
+        {
+          "type": "fixed",
+          "title": "Cluster secrets go to the members' sealed addresses",
+          "detail": "Moving a cluster to another Wi-Fi sent the Wi-Fi password to whatever address the node list showed for each member, and anyone can add to that list. It now uses the address each member reports over the sealed cluster link. A second device announcing itself as a known node no longer replaces that node's address; the row is marked 'two addresses' and can't be added to a cluster."
+        }
+      ]
+    },
+    {
+      "version": "0.19.14",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "About 40 KB more free memory",
+          "detail": "The node kept room for 256 lights in several tables whatever the rig, about 40 KB on a chip that had under 40 KB free. It now keeps that only for the lights in use, which roughly doubles the free memory on a node with a few lights. Short memory is what restarted nodes after a Wi-Fi drop and made saves and cluster updates fail."
+        },
+        {
+          "type": "changed",
+          "title": "Reading the inputs no longer churns memory",
+          "detail": "Each time the node looked for an sACN, Art-Net, OSC or node-list packet it took and gave back a 1.5 KB block of memory, packet or not, thousands of times a second. That is what split the free memory into pieces too small to use. Packets are now read straight into fixed buffers."
+        },
+        {
+          "type": "fixed",
+          "title": "Install from the update feed can run",
+          "detail": "Install needed more free memory than any node had, so it always ended with 'not enough free memory to download', and Check for updates was tried however little was free. With the memory above there is now room. Both check first and say how much is free, and in how large a piece, if there isn't."
+        }
+      ]
+    },
+    {
+      "version": "0.19.13",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Settings the node can't read are kept, not replaced with defaults",
+          "detail": "If a node couldn't read its stored settings at start-up (after going back to older firmware, for example), it started on defaults and saved them over the stored ones on that same boot: the Wi-Fi, the keys and every light were gone for good. It now leaves them alone and runs on defaults with its access point until you install the firmware that wrote them, restore a backup or save new settings. The status on the Setup tab shows a Storage line while that's the case."
+        },
+        {
+          "type": "fixed",
+          "title": "A show the node can't read no longer empties the whole cluster",
+          "detail": "A node that couldn't read its show file started with an empty show, said nothing, and sent the empty show to the cluster as the newest version, so every node dropped its looks and cues. The unreadable file is now kept on the node, the Storage line says so, and in a cluster the node takes the cluster's show back."
+        },
+        {
+          "type": "fixed",
+          "title": "Long look names can't make the show unreadable",
+          "detail": "A look name over 32 bytes, such as 32 characters with a curly apostrophe or an accented letter, was accepted when recorded and then made the whole saved show unreadable at the next restart. Names are now cut to 32 bytes when recorded and when loaded, so shows already saved with a long name load again. Look ids outside 1 to 999 are refused."
+        },
+        {
+          "type": "fixed",
+          "title": "Low memory can't save or share part of a show",
+          "detail": "When the node ran short of memory while writing out the settings or the show, what came out was missing looks, cues or lights, and that was saved and sent to the cluster as the newest version. It now writes out all of it or nothing: the stored copy stays as it was and the save is tried again."
+        },
+        {
+          "type": "fixed",
+          "title": "A node that can't take the cluster's newest version says so",
+          "detail": "A member that couldn't apply a new version of the settings and show (too big for its free memory, or unreadable to it) took the version number anyway, so every page showed the cluster in step while that node ran something else. It now keeps its own version, shows as out of step, with the reason under Lately in the node list, and asks again after 30 seconds. A version too big for a node's memory is refused before it is collected, where it used to restart the node over and over."
+        },
+        {
+          "type": "fixed",
+          "title": "A node with older data can't publish it over a newer version",
+          "detail": "A node that had just come back, a spare with an old show for example, could send its own copy out as the newest version before it had received the cluster's, and every node replaced its show with the old one. A node now publishes nothing while a member holds a newer version or one is on its way."
+        },
+        {
+          "type": "fixed",
+          "title": "Saving the show can't leave the node with no show",
+          "detail": "The old show file was deleted just before the new one was put in its place, so a power cut at that moment left none. The new file now replaces the old one in one step, and a save that was interrupted is finished at the next start."
+        },
+        {
+          "type": "fixed",
+          "title": "A save that fails is tried again later and reported",
+          "detail": "When settings or the show couldn't be written to the node's storage, the write was tried again thousands of times a second with nothing to say it was failing. It's now tried again after 30 seconds and then every 5 minutes, the Storage line on the Setup tab says changes aren't being saved, and a restore tells you if it couldn't be stored."
+        },
+        {
+          "type": "changed",
+          "title": "Taking a new cluster version uses less memory",
+          "detail": "A member held up to five copies of the settings and show while it applied a new version, and kept a spare copy afterwards for good. It now lets go of each copy as soon as it has been read and keeps none spare, so larger shows fit."
+        }
+      ]
+    },
+    {
+      "version": "0.19.12",
+      "stage": "InDev",
+      "date": "2026-11-30",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A page connecting for live updates can no longer restart the node",
+          "detail": "The node waited for a new live-update connection (port 81) to send its request, and the wait meant as 0.4 seconds was 400 seconds. One connection that sent nothing, such as a phone at the edge of the Wi-Fi, stopped the lights until the node restarted itself 20 seconds later. The request is now collected as it arrives without waiting, and a connection that hasn't finished in 0.6 seconds is dropped."
+        },
+        {
+          "type": "fixed",
+          "title": "A page that drops off mid-request no longer freezes the lights",
+          "detail": "When a tablet lost the Wi-Fi halfway through sending a command, the node waited up to 5 seconds for the rest with the lights, cluster and inputs stopped. A request is now only read once it has all arrived, and one that hasn't after 2 seconds is dropped. Firmware uploads and other large requests are still read as they come in."
+        },
+        {
+          "type": "fixed",
+          "title": "One oversize packet no longer stops sACN, Art-Net or OSC",
+          "detail": "A network packet bigger than the node expects on the sACN, Art-Net, OSC or node-list port left that input deaf until the network restarted, with the lights holding their last look. What doesn't fit is now thrown away and the next packet is read as usual."
+        },
+        {
+          "type": "changed",
+          "title": "Wi-Fi scan runs in the background and needs the admin login",
+          "detail": "Scan on the Setup page used to stop the lights for the few seconds it took, and anyone on the network could ask for it over and over without logging in. It now runs in the background, at most once every 30 seconds, and starting one needs the admin login when a password is set."
+        },
+        {
+          "type": "fixed",
+          "title": "A refused or stalled firmware upload is cut off",
+          "detail": "An upload from someone not logged in was still read to the end with the lights stopped, however long it took. It is now cut off at once. An upload bigger than firmware can be, or one that takes more than 4 minutes, is cut off too, and the node keeps its current firmware. A refused upload also no longer disturbs an update the node is downloading itself. The page checks the login before it starts sending."
+        },
+        {
+          "type": "fixed",
+          "title": "The Aputure scan diagnostic is limited to 30 seconds",
+          "detail": "The 'sidus scan' diagnostic took any length of time, and no light is sent anything while it runs: one request could stop a node's output for days. It is now 1 to 30 seconds, and the diagnostics need the admin login, not the API token."
+        }
+      ]
+    },
+    {
+      "version": "0.19.11",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Blackout, the masters and effects act at once",
+          "detail": "The speed slowed everything sent to a light, so Blackout faded out over seconds, the grand master and submasters crawled, and the node's own effects were smeared. Now only the look glides; effects, submasters, the grand master and Blackout go over it at once. A leader sends members the finished values, so they no longer slow them a second time."
+        },
+        {
+          "type": "fixed",
+          "title": "Sleep on its own dims the light to 0",
+          "detail": "Sleep only went once the light was already at 0, so Sleep from Companion on a lit light never happened, and a later dim to 0 put it to sleep by surprise. Sleep now takes the light to 0 at its speed itself, then powers it down; it stays at 0 until a new look, and a new level before it gets there calls the sleep off."
+        },
+        {
+          "type": "fixed",
+          "title": "Battery readings no longer pause the lights",
+          "detail": "Asking a light for its battery takes the radio, and after 5 minutes without a quiet moment it went anyway, freezing a running show for up to a second. It now only asks when the lights have been still for 2 seconds and no bulbs are pairing, and tries once for half a second. A full cluster Hello with 8 battery lights no longer overruns its buffer."
+        }
+      ]
+    },
+    {
+      "version": "0.19.10",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Colours glide at the light's speed too",
+          "detail": "The speed only slowed intensity, so colour changes still jumped. Now the whole light glides: intensity, red, green, blue, white, colour temperature and tint move together, the one that changes most stepping 1% at a time, so red to blue passes through purple. From dark only the intensity comes up, in the new colour; to dark only it goes down."
+        },
+        {
+          "type": "added",
+          "title": "Battery for Aputure lights",
+          "detail": "A battery Aputure light (the MC Pro) shows its charge on its Live card and in the Lights table: a plug when it is on cable power, or the battery and the time it says it has left. The node that sends to it asks about once a minute at a quiet moment, and the rest of a cluster hears it from that node. The light says whether it is on cable power, not whether it is charging."
+        }
+      ]
+    },
+    {
+      "version": "0.19.9",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Sleep goes dark before powering down",
+          "detail": "An Aputure light put to sleep straight from its driver (no speed set) was powered down at its level, so it could come back at that level. It now goes dark first, then powers down."
+        }
+      ]
+    },
+    {
+      "version": "0.19.8",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A dimming speed for every light",
+          "detail": "The bulbs jumped too: the page sends about 10 changes a second, so a quick fader reached them as a few big steps. Every light now has a speed (Lights, Speed %/s): the node follows its fader or fade in 1% steps at that speed, so a quick move glides. Blank takes its type's default, set under the table (Aputure and bulbs, 15 each); check several lights, or a whole type, to set them at once. Effects and Identify's flash aren't slowed."
+        },
+        {
+          "type": "changed",
+          "title": "Sleep waits for 0",
+          "detail": "Sleep now steps the light down at its speed, then powers it down; raising it first cancels the sleep."
+        },
+        {
+          "type": "changed",
+          "title": "Aputure lights: copies wait for the next step",
+          "detail": "Each Aputure state goes out twice in case one is lost. The copy now waits a tenth of a second, so in a fade the next step goes instead and every step reaches the light."
+        }
+      ]
+    },
+    {
+      "version": "0.19.7",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Aputure lights stay on at 0",
+          "detail": "At 0 an Aputure light was powered down, and coming back up from off it jumped and stalled while it woke. Now 0 is dark but still on, so a fader up from 0 is as smooth as anywhere else."
+        },
+        {
+          "type": "added",
+          "title": "Sleep for Aputure lights",
+          "detail": "A Sleep button in the Effect row powers an Aputure light down when you want it: it dims to 0 first, and any level wakes it. In a cluster it reaches whichever node sends to the light. Companion: /api/sleep/2."
+        },
+        {
+          "type": "added",
+          "title": "A dimming speed for Aputure lights",
+          "detail": "An Aputure light takes about 15 messages a second, so a fast fader reached it as a few big jumps. Each one now has a speed (Lights, %/s, 15 by default): the node follows the fader in 1% steps at that speed, so a quick 0 to full glides up. Higher is quicker in bigger steps; 0 sends each level as it's set. Effects aren't stepped."
+        }
+      ]
+    },
+    {
+      "version": "0.19.6",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A new node could miss the others' channel",
+          "detail": "A node looking for the cluster hops channels and says it's there. The others answered at once, unless they had just sent their regular once-a-second hello, which the new node had missed, being on another channel then. So it could hop on without an answer and take a full lap of the channels more to find them. Now every arrival is answered."
+        }
+      ]
+    },
+    {
+      "version": "0.19.5",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Updates from the update feed, in this line",
+          "detail": "0.17.0's pull updates (the node checks the firmware feed and installs a newer version when you press Install, on trial as after an upload) joined to 0.18 and 0.19. An upload waits while a downloaded update installs, and pauses Bluetooth and the inputs while it writes, as in 0.18."
+        }
+      ]
+    },
+    {
+      "version": "0.19.4",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Fire on a cluster member",
+          "detail": "In a cluster, the first Fire (or Go) of an Explosion didn't reach a light another node sends to: that node took the leader's first fire count for an old one and only noted it. A light the leader never fired now counts as heard, so its first fire fires."
+        }
+      ]
+    },
+    {
+      "version": "0.19.3",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Fire Explosion again",
+          "detail": "Aputure's Explosion bursts once and then waits. A Fire button next to the effect's rate fires it again (Companion: /api/fire/2), and a Go of a look or cue that has it fires it every time, the same look twice included. In a cluster the leader's fire reaches whichever node sends to the light."
+        }
+      ]
+    },
+    {
+      "version": "0.19.2",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Strobe and Explosion in the look's colour",
+          "detail": "Aputure's Strobe and Explosion flashed red whatever the look. They now flash its colour, or white for a white look, the way Faulty bulb and Pulsing already did."
+        },
+        {
+          "type": "removed",
+          "title": "Aputure dimming curve",
+          "detail": "The per-light dimming curve made no difference on an MC Pro, alone or with the intensity sent again after it, so the setting is gone. Lights keep their own curve."
+        }
+      ]
+    },
+    {
+      "version": "0.19.1",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Bluetooth stuck when an Aputure light can't be sent to",
+          "detail": "When an Aputure light's message couldn't go out, the node kept trying it and held every Bluetooth light, bulbs included, waiting for it: nothing was sent until it restarted. Now it waits a quarter of a second and lets the bulbs go."
+        },
+        {
+          "type": "added",
+          "title": "Aputure send counts on the status page",
+          "detail": "The status shows what the node sent to Aputure lights, what it couldn't and why (no Sidus keys loaded, or the radio refused it, with its error), so a light that doesn't answer can be told from one that isn't being sent to."
+        }
+      ]
+    },
+    {
+      "version": "0.19.0",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Aputure lights' own effects",
+          "detail": "An Effect row on Live runs the light's 15 built-in effects (Club lights to Fireworks) at a rate, lit at the look's intensity and, where the effect takes one, its white or colour. The light runs it itself, so it stays smooth however busy the radio is. Looks, cues, the cluster and the new 9-channel DMX mode (7 ch plus effect and rate) carry it. Not yet tried on an MC Pro."
+        },
+        {
+          "type": "added",
+          "title": "Native RGB for Aputure lights",
+          "detail": "A light can take colours as its native RGB instead of HSI (hue and saturation), red, green and blue as they are. HSI stays the default; white still goes as CCT."
+        },
+        {
+          "type": "added",
+          "title": "Aputure dimming curve",
+          "detail": "Linear, exponential, logarithmic or S, set on the light itself from its row on Lights. The default leaves the light's own."
+        },
+        {
+          "type": "fixed",
+          "title": "White above 10 000 K on Aputure lights",
+          "detail": "Above 10 000 K the colour temperature went out wrong (the light's extended range takes the tens over 1000). The colour temperature channels stop at 10 000 K, so no look used it yet; the effects can."
+        }
+      ]
+    },
+    {
+      "version": "0.18.8",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "The stuck-loop watchdog restarted healthy nodes",
+          "detail": "Added in 0.18.5, it read the clock and then the loop's last beat; when the loop beat in between, the gap came out as minus 1 ms, read as 49 days, and the node restarted itself with a report saying it had been stuck for 4294967 s (seen once on a node after 34 minutes)."
+        },
+        {
+          "type": "fixed",
+          "title": "A node that can't send any more restarts itself",
+          "detail": "Seen once after 3 hours as leader: the node stayed on the Wi-Fi and its loop kept running, but every send failed for lack of memory, so its page didn't load and it dropped out of the cluster until it was reset. If nothing can be sent for a minute while it's on the Wi-Fi, it now restarts, and its report (and the other nodes' Lately list) says \"network stuck\" with the memory it had then."
+        },
+        {
+          "type": "added",
+          "title": "Memory on the serial log",
+          "detail": "Every 10 minutes the node prints its free memory, the lowest it has been and its biggest free block, so a slow leak shows on the log."
+        }
+      ]
+    },
+    {
+      "version": "0.18.7",
+      "stage": "InDev",
+      "date": "2026-11-29",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "The full crash dump is kept",
+          "detail": "After a crash the node used to read the short summary and erase the dump. It now keeps it until the next crash overwrites it, so every task's call stack can be read over USB (esptool read_flash 0x3F0000 0x10000) when the summary isn't enough, as with a stuck main loop, where the summary only shows the watchdog."
+        }
+      ]
+    },
+    {
+      "version": "0.18.6",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Updates no longer run the node out of memory",
+          "detail": "Found with the 0.18.5 watchdog: during an update the node was busy writing flash, so nothing read its other inputs (sACN, Art-Net, OSC, the other nodes' hellos, the open pages), and what arrived piled up in memory: free memory fell from about 42 KB to under 9 KB, in pieces too small to use, and the node froze. It now closes them for the update (they open again if it fails) and drops the open pages, which reconnect after the restart."
+        },
+        {
+          "type": "fixed",
+          "title": "A busy leader ran out of memory sending a page its live update",
+          "detail": "Each live update was copied once more for every open page before it went out; with memory in small pieces, a 3 KB copy failed and the node crashed (seen on a cluster leader after 10 minutes). Updates now go out straight from the one copy."
+        },
+        {
+          "type": "changed",
+          "title": "Out-of-memory reports name the allocation",
+          "detail": "A crash from running out of memory now says which function asked for the memory, when the chip knows."
+        }
+      ]
+    },
+    {
+      "version": "0.18.5",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A frozen node restarts itself, and says where it was stuck",
+          "detail": "A node could freeze with no trace (seen partway through updates): no crash, no log, off the network until someone pulled the power. A watchdog now checks the main loop every second. If it hasn't run for 20 seconds, the node crashes on purpose: the chip saves a crash dump with every task's call stack, and the node restarts. Setup's Last crash then says it was stuck and for how long."
+        },
+        {
+          "type": "fixed",
+          "title": "No 'update didn't finish' just before a node's restart",
+          "detail": "A hello from a node still installing an update counted as it coming back, so Lately said the update hadn't finished, and then that it restarted onto the new firmware. A node that still says it's updating now isn't reported back until it restarts."
+        }
+      ]
+    },
+    {
+      "version": "0.18.4",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "An updating node no longer takes the lead",
+          "detail": "A node ignores the cluster while it receives new firmware, so by the end the others looked gone to it, and in the second before its restart it took the lead and started sending the lights. It now leaves the cluster alone until it restarts. If the update fails, it drops what came in meanwhile and carries on."
+        },
+        {
+          "type": "changed",
+          "title": "Memory in the update log",
+          "detail": "Each update progress line in the log also shows free memory and the biggest block. Memory runs low for a moment at the end of an update (about 34 KB free, biggest block 7 KB) and comes back after the restart. Tracked for the audit."
+        }
+      ]
+    },
+    {
+      "version": "0.18.3",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Quieter radios during an update",
+          "detail": "While new firmware is written to flash, the node stops Bluetooth (bulbs and Sidus lights) and ignores cluster frames, and goes back to normal if the update fails. Two nodes froze partway through an update; this takes load off the chip while it writes. The log shows how far an update got (every 128 KB), and whether it was interrupted."
+        },
+        {
+          "type": "changed",
+          "title": "The cluster knows a node is updating",
+          "detail": "A node that starts an update tells the others first, so Lately says it's installing new firmware and then that it's back on it (or that the update didn't finish and it kept its old firmware), instead of 'out of reach'."
+        },
+        {
+          "type": "fixed",
+          "title": "Gone, but still on the Wi-Fi? Checked properly",
+          "detail": "A member that dropped off the cluster link was said to be 'still on the Wi-Fi' if its last Wi-Fi hello was recent, even when it had just frozen. The node now waits 15 seconds and says so only if it heard that member on the Wi-Fi after it went quiet."
+        }
+      ]
+    },
+    {
+      "version": "0.18.2",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Locate a node",
+          "detail": "Setup > Nodes has a Locate button on every node: its blue LED stays on solid for 2 minutes (every other pattern blinks), so you can find which board it is. Tap Stop locating, or the Locating chip on its own page, to end it sooner. Also POST /api/locate (on, s)."
+        }
+      ]
+    },
+    {
+      "version": "0.18.1",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A quick restart shows as a restart",
+          "detail": "A member that restarted in under 6 seconds (after an update, or a short power blip) never looked gone, so Lately said it was out of reach and hadn't restarted. Its uptime going back now counts as a restart, with the reason. Wi-Fi changes in a member's first 30 seconds (it joins its Wi-Fi a few seconds after it starts) no longer show as events."
+        }
+      ]
+    },
+    {
+      "version": "0.18.0",
+      "stage": "InDev",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Adopt a new node without its access point",
+          "detail": "A node with no settings yet calls out over ESP-NOW. Any running node lists it under Setup > Nodes > New nodes nearby with a six-digit check code; tap Adopt and it gets the Wi-Fi network and password, and the cluster and its key, over a link encrypted with a key agreed for that node alone. It restarts onto the network and joins the cluster. It finds the running node's channel by itself."
+        },
+        {
+          "type": "added",
+          "title": "The cluster's own access point",
+          "detail": "A cluster member that can't find its Wi-Fi opens the access point AetherNode <cluster>, the same on every member, on the cluster's channel, with a password from the cluster's key (shown in the Cluster panel). With no router at all, a phone stays on the show whichever node it's near."
+        },
+        {
+          "type": "added",
+          "title": "Network panel and what happened to each node",
+          "detail": "The first chip in the top bar opens every link: this node's Wi-Fi and signal, its access point, the cluster link, and each member's network, signal, memory and last restart. Lately says what happened and the likely cause: a member still on the Wi-Fi but not reaching the cluster link, gone on both (power, crash or range), back after a restart (and why) or back without one (out of reach), a lost Wi-Fi, a crash. Members send their health over the cluster link, so it works offline. Older members just don't show it."
+        }
+      ]
+    },
+    {
       "version": "0.17.0",
       "stage": "InDev",
       "date": "2026-11-28",

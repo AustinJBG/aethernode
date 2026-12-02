@@ -40,7 +40,7 @@ session).
 | `autopair on/off` | Pair each new bulb the moment it's heard |
 | `sniff on/off` | Log every FastCon advertisement heard (raw hex) |
 | `seq [n]`, `seq lock`, `seq unlock` | Show or set the sequence number, or freeze it so every packet uses it |
-| `tune` | Show tunables. Radio: `dur`, `gap`, `imin`, `imax`, `repeat`, `minint`, `tx`, `advlen esphome/strict`. Pairing: `wake` (ms, 0 = off), `pairms`, `pairint`, `gonems`, `group` |
+| `tune` | Show tunables. Radio: `dur`, `gap`, `imin`, `imax`, `repeat`, `minint`, `tx`, `advlen esphome/strict`. Pairing: `wake` (ms, 0 = off), `pairms`, `pairint`, `gonems`, `group`. Idle: `keep` (ms, 0-60000, 0 = off; how often a settled bulb gets its value again when nothing else is sent, 12000 by default from 0.24.0) |
 | `status`, `stats reset`, `verbose on/off`, `lights 1,2,3`, `key <8 hex>`, `help` | |
 
 Every throughput test prints one `RESULT,...` CSV line: lights, values offered/sent, transmissions

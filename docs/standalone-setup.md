@@ -34,10 +34,10 @@ GitHub release, install Python and esptool (`py -m pip install "esptool>=4.7,<5"
 (Windows: Device Manager > Ports), then:
 
 ```powershell
-.\flash.ps1 .\aethernode-0.17.0-esp32dev.bin COM5
+.\flash.ps1 .\aethernode-<version>-esp32dev.bin COM5
 ```
 
-or `python flash.py aethernode-0.17.0-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
+or `python flash.py aethernode-<version>-esp32dev.bin COM5` (Linux: `/dev/ttyUSB0`). `-Erase`
 (`--erase`) wipes the whole flash first, looks and cues included. Both refuse the `-ota` file.
 
 **Over Wi-Fi:** easiest is **Setup > System > Updates > Check for updates**, then **Install**:
@@ -46,15 +46,23 @@ choose the `-ota.bin` file and tap **Update** (or **Update all nodes**, section 
 terminal or script:
 
 ```powershell
-curl.exe -F firmware=@aethernode-0.17.0-esp32dev-ota.bin http://<node-ip>/api/update
+curl.exe -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update
 ```
 
-Add `-u admin:<password>` once the node has an admin password. A file built for the other board
-is the wrong one: pick the file for the node's board.
+The node must have an admin password for this (section 5): with none set, firmware is only taken
+over the node's own access point (`http://192.168.4.1/api/update`, no `-u`). The file has to be
+sent as a form (`-F`, as above): the node refuses anything else at that address, and refuses an
+upload from someone not logged in before reading it, so curl may report the refusal or a reset
+connection.
+
+The node needs an admin password for this: with none set it only takes firmware over its own
+access point (`http://192.168.4.1/api/update`, no `-u`). A file built for the other board is the
+wrong one: pick the file for the node's board.
 
 **Mesh key.** Release images carry no mesh key. Aputure lights don't need one; for BR Mesh bulbs,
 restore a backup from a node that has the key, or type `newkey` on the USB console (115200 baud)
-to make one.
+to make one. The key is saved on the board at once. On a node that already has lights paired,
+`key` and `newkey` ask for the word `confirm`, because the bulbs stop answering to the old key.
 
 ## 1. First power-up
 
@@ -62,23 +70,73 @@ A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight aw
 
 1. Power the node from any USB supply.
 2. On your phone, join the Wi-Fi network named **aethernode-xxxx** (the last four characters are
-   from the board's MAC address). Password: **aethernode**.
+   from the board's MAC address). Each board makes its own 8-character password the first time it
+   starts: it's printed on the USB console at every start ("Access point password: ...", and in the
+   web installer's log), and Setup > Security > **Show** displays it later. Write it on the node's
+   label. (A node set up before 0.19.15, or after a BOOT-button network reset, uses the old shared
+   password **aethernode** until you change it; the page says so.)
 3. The setup page should open by itself. If it doesn't, browse to **http://192.168.4.1**.
+
+**Already have a node running?** Skip the access point: power the new node up near it, and on the
+running node's page open **Setup > Nodes > New nodes nearby**. The new node shows up within a few
+seconds with a six-digit code; its own page (or its setup access point) shows the same code. Check
+they match and tap **Adopt**. The running node sends it the Wi-Fi network and password, and the
+cluster and its key if it's in one, over an encrypted radio link (ESP-NOW, the key agreed fresh for
+that one node). The new node restarts onto the network and, in a cluster, joins it. Only a node
+nobody has set up yet can be adopted: one that has a network, a cluster, an admin password, or
+looks and cues of its own doesn't listen for adoption (add it from the Nodes list instead).
+Adopting is done from a node that has an admin password, or over that node's own access point.
 
 ## 2. Join the production network (optional)
 
 On the setup page, under **Network**: tap **Scan**, pick the network, type its password and tap
-**Save and restart**. The node restarts and joins it; browse to **http://aethernode-xxxx.local**
-(or the node's IP from your router) to get back to the page.
+**Save and restart**. From the node's own access point it joins the network without restarting:
+a green bar at the top says when it has joined and where the node now is (its
+**aethernode-xxxx.local** name and its address). A few seconds later the node closes its access
+point, your phone goes back to its usual Wi-Fi, and the page opens the node there by itself, at its
+**.local** name, or at its address on phones that can't open .local names (some Android phones).
+Open the page in your phone's browser rather than the sign-in window that pops up when you join
+the access point: that window closes with the access point. If the network can't be joined in
+25 seconds (a wrong password, out of range) nothing is saved: the page says why and the node stays
+on its access point.
+
+Saving other network settings with it (a new name, a fixed address, **Always start the access
+point**), or saving from anywhere but the node's own access point, restarts the node instead;
+browse to **http://aethernode-xxxx.local** (or the node's IP from your router) to get back to the
+page.
 
 If the network isn't there at power-up, the node keeps trying for 30 seconds and then starts its
-own access point again, so you can always reach it. It looks for the Wi-Fi again every minute.
+own access point again, so you can always reach it. On the access point it looks for the Wi-Fi
+again every 30 seconds (every 2 minutes while a phone is connected to it), and drops the access
+point when it joins.
 
-Set an **admin password** under **Security** before the node goes on a shared network. Without
-one, anyone on the network can change its settings.
+If the Wi-Fi goes away while the node is on it (a router restarting, say), the node waits 3
+minutes before opening its access point. Meanwhile it looks for the network every 5 seconds on the
+channel it was on, and joins as soon as it's there, so it's back within seconds of the network
+returning. Looking on that one channel keeps the radio on the cluster's link, so a cluster carries
+on running the whole time. (Every sixth look is on every channel, in case the network came back
+on another one; the cluster link misses a second or two then.)
 
-The WT32-ETH01 build joins a wired network on its own (DHCP): plug in Ethernet and find it at
-http://aethernode-xxxx.local.
+**A fixed address.** On a network with no DHCP, give the node its address under **Setup >
+Network**: the address, the subnet mask and the gateway (the DNS server is optional), then **Save
+and restart**. It applies to the cable on a WT32-ETH01 and to the Wi-Fi on other boards; leave all
+four blank to go back to automatic. If the node can't be reached afterwards, the address was
+wrong for that network: hold **BOOT** for 10 seconds to clear the network settings, or on a wired
+node switch it off and on, after which its own access point stays up for 3 minutes (also when the
+node has a Wi-Fi network set). Pulling the cable brings the access point back too.
+
+Set an **admin password** under **Security** now, while you're on the node's access point, before
+it goes on a shared network. Without one, anyone on the network can change its settings, and the
+first password can only be set over the node's own access point (section 5).
+It needs at least 8 characters. Five wrong tries from one device hold that device off for 30
+seconds. The node speaks plain HTTP: the password and the API token cross the network as readable
+text, so keep the nodes on a network only your crew uses.
+
+The WT32-ETH01 build joins a wired network on its own (DHCP, or the fixed address above): plug in
+Ethernet and find it at http://aethernode-xxxx.local. Once the cable has an address the node's own
+access point switches off; it comes back if the cable goes. A wired node that also has a Wi-Fi
+network set uses the Wi-Fi as a second way in: if that network isn't there it looks for it for
+8 seconds every 2 minutes, and keeps the radio on the cluster's channel the rest of the time.
 
 ## 3. Pair lights
 
@@ -89,7 +147,9 @@ http://aethernode-xxxx.local.
 3. New bulbs obey straight away (no power-cycle was needed on the first one).
 4. Press BOOT again to stop, or let it time out.
 5. On the setup page, tap **Flash** next to each light to find it, then tap its name to say where
-   it is.
+   it is. A bulb listed as **may not have paired** was still advertising when the node finished
+   with it: Flash it to check. A bulb that goes quiet and is heard again while pairing mode is on
+   is paired again.
 
 A bulb that was paired somewhere else needs a factory reset first (usually a power-cycle
 sequence: see the bulb's manual).
@@ -98,8 +158,10 @@ sequence: see the bulb's manual).
 
 1. Reset the light's Bluetooth in its own menu, or remove it from the Sidus app. It must be
    waiting to pair.
-2. Keep it within a few metres of the node and tap **Lights > + Aputure light**. The node finds
-   it, pairs it to its own network (not the Sidus app's) and sets it up, in up to about 30 seconds.
+2. Keep it within a few metres of the node, closer than any other light waiting to pair (if two
+   are about as strong the node won't guess, and says so: reset only the one to add, or hold it
+   closer), and tap **Lights > + Aputure light**. The node finds it, pairs it to its own network
+   (not the Sidus app's) and sets it up, in up to about 30 seconds.
    The bulbs pause meanwhile.
 3. It's added as the next light, with 5 channels like a bulb. White goes out in CCT mode: the
    White fader is its level (equal red, green and blue count as white too). A colour goes out in
@@ -112,9 +174,59 @@ no tint. Looks, cues and fades keep them. From a console, pick **7 ch** in the l
 intensity, red, green, blue, white, colour temperature (1-255 = 2000-10000 K, 0 = the light's
 own) and green/magenta (128 = none). Companion: `/api/fixture/2?w=255&kelvin=3200&gm=-2`.
 
-**Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The
-Aputure keys are kept in the node's settings and backups: restore a backup onto a spare node and
-it runs the same lights.
+**The light's own effects.** Live has an **Effect** row for Aputure lights: the light's 15
+built-in effects (Club lights, Paparazzi, Lightning, TV, Candle, Fire, Strobe, Explosion, Faulty
+bulb, Pulsing, Welding, Cop car, Colour chase, Party lights, Fireworks) and a rate (far left is
+the effect's own default). The light runs the effect itself, so it stays smooth however busy the
+radio is. Intensity sets its level; Paparazzi, Lightning, Faulty bulb and Pulsing take the white's
+colour temperature, and Faulty bulb, Pulsing, Strobe and Explosion the look's colour (white for a
+white look). **None** stops it and the light goes back to the look. Looks and cues keep the
+effect; in a fade it starts (or stops) at the start. **Explosion** bursts once and then waits:
+**Fire** next to the rate fires it again, and so does a Go of a look or cue that has it.
+From a console, pick **9 ch**: the 7 channels, then the effect (0-9 none, then 16 values each:
+10-25 Club lights, 26-41 Paparazzi, ... 234-249 Fireworks) and its rate. Companion:
+`/api/fixture/2?dim=255&fx=5&fxRate=128` (fx 0 = none), and `/api/fire/2` to fire Explosion again.
+
+**0 and Sleep.** At 0 an Aputure light stays on, dark: coming back from off it would jump, so
+it's never powered down by a fader. **Sleep** in the Effect row powers it down: it dims to 0
+at its speed first, and stays there until a new look; a new level before it gets there calls the
+sleep off, and one after wakes it. Companion: `/api/sleep/2`.
+
+Next to the K box, one setting per light:
+
+- **HSI / RGB**: how colours go to the light. HSI (hue and saturation, the default) or the
+  light's native RGB, which sends red, green and blue as they are. White always goes as CCT.
+
+**Speed** (every light, Aputure or bulb): the **Speed %/s** column on the Lights tab is the
+fastest a light moves, in steps of 1%: intensity and colour together, the channel that moves most
+stepping 1% at a time. A fader or fade faster than that is followed at
+this speed, so a quick 0 to full glides up instead of jumping in a few big steps (the page sends
+about 10 changes a second; an Aputure light takes about 15 messages a second; the bulbs share about
+16 a second between them). Blank uses its type's default, set under the table (15 for both: 0 to
+full in about 7 seconds); higher is quicker in bigger steps; 0 sends each level as it's set. Check
+several lights (or **Bulbs** / **Aputure** to check a type) and **Set checked** to give them one
+speed. It limits cue fades too: a fade quicker than the speed takes as long as the speed needs.
+From dark only the intensity comes up, in the new colour; to dark only it goes down. Effects,
+Identify's flash, Blackout and the masters aren't slowed: they act on the glided look at once.
+
+**Battery.** A battery Aputure light (the MC Pro) shows its charge on its Live card and in the
+Lights table: the plug when it's on cable power, the battery and the time it says it has left when
+it isn't. The node that sends to the light asks it about once a minute, only when the lights are still
+(nothing sent for 2 seconds, no bulbs pairing: asking takes the radio for half a second), and the
+others in a cluster get it from that node. During a show that never rests the reading can get old;
+after 5 minutes it's no longer shown. The light
+doesn't say whether it's charging, only that it's on cable power.
+
+**Remove** resets the light's Bluetooth, so it can pair again here or in the Sidus app. The light
+shows **Resetting...** and leaves the list once it answers. One that doesn't (switched off, out of
+range) shows **No answer** and **Remove anyway**, which drops it from the list as it is: reset it in
+its own menu before pairing it again. The Aputure keys are kept in the node's settings and
+backups: restore a backup onto a spare node and it runs the same lights. (An Aputure light ignores a sender whose message count goes backwards, so
+the spare gives itself a new sender address when it starts, and so does a node that joins a
+cluster. The cluster keeps a list of every address used, so none is used twice. You don't set
+anything; the address is on the status page, under `aputure`. The one case the node can't see for
+itself: a spare that was restored, or a node that joined, on firmware before 0.19.18 and was
+updated afterwards. Type `aputure newaddr` on its USB console once.)
 
 ## 4. Run a show from the node (no console)
 
@@ -152,7 +264,8 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   group to see its number), so a Companion button can set a whole group.
 - **Submasters:** each group gets a fader under the lights. It scales the group's intensity after
   everything else (console, cues, parks), like a console's submaster; a light in two groups gets
-  both. They start at full and aren't saved: a restart puts them back to full.
+  both. They start at full and aren't saved: a power cut puts them back to full (a crash or a
+  restart keeps them, see below).
 - **Effects:** pick an effect (**Breathe**, **Chase**, **Rainbow**, **Flicker** or **Strobe**), the
   lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
   size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
@@ -176,10 +289,14 @@ one phone shows on every other page at once. If that port is blocked, pages poll
 - **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
   recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear all. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
-  its clock over the internet (NTP), so the schedule needs Wi-Fi or Ethernet with internet
-  access; set the time zone under **Setup > Network > Clock** (a list of common ones, or any POSIX TZ
-  string). The panel shows the node's time, or that the clock isn't set yet. Events are saved
-  with the looks and cues, and in backups.
+  its clock over the internet (NTP); set the time zone under **Setup > Network > Clock** (a list of
+  common ones, or any POSIX TZ string). With no internet, the panel says the clock isn't set and
+  offers **Use this device's time**: it sets the node's clock from the phone or laptop the page is
+  on, until the next restart. In a cluster the time zone is the cluster's, and a member with no
+  clock takes it from one that has it, so the schedule runs at the same times whichever node
+  leads. An event the node missed by up to 90 minutes (a restart, the clocks going forward in
+  spring) runs as soon as it can, once; when the clocks go back in autumn the repeated hour runs
+  nothing again (0.25.0). Events are saved with the looks and cues, and in backups.
 - **Find lights** (Lights tab): flashes each light in turn and asks for its name, so you can walk
   the rig and label everything. Cancel stops.
 
@@ -222,15 +339,19 @@ Looks and cues are stored on the board and survive a restart.
 
 ## 5. Firmware, backup and reset (Setup tab)
 
-- **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it. If the new
-  firmware doesn't run properly for a minute, three boots in a row, the node goes back to the
-  previous firmware by itself. Lights hold their look while it restarts.
+- **Firmware:** choose a `firmware.bin` and tap **Update**. The node restarts into it on trial:
+  the new firmware is kept once it has run for a minute and is on the network (or has its own
+  access point open). If it restarts three times without getting there (a crash, or five minutes
+  off the network each time), the node goes back to the previous firmware by itself. Lights hold
+  their look while it restarts.
 - **Updates:** **Check for updates** asks the update feed for the newest firmware and shows its
-  version and notes; **Install** downloads it straight to the node (no file to upload), checks its
-  size and sha256 against the feed and restarts into it, on the same trial as an upload. Tick
-  **Check once a day** and the node looks by itself and shows "v… is out" at the top of the page;
-  it never installs on its own. The feed address (**Update feed**, an `https://` address; empty =
-  never look) is shared by a cluster. The node needs internet access for this.
+  version and notes; **Install** has your phone or computer download it, check its size and
+  sha256 against the feed and send it to the node, which restarts into it on the same trial as an
+  upload. So the device you're using needs internet access, not the node. Tick **Look for updates
+  when this page opens** and the page looks each time you open it (and every 6 hours while it
+  stays open) and shows "v… is out" at the top; it never installs on its own. The feed address
+  (**Update feed**, an `https://` address; empty = never look) is shared by a cluster. Before
+  0.26.0 the node downloaded updates itself and looked at night.
 - **Backup:** type a backup password (6+ characters) and tap **Download backup**. The file holds
   the settings, lights, looks and cues; the mesh key and passwords inside are encrypted with that
   password. Keep a backup of every node, and the password.
@@ -238,15 +359,62 @@ Looks and cues are stored on the board and survive a restart.
   the node and restarts it: a spare node takes over without re-pairing any bulb.
 - **Factory reset** erases everything, mesh key included, after you type RESET. Bulbs paired to
   that key would need resetting and pairing again, so download a backup first.
-- A **watchdog** restarts the node by itself if it ever freezes for 10 seconds.
+- A **watchdog** restarts the node by itself if its main loop stops for 20 seconds. The status
+  then shows why it restarted ("Stuck").
+- **After a crash, a watchdog or a restart** (not a power cut, a factory reset or a restored
+  backup), a node on its own carries on with the show it had: each light's look, where every cue
+  list was (a fade goes on from where it was), the grand master, blackout, submasters, effects,
+  parks and the lights put to sleep. The power-up look is for a power cut. A cluster has its own
+  way: the next leader carries on (0.25.0).
+- **If the node can't read what it stored.** The status on the Setup tab shows a red **Storage** line. Settings
+  that this firmware can't read (after going back to older firmware, say) are kept, not replaced:
+  the node runs on defaults with its own access point until you install the firmware that wrote
+  them, restore a backup, or save new settings (the unreadable ones are then kept aside). A show
+  that can't be read is treated the same way: it stays where it is and the node starts with an
+  empty show, until you install the firmware that wrote it or start a new show (record a look,
+  restore a backup). In a cluster the node takes the cluster's show instead of sending its empty
+  one out. Either way the unreadable show is then moved aside as `/show.bad`. The same line
+  says so if settings or the show can't be saved (storage full or failing): the node tries again
+  after 30 seconds, then every 5 minutes.
+- **Names** of looks, cues, cue lists and schedule events hold up to 32 bytes: a longer one is cut
+  short (accented letters and symbols take 2 to 4 bytes each).
 
-Updates, backups, restores and factory reset need the admin password once one is set (the API
-token isn't enough).
+**Who can do what.** The **API token** runs the show: lights, looks, cues, masters, effects and
+Locate. That includes recording a look, updating or deleting one and choosing the power-up look,
+so the token can change the stored looks. Everything else needs the **admin password** once one
+is set: settings, replacing the whole show file,
+pairing, the light tests, restart, and above all firmware, backup and restore, factory reset, the
+cluster and the token itself. In a cluster the admin password and the token are the cluster's:
+set either on one member and every member has it, and a node that joins takes them. Remove the
+password on one member and it's removed on all; a member that simply never had one doesn't take
+the others' away (and if a node that has a password joins a cluster that never had one, the
+cluster takes that node's).
+
+**A node with no admin password** (every new node) runs the show and can be set up from anywhere on
+the network, but firmware, backup, restore, factory reset, cluster changes and the token are
+locked unless you're connected to the node's own access point. So are the settings that would
+hand the node to someone else: the admin password itself, the access-point password and the
+update feed. The page shows **No admin password** until you set one. Set it while you're on the
+node's access point during first setup, before the node goes on a network other people use. If it
+is already on the Wi-Fi with no password, hold **BOOT** for 3 seconds to start its access point,
+join that, and set the password under **Setup > Security**. A node that joins a cluster or is
+adopted takes the cluster's password and needs none of this.
+
+A change sent from another node's page (Update all, Add to cluster, Locate) is only taken when it
+was sent the way those pages send it, which a form on someone else's page can't do. Because of
+that, a node's page from before 0.19.23 can't send firmware to a node on 0.19.23 or later: update
+from the newer node's page.
+
+Requests that control or change the node are refused from a web page on another site, whatever
+the login (a page you happen to have open can't drive the node through your browser). Companion,
+scripts and the node's own pages are unaffected. Reading is not covered by this: the status, the
+settings without their secrets, the show and the live status on port 81 can be read by anything
+on the network, password or not.
 
 **More than one node.** Setup > **Nodes** lists every AetherNode on the network with its address,
 firmware, Wi-Fi signal (above -60 dBm is good, below -72 weak), uptime and lights; **Open** goes to
-its page. To update them all, choose the firmware file and tap **Update all nodes**: they go one
-at a time, each restarting and passing its 1-minute health check before the next, with the node
+its page, and **Locate** turns its blue LED on solid for 2 minutes so you can find it. To update them all, choose the firmware file and tap **Update all nodes**: they go one
+at a time, each restarting and passing its health check (a minute, on the network) before the next, with the node
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
 In a cluster, the leader's **Setup > System > Updates** offers **Install on every member** once a
@@ -267,20 +435,85 @@ to its old network by itself.
 2. In its Nodes list, tap **Add to cluster** next to each other node. That node's own lights and
    show are replaced by the cluster's (it asks first, and for that node's admin password if it has
    one).
-3. The Cluster panel lists the members, the leader and whether they're all in step. The leader is
-   the node with the lowest priority number; with equal numbers, the one up longest (so a node that
-   restarts doesn't take over again), then the lowest ID. **Leave cluster** keeps the node's current
-   lights and show but stops sharing.
+3. The Cluster panel lists the members, the leader and whether they're all in step. The node
+   that leads keeps the lead for as long as it's running: one that joins or restarts follows it.
+   When the leader goes away, the member with the lowest priority number takes over (with equal
+   numbers, one that has been running goes before one that has just started, then the lowest ID),
+   about 6 seconds later. A leader that crashes and comes straight back follows whoever took
+   over, so the look and the cue positions carry on. A member that loses the others for a while
+   (out of range, say) leads itself meanwhile so its lights keep running, and follows the
+   cluster's leader again when it hears it. A member whose priority number is lower than
+   the leader's takes the lead from it. **Leave cluster** keeps the node's current lights and show
+   but stops sharing.
+
+**What the top of the page tells you.** These show on every tab, on every member's page:
+
+- **Saved on all 3 nodes** appears for a few seconds after you save something (a look, a cue list,
+  a setting) once every member holds it. While it's on its way you see **Sending to the other
+  nodes**. The settings and the show travel over the cluster link (ESP-NOW), not the Wi-Fi.
+- **aethernode-xxxx out of step** stays up for as long as a member doesn't hold the newest
+  settings and show. Tap it, or the network chip beside it, for the list: each member, whether
+  it's in step, its own network link and when it was last heard, plus how control from this page
+  travels (it runs here on the leader; from a member it goes to the leader over the cluster link).
+- **Firmware differs** means a member runs another firmware version than this node. A fix only
+  helps once every node has it, and nodes on different versions may not share everything: tap it
+  to go to **Setup > System** and update them all.
+- **v0.x is out** means a newer firmware has been published. It needs **Check once a day** ticked
+  under **Setup > System > Updates** (off by default, shared by the cluster); the leader checks
+  and every member's page shows it.
+- A red bar, **Connection to the node lost**, with the page greyed out, means the node has stopped
+  answering this page (power, Wi-Fi, a restart): what's on screen may be out of date. The page
+  keeps retrying and comes back by itself.
+
+**Several people editing.** Each page keeps a copy of the show and loads it again when it changes
+anywhere (another page, Companion, another member). A save made from an out-of-date copy is
+refused, not applied: the page loads the newest show and asks you to make the change again. If
+you have unsaved cue or schedule changes and someone else changes the cue lists meanwhile, the
+**Unsaved** mark says so and **Save** asks whether to load theirs or save yours over it. Recording
+a look from a member's page never replaces a look recorded elsewhere in the same moment: it takes
+the next free number.
 
 The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
 cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
 (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
-cluster's channel.
+cluster's channel. If the network changes channel, the members on it move with it and remember the
+new one; a wired member, which has no Wi-Fi of its own to follow, notices that it hears nobody
+(after 10 seconds), listens on each channel in turn and moves its link to where the others are,
+within about half a minute.
+
+**With no router at all.** A cluster member that can't find its Wi-Fi network opens the cluster's
+own access point, **AetherNode <cluster name>**, on the cluster's channel, and every member opens
+the same one, so a phone stays connected whichever node it's near. Its password is the same on
+every member: the Cluster panel (**Setup > Nodes**) shows it (**Show its password**), and so does
+the USB console at every start. It's made from the cluster's key until you **choose your own**
+there (8-63 characters; it needs the admin password): write it on the nodes' labels, because
+without it you can only get onto a node with the USB console or by clearing its network settings
+(hold **BOOT** for 10 seconds, which also takes it out of the cluster). The cluster link carries on over ESP-NOW either way, so the show keeps running. When
+the Wi-Fi comes back, each member joins it again.
+
+**The network panel.** The first chip in the top bar shows how this node is connected (Wi-Fi,
+Ethernet, own access point) and, in a cluster, how many nodes are on the link. It turns red when a
+node had a problem in the last 10 minutes. Tap it for every link: this node's Wi-Fi and signal,
+its access point and who's on it, the cluster link, and each member's network, signal, memory and
+last restart. **Lately** lists what happened and the likely cause:
+
+- a member that went quiet: still on the Wi-Fi (its radio isn't reaching this node), offline on
+  both (lost power, crashed or out of range), or it had no Wi-Fi already;
+- a member that came back: whether it restarted, and why (power on, power dip, crash, stuck, or
+  network stuck: on the Wi-Fi or the cable but unable to send for a minute), or didn't restart and was just out
+  of reach;
+- a member or this node losing or joining the Wi-Fi, and a crash (the report is on that node's
+  page).
+
+Members send their health in the cluster link's hello, so it works with no Wi-Fi.
 
 **The leader runs the show.** It works out every light's level (looks, cues, the programmer,
 effects, masters and any console) and tells the other members, so the whole cluster shows one look.
 Each light is sent by one node: the leader, or the node picked under **Lights > Sent by** (pick one
-near the light). If that node goes, the leader sends to the light instead.
+near the light). A light paired on a node in a cluster is sent by that node from the start: it was in
+reach. If that node goes quiet for 3 s, the leader sends to the light instead, and it goes on doing so
+when the node comes back until that node has settled in again (a few seconds), so the light is never
+left without a sender.
 
 On any member, the page, Companion and OSC control the whole show. What you do there goes to the
 leader over the cluster's own link, not the Wi-Fi network, and is sent again until the leader
@@ -288,11 +521,21 @@ confirms it, so it keeps working with no router at all. The header shows **Leade
 and **Show on <name>** on the others. sACN or Art-Net that reaches a member is passed on to the
 leader too.
 
-If the leader goes (power, range), the next one carries on from the look it had a moment before,
-with the cue lists where they were. The schedule runs on the leader only. Every member must run the
-same firmware version: 0.15.0 doesn't talk to older nodes over the cluster link.
+If the leader goes (power, range), the next one carries on from the look it had a moment before:
+a fade carries on with the time it had left, a cue waiting for its delay or a follow comes on time,
+and the effects, submasters and parked lights are as they were. (Before 0.23.0 the look stopped
+mid-fade, effects stopped and every submaster went to full.) The programmer is not carried over:
+its lights hold their level. The schedule runs on the leader only.
+
+Every member must run the same firmware version. A node that hears a member on firmware with
+another cluster format shows **Needs the same firmware**; the one with the newer firmware neither
+leads nor sends to its lights until the others are updated, so two halves of a cluster never drive
+the lights at once. Update every node (Setup, System, Update all).
 
 ## 6. Companion
+
+Every route, its parameters, who may call it, the OSC addresses and the limits (64 looks, 100
+cues, 8 cue lists, 32 schedule events, 3 live pages) are in [`api.md`](api.md). The common ones:
 
 Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 
@@ -306,7 +549,7 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Master to 80% | `.../api/master?value=0.8` |
 | Group 1 submaster to half | `.../api/group/1/master?value=0.5` |
 | Chase on group 2 | `.../api/effect?type=chase&target=g2&period=2&size=0.5&spread=1` (types: `breathe`, `chase`, `rainbow`, `flicker`, `strobe`) |
-| Stop effects | `.../api/effect/all/stop` (or the id the start returned) |
+| Stop effects | `.../api/effect/all/stop` (or the id the start returned; a cluster member returns none, so read it from the status) |
 | Blackout on / off | `.../api/blackout?on=1`, `...?on=0` |
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
 | Clear the programmer | `.../api/programmer/clear?fade=1` (`&lights=1,2,g3` for some) |
@@ -315,7 +558,9 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
 Each look's number is shown under its name in the Looks tab. Once an admin
-password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**.
+password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**,
+or better, where the sender lets you set headers, send `Authorization: Bearer <token>` instead (a
+token in a URL ends up in logs).
 
 ### OSC
 
@@ -337,7 +582,7 @@ port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can 
 | `/light/<target>/rgb <r> <g> <b> [fade s]` | set the colour |
 
 `<target>` is the same as in the URLs: `4`, `1,2,5`, `g2` or `all`. A level is a float 0-1 or an
-integer 0-255. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
+integer 0-255: the integer 1 is 1 out of 255, not full, so send floats when in doubt. An `/aether` prefix (`/aether/cue/go`) also works. OSC has no password, so on a
 network you don't trust, turn it off.
 
 ## 7. Onyx
@@ -353,8 +598,8 @@ network you don't trust, turn it off.
 | Do this | What happens |
 | --- | --- |
 | Press | Pairing mode on or off |
-| Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now |
-| Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. Lights and the mesh key are kept |
+| Hold 3 s, then let go (LED stays on after 3 s) | Start the node's own access point now. It stays up until the node is restarted; the node stays on the Wi-Fi too, or goes on looking for it |
+| Hold 10 s (LED flickers fast) | Reset the network settings and passwords, then restart. The node leaves its cluster and makes a new API token (update Companion). Lights and the mesh key are kept |
 
 Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loader instead.
 
@@ -369,9 +614,15 @@ Don't hold BOOT while plugging the node in: that starts the ESP32's firmware loa
 | Steady blink, twice a second | Pairing mode |
 | Fast flicker | Sending pairing packets to a bulb |
 | Quick flash | A command went out to a light |
+| On solid, no flicker | **Locate**: someone tapped Locate for this node |
+
+To find a node, tap **Locate** next to it in **Setup > Nodes** (any node's page works). Its blue LED
+stays on solid for 2 minutes; tap **Stop locating**, or the **Locating** chip in the top bar of its
+own page, to end it sooner. The WT32-ETH01 has no status LED, so Locate does nothing there.
 
 ## USB console
 
 Still there for testing (115200 baud). New commands: `net` (mode and IP), `config` (settings,
 secrets left out), `wifi <name> <password>` (join a network; no spaces in the name),
-`pairmode on/off`, `go <scene>`, `cue go`, `cue back` and `release` (Clear all).
+`pairmode on/off`, `go <scene>`, `cue go`, `cue back`, `release` (Clear all) and
+`aputure newaddr` (moves the node to a new Aputure sender address, to test that the lights follow).

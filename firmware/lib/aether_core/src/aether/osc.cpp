@@ -94,15 +94,16 @@ std::vector<std::string> split(const std::string &addr) {
   return p;
 }
 
+// A number from an argument; never NaN or infinite (A-131: a NaN level or fade reached lround)
 bool number(const OscArg &a, float &out) {
-  if (a.type == 'f') return out = a.f, true;
+  if (a.type == 'f') return out = a.f, std::isfinite(out);
   if (a.type == 'i') return out = static_cast<float>(a.i), true;
   if (a.type == 'T') return out = 1, true;
   if (a.type == 'F') return out = 0, true;
   if (a.type == 's' && !a.s.empty()) {
     char *e = nullptr;
     out = std::strtof(a.s.c_str(), &e);
-    return e && !*e;
+    return e && !*e && std::isfinite(out);
   }
   return false;
 }
@@ -164,7 +165,7 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
   if (head == "cue") {
     if (p.size() == 2 && p[1] == "go") {
       if (m.args.empty()) return a.kind = K::CueGo, true;
-      if (!number(m.args[0], x) || x < 1) return err = "/cue/go takes a cue number", false;
+      if (!number(m.args[0], x) || x < 1 || x > 99999) return err = "/cue/go takes a cue number", false;
       a.kind = K::CueGoTo, a.n = static_cast<int>(x);
       return true;
     }
@@ -173,21 +174,24 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
     return err = "cue: /cue/go, /cue/back or /cue/<n>/go", false;
   }
   if (head == "look" || head == "scene") {
-    if (p.size() == 3 && p[2] == "go" && posInt(p[1], a.n)) {
+    // (A-131: the number was cut to 16 bits by the caller: /look/65537/go ran look 1)
+    if (p.size() == 3 && p[2] == "go" && posInt(p[1], a.n) && a.n <= 65535) {
       a.kind = K::LookGo;
       if (!fadeArg(m, 0, a.fadeMs)) return err = "fade must be 0-600 s", false;
       return true;
     }
-    return err = "look: /look/<n>/go [fade]", false;
+    return err = "look: /look/<1-65535>/go [fade]", false;
   }
   if (head == "master" && p.size() == 1) {
     if (m.args.empty() || !level(m.args[0], a.level)) return err = "/master takes a level", false;
     return a.kind = K::Master, true;
   }
   if (head == "group") {
-    if (p.size() == 3 && p[2] == "master" && posInt(p[1], a.n) && !m.args.empty() && level(m.args[0], a.level))
+    // (A-131: /group/257/master dimmed group 1)
+    if (p.size() == 3 && p[2] == "master" && posInt(p[1], a.n) && a.n <= 255 && !m.args.empty() &&
+        level(m.args[0], a.level))
       return a.kind = K::GroupMaster, true;
-    return err = "group: /group/<n>/master <level>", false;
+    return err = "group: /group/<1-255>/master <level>", false;
   }
   if (head == "blackout" && p.size() == 1) {
     a.kind = K::Blackout;

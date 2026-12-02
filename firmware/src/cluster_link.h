@@ -6,7 +6,9 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
+#include "aether/adopt.h"
 #include "aether/cluster.h"
 #include "aether/config.h"
 #include "aether/hal.h"
@@ -17,13 +19,22 @@ namespace aether {
 namespace cluster_link {
 
 struct Hooks {
+  // This node's own settings changed here (the cluster channel it found or followed): save them
+  std::function<void()> saveSettings;
   NodeConfig *cfg;
   Show *show;
   const Clock *clock;
   LogSink *log;
-  // Another member's settings and show were applied over ours: rebuild, save. `inputs` = the
-  // network inputs changed (universe, sACN, Art-Net, OSC), so the listeners must restart.
-  std::function<void(bool inputs)> applied;
+  // Another member's settings and/or show were applied over ours: rebuild, save what changed (only
+  // that half: O-06). `inputs` = the network inputs changed (universe, sACN, Art-Net, OSC), so the
+  // listeners must restart.
+  std::function<void(bool settings, bool show, bool inputs)> applied;
+  // The settings and the show are on the flash as they are in memory (nothing waiting to be
+  // saved). The cluster version is only stored once they are: see g_versionDue.
+  std::function<bool()> dataSaved;
+  // Moves whenever the settings or the show change or are saved: our data is only written out to
+  // compare when it has (and once a minute), O-03
+  std::function<uint32_t()> changes;
   // Our Sidus address moved (another member had it): rebuild, save
   std::function<void()> sidusMoved;
   // Release 2: the show runs on the leader
@@ -34,6 +45,29 @@ struct Hooks {
   std::function<int(const std::string &cmd)> control;
   // The last leader's master and blackout, taken over when this node becomes the leader
   std::function<void(uint8_t master, bool blackout)> setMaster;
+  // ---- adopting new nodes over ESP-NOW (aether/adopt.h) ----
+  // On a network (Wi-Fi joined, or Ethernet up)
+  std::function<bool()> onNetwork;
+  // Phones or laptops on this node's own access point (it doesn't hop channels while there are)
+  std::function<int()> apClients;
+  // This new node was adopted: check the credentials and take them (store, then restart). False
+  // to refuse. Runs inside loop(): don't restart from it.
+  std::function<bool(const adopt::Creds &c)> adopted;
+  std::string board, firmware;  // for the beacon
+  // ---- node health ----
+  // This node's, sent in each Hello. batteries: with its battery lights' readings (only the link
+  // is needed once a second for the events)
+  std::function<cluster::Health(bool batteries)> health;
+  // Seconds since this node heard that node's Wi-Fi heartbeat (by its name), -1 = not heard
+  std::function<int(const std::string &name)> wifiAgeS;
+};
+
+// Something that happened to a node (this one or another member): what, and the likely cause
+struct Event {
+  uint32_t atMs = 0;
+  int64_t at = 0;  // wall clock (s), 0 = the clock wasn't set
+  uint8_t level = 0;  // 0 info, 1 warning, 2 problem
+  std::string text;
 };
 
 void begin(const Hooks &h);
@@ -43,6 +77,9 @@ void reconfigure();
 void created();
 // Joined a cluster: take the others' settings and show (ours are replaced on the first sync)
 void joined();
+// A change was just made here: look for it at the next pass, not up to 2 s from now (the sooner
+// it is out, the smaller the chance someone saves over it from another node)
+void checkNow();
 void loop();
 
 const cluster::Core &core();
@@ -54,13 +91,17 @@ uint64_t selfId();
 // ---- release 2: the leader runs the show ----
 // Another node leads: control here (the page, Companion, OSC) goes to it, over the link
 bool forwardControl();
-// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. False if it's
-// too long for a frame (cluster::kMaxControl) or there's no leader to send it to.
-bool sendControl(const std::string &cmd);
+// A command for the leader: "/api/...?query\n<body>", or "\x01" and an OSC packet. Returns its
+// sequence number; 0 if it's too long for a frame (cluster::kMaxControl) or there's no leader to
+// send it to. What the leader answered shows in core().controlResults().
+uint16_t sendControl(const std::string &cmd);
 // "leader", "member", "starting" (listening before it may lead) or "" (not in a cluster)
 const char *role();
 // The node that sends to this light now (0 = not in a cluster)
 uint64_t ownerOf(uint8_t lightId);
+// This node gives way to a member on older firmware with another frame format (it neither leads
+// nor sends to lights): see cluster::Core::yielding
+bool yielding();
 // Member: what the leader's show is doing, for this node's page. False when this node leads,
 // isn't in a cluster, or hasn't heard the leader yet.
 bool liveValue(uint8_t lightId, FixtureValues &out);
@@ -68,6 +109,27 @@ bool liveState(cluster::ShowState &out);
 // Member: the leader's look for a light (before the masters), what the page edits from
 bool liveLook(uint8_t lightId, FixtureValues &out);
 uint32_t leaderIp();  // 0 when this node leads, or the leader isn't on a network
+
+// An update started (true) or failed (false): tells the cluster at once, ignores its frames meanwhile
+void updating(bool on);
+// True from the start of an update until it fails or the node restarts into the new firmware.
+// The node takes no part in the cluster meanwhile (no frames in or out, nothing sent to lights).
+bool isUpdating();
+
+// The last few events, oldest first
+const std::vector<Event> &events();
+// Events so far (it moves with each one)
+uint32_t eventCount();
+// Frames from the radio dropped because loop() hadn't taken the ones before (O-15)
+uint32_t framesDropped();
+
+// ---- adopting new nodes ----
+// This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted
+const adopt::NewNode &newNode();
+// This node is on a network or in a cluster: the new nodes it hears, and adopting one
+const adopt::Scout &scout();
+// Sends a new node we hear this node's Wi-Fi (if it's on Wi-Fi) and cluster (if it's in one)
+bool adoptNode(uint64_t id, std::string &err);
 
 }  // namespace cluster_link
 }  // namespace aether

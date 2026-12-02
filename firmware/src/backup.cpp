@@ -1,146 +1,69 @@
 #include "backup.h"
 
-#include <ArduinoJson.h>
 #include <esp_random.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 
 #include <cstring>
-#include <vector>
 
-#include "aether/version.h"
+#include "aether/backup_file.h"
 
 namespace aether {
 
 namespace {
 
-constexpr unsigned kRounds = 10000;
-const char *const kSecretKeys[] = {"wifiPass", "apPass", "adminPass", "apiToken", "meshKey"};
-
-std::string toHex(const uint8_t *b, size_t n) {
-  static const char *h = "0123456789abcdef";
-  std::string s;
-  s.reserve(n * 2);
-  for (size_t i = 0; i < n; i++) s += h[b[i] >> 4], s += h[b[i] & 15];
-  return s;
-}
-
-bool fromHex(const char *s, std::vector<uint8_t> &out) {
-  if (!s) return false;
-  const size_t n = strlen(s);
-  if (n % 2) return false;
-  out.clear();
-  auto v = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-  for (size_t i = 0; i < n; i += 2) {
-    const int a = v(s[i]), b = v(s[i + 1]);
-    if (a < 0 || b < 0) return false;
-    out.push_back(static_cast<uint8_t>(a << 4 | b));
+// AES-256-GCM, its key from PBKDF2-HMAC-SHA256 (the rules and the file: aether/backup_file.h)
+class MbedCipher : public backup::Cipher {
+ public:
+  void random(uint8_t *out, size_t n) override { esp_fill_random(out, n); }
+  bool seal(const std::string &password, const uint8_t salt[16], const uint8_t iv[12], const uint8_t *in, size_t n,
+            uint8_t *out, uint8_t tag[16]) override {
+    uint8_t key[32];
+    if (!deriveKey(password, salt, key)) return false;
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    const bool ok = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
+                    mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, n, iv, 12, nullptr, 0, in, out, 16, tag) == 0;
+    mbedtls_gcm_free(&gcm);
+    memset(key, 0, sizeof(key));
+    return ok;
   }
-  return true;
-}
+  bool open(const std::string &password, const uint8_t salt[16], const uint8_t iv[12], const uint8_t *in, size_t n,
+            const uint8_t tag[16], uint8_t *out) override {
+    uint8_t key[32];
+    if (!deriveKey(password, salt, key)) return false;
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    const bool ok = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
+                    mbedtls_gcm_auth_decrypt(&gcm, n, iv, 12, nullptr, 0, tag, 16, in, out) == 0;
+    mbedtls_gcm_free(&gcm);
+    memset(key, 0, sizeof(key));
+    return ok;
+  }
 
-bool deriveKey(const std::string &password, const uint8_t salt[16], uint8_t key[32]) {
-  mbedtls_md_context_t md;
-  mbedtls_md_init(&md);
-  bool ok = mbedtls_md_setup(&md, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1) == 0 &&
-            mbedtls_pkcs5_pbkdf2_hmac(&md, reinterpret_cast<const unsigned char *>(password.data()), password.size(), salt,
-                                      16, kRounds, 32, key) == 0;
-  mbedtls_md_free(&md);
-  return ok;
-}
+ private:
+  static bool deriveKey(const std::string &password, const uint8_t salt[16], uint8_t key[32]) {
+    mbedtls_md_context_t md;
+    mbedtls_md_init(&md);
+    const bool ok = mbedtls_md_setup(&md, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1) == 0 &&
+                    mbedtls_pkcs5_pbkdf2_hmac(&md, reinterpret_cast<const unsigned char *>(password.data()), password.size(),
+                                              salt, 16, backup::kRounds, 32, key) == 0;
+    mbedtls_md_free(&md);
+    return ok;
+  }
+};
+
+MbedCipher g_cipher;
 
 }  // namespace
 
 std::string makeBackup(const NodeConfig &cfg, const Show &show, const std::string &password) {
-  JsonDocument all;
-  deserializeJson(all, configToJson(cfg, true));
-  JsonDocument secrets;
-  for (const char *k : kSecretKeys)
-    if (!all[k].isNull()) {
-      secrets[k] = all[k];
-      all.remove(k);
-    }
-  std::string plain;
-  serializeJson(secrets, plain);
-
-  uint8_t salt[16], iv[12], key[32], tag[16];
-  esp_fill_random(salt, sizeof(salt));
-  esp_fill_random(iv, sizeof(iv));
-  if (!deriveKey(password, salt, key)) return "";
-  std::vector<uint8_t> enc(plain.size());
-  mbedtls_gcm_context gcm;
-  mbedtls_gcm_init(&gcm);
-  const bool ok = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
-                  mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plain.size(), iv, sizeof(iv), nullptr, 0,
-                                            reinterpret_cast<const unsigned char *>(plain.data()), enc.data(), 16, tag) == 0;
-  mbedtls_gcm_free(&gcm);
-  memset(key, 0, sizeof(key));
-  if (!ok) return "";
-
-  JsonDocument d;
-  d["aethernode"] = "backup";
-  d["format"] = 1;
-  d["firmware"] = AETHER_FW_LABEL;
-  d["name"] = cfg.name;
-  d["config"] = all;
-  JsonDocument sh;
-  deserializeJson(sh, showToJson(show));
-  d["show"] = sh;
-  JsonObject s = d["secrets"].to<JsonObject>();
-  s["salt"] = toHex(salt, sizeof(salt));
-  s["iv"] = toHex(iv, sizeof(iv));
-  s["tag"] = toHex(tag, sizeof(tag));
-  s["data"] = toHex(enc.data(), enc.size());
-  std::string out;
-  serializeJson(d, out);
-  return out;
+  return backup::make(cfg, show, password, g_cipher);
 }
 
 bool readBackup(const std::string &json, const std::string &password, NodeConfig &cfg, Show &show, std::string &err) {
-  JsonDocument d;
-  if (deserializeJson(d, json) != DeserializationError::Ok || d["aethernode"] != "backup") return err = "that file isn't an AetherNode backup", false;
-  if ((d["format"] | 0) != 1) return err = "this backup is from a newer AetherNode: update this node first", false;
-
-  // Secrets
-  std::vector<uint8_t> salt, iv, tag, data;
-  JsonObjectConst s = d["secrets"];
-  if (!fromHex(s["salt"], salt) || salt.size() != 16 || !fromHex(s["iv"], iv) || iv.size() != 12 || !fromHex(s["tag"], tag) ||
-      tag.size() != 16 || !fromHex(s["data"], data))
-    return err = "the backup is damaged", false;
-  uint8_t key[32];
-  if (!deriveKey(password, salt.data(), key)) return err = "couldn't decrypt the backup", false;
-  std::vector<uint8_t> plain(data.size() + 1, 0);
-  mbedtls_gcm_context gcm;
-  mbedtls_gcm_init(&gcm);
-  const bool ok = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0 &&
-                  mbedtls_gcm_auth_decrypt(&gcm, data.size(), iv.data(), iv.size(), nullptr, 0, tag.data(), tag.size(),
-                                           data.data(), plain.data()) == 0;
-  mbedtls_gcm_free(&gcm);
-  memset(key, 0, sizeof(key));
-  if (!ok) return err = "wrong backup password", false;
-  JsonDocument sec;
-  if (deserializeJson(sec, reinterpret_cast<const char *>(plain.data())) != DeserializationError::Ok) return err = "the backup is damaged", false;
-
-  // Settings: the backup's, secrets put back, over defaults (nothing of this node's is kept)
-  JsonDocument c;
-  c.set(d["config"]);
-  for (JsonPairConst kv : sec.as<JsonObjectConst>()) c[kv.key()] = kv.value();
-  std::string cjson;
-  serializeJson(c, cjson);
-  NodeConfig next;
-  if (!applyConfigJson(cjson, next, err)) return err = "settings in the backup: " + err, false;
-  // The JSON can't express "no admin password" over a default, so carry it explicitly
-  next.adminPass = sec["adminPass"] | "";
-
-  std::string sjson;
-  serializeJson(d["show"], sjson);
-  Show nshow;
-  if (!showFromJson(sjson, nshow, err)) return err = "scenes and cues in the backup: " + err, false;
-
-  cfg = next;
-  show = nshow;
-  return true;
+  return backup::read(json, password, cfg, show, err, g_cipher);
 }
 
 }  // namespace aether

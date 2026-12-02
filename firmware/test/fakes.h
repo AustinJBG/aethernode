@@ -7,6 +7,40 @@
 
 #include "aether/hal.h"
 
+#include <deque>
+#include <utility>
+
+// Datagrams waiting to be read, and what was sent
+struct FakeUdp : aether::UdpSocket {
+  struct Gram {
+    std::vector<uint8_t> data;
+    uint8_t ip[4];
+  };
+  std::deque<Gram> in;
+  std::vector<std::pair<std::vector<uint8_t>, uint16_t>> sent;
+  int reads = 0;
+  void push(const std::vector<uint8_t> &d, uint8_t lastOctet = 5) {
+    Gram g;
+    g.data = d;
+    g.ip[0] = 10, g.ip[1] = 0, g.ip[2] = 0, g.ip[3] = lastOctet;
+    in.push_back(g);
+  }
+  int recv(uint8_t *buf, size_t size, uint8_t fromIp[4]) override {
+    reads++;
+    if (in.empty()) return 0;
+    const Gram g = in.front();
+    in.pop_front();
+    const size_t n = g.data.size() < size ? g.data.size() : size;  // (a longer one is cut, as the chip does)
+    memcpy(buf, g.data.data(), n);
+    memcpy(fromIp, g.ip, 4);
+    return static_cast<int>(n);
+  }
+  bool send(const uint8_t *, uint16_t port, const uint8_t *data, size_t n) override {
+    sent.push_back({std::vector<uint8_t>(data, data + n), port});
+    return true;
+  }
+};
+
 struct FakeClock : aether::Clock {
   uint32_t ms = 1000;
   uint32_t millis() const override { return ms; }
@@ -23,11 +57,15 @@ struct FakeAdvertiser : aether::Advertiser {
   std::vector<Packet> started;
   int stops = 0;
   bool failNext = false;
+  uint32_t failUntil = 0;  // every start before this time is refused (needs clock)
+  int attempts = 0;        // start() calls, refused ones too
   bool on = false;
   int tx = -1;
 
   bool begin() override { return true; }
   bool start(const uint8_t *d, size_t n, const aether::AdvParams &p) override {
+    attempts++;
+    if (clock && clock->ms < failUntil) return false;
     if (failNext) {
       failNext = false;
       return false;
@@ -56,8 +94,10 @@ struct CaptureSink : aether::LogSink {
 
 struct FakeScanner : aether::Scanner {
   bool on = false;
+  bool refuse = false;  // start() fails, as a radio that won't listen
   std::deque<aether::ScanResult> pending;
   bool start() override {
+    if (refuse) return on = false, false;
     on = true;
     return true;
   }

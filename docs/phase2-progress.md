@@ -48,6 +48,6 @@ Decisions to check with AG:
   while running starts the access point instead.
 - The 10 s hold resets only network settings and passwords, keeping the mesh key and lights, so a
   reset never means re-pairing the rig.
-- Default access-point password `aethernode` until it's changed on the setup page.
+- Each board makes its own access-point password at first boot (0.19.15; before that it was `aethernode` on every node).
 - The node sends nothing to a light until a source has controlled it, so a restart with no
   console doesn't switch the rig off. SPEC's power-up scene replaces this later.

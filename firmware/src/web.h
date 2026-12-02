@@ -21,7 +21,8 @@
 //   POST /api/list/{id}/go, /back, /cue/{n}/go   cue list id (/api/cue/... is list 1, or ?list=)
 // OSC on UDP (default 8000): see aether/osc.h
 // Show:      GET|POST /api/show, POST /api/scene/record {"name","fade","id"},
-//            POST /api/scene/{id}/delete, POST /api/powerup?scene=3 (0 = none)
+//            POST /api/scene/{id}/delete, POST /api/scene/{id}/set {"name","fade"},
+//            POST /api/powerup?scene=3 (0 = none)
 // Aputure:  POST /api/aputure/pair (then watch status "aputure"), POST /api/aputure/remove?id=
 //            (resets the light so it can pair again, and removes it). GET|POST /api/sidus: diagnostics.
 // Cluster:  POST /api/cluster/create {name}, GET /api/cluster/invite (admin, this page only),
@@ -29,12 +30,13 @@
 //            Status "cluster": members, leader, version, synced. See cluster_link.h.
 //            POST /api/wifi/try {ssid,pass}: move to another Wi-Fi, back to the old one by itself
 //            if it isn't joined in 90 s (the page sends it to every member). Status "wifiTrial".
-// Updates:  POST /api/update (upload a .bin); GET /api/ota, POST /api/ota/check, /api/ota/install
-//            (pull one from the feed, see ota_pull.h).
+// Updates:  POST /api/update (upload a .bin). The page reads the update feed and uploads the
+//            board's file itself (web/ota.js): the node downloads nothing.
 // Nodes:    GET /api/nodes: this node and the others on the network (see aether/peers.h). It and
 //            /api/status, /api/update answer other nodes' pages too (CORS, private addresses only).
-// With an admin password set, every POST needs it (basic auth, user "admin") or the API token
-// (?token=... or "Authorization: Bearer ...").
+// With an admin password set, every POST needs it (basic auth, user "admin"). The API token
+// (?token=... or "Authorization: Bearer ...") is enough for the routes that run the show, and
+// only those. Every route, with who may call it: docs/api.md.
 #pragma once
 
 #include <functional>
@@ -44,6 +46,7 @@
 #include "aether/config.h"
 #include "aether/node_core.h"
 #include "aether/pairing.h"
+#include "aether/sidus.h"
 #include "aether/peers.h"
 #include "aether/playback.h"
 #include "net.h"
@@ -57,19 +60,31 @@ struct WebContext {
   SettingsStore *store;
   NodeCore *node;
   BrMeshDriver *drv;
+  const bool *bluetoothUp = nullptr;  // false: Bluetooth hasn't started (yet), so no light gets anything
+  const SidusDriver *sidus;  // the Aputure lights' sender, for its counts
   Pairing *pairing;
   Net *net;
   Playback *playback;
   Show *show;
   ShowStore *showStore;
   const uint32_t *configVersion;  // bumped on every settings change, so open pages reload them
-  std::function<void(bool)> setPairingMode;
+  // The show's revision on this node: it changes with every change to the show (from a page,
+  // Companion or the cluster), so open pages reload it, and a page's whole-show save is only
+  // taken on top of the revision it loaded. It starts at a random number, so one from before a
+  // restart doesn't match.
+  uint32_t *showVersion;
+  std::function<const char *(bool)> setPairingMode;  // why it couldn't start, or nullptr
   std::function<bool()> pairingMode;
   std::function<uint32_t()> pairingSecondsLeft;
   std::function<void()> configChanged;  // settings edited: rebuild the patch, mark for saving
   std::function<std::string()> startAputurePairing;  // "" once started, else what's wrong
   const peers::Table *peers;              // the other nodes heard
   std::function<peers::Info()> selfInfo;  // this node, as its heartbeat says
+  // Locate: the blue status LED on solid for this long (0 = stop), and the seconds left
+  std::function<void(uint32_t ms)> locate;
+  std::function<uint32_t()> locateSecondsLeft;
+  // An update started (true: quiet the radios, tell the cluster) or failed (false: back to normal)
+  std::function<void(bool)> updating;
 };
 
 class Web {

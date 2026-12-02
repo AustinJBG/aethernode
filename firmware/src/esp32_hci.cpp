@@ -8,17 +8,14 @@
 
 #include <cstring>
 
+#include "aether/hci_parse.h"
+
 namespace aether {
 namespace hci {
 
 namespace {
 
 constexpr uint8_t kH4Command = 0x01;
-constexpr uint8_t kH4Event = 0x04;
-constexpr uint8_t kEvtCommandComplete = 0x0E;
-constexpr uint8_t kEvtCommandStatus = 0x0F;
-constexpr uint8_t kEvtLeMeta = 0x3E;
-constexpr uint8_t kLeAdvReport = 0x02;
 
 SemaphoreHandle_t g_lock = nullptr;  // one command at a time
 SemaphoreHandle_t g_done = nullptr;  // given when the awaited command completes
@@ -28,48 +25,22 @@ volatile ReportFn g_report = nullptr;
 volatile ReportFn g_report2 = nullptr;
 bool g_begun = false;
 
-void parseReports(const uint8_t *p, size_t n) {
-  // num_reports, then per report: event type, address type, address[6], data length, data, RSSI
-  if (n < 1) return;
-  uint8_t count = p[0];
-  size_t i = 1;
-  while (count-- && i + 9 <= n) {
-    const uint8_t *addr = p + i + 2;
-    const uint8_t len = p[i + 8];
-    if (i + 9 + len + 1 > n) return;
-    const uint8_t *data = p + i + 9;
-    const int8_t rssi = static_cast<int8_t>(p[i + 9 + len]);
-    const ReportFn fn = g_report;
-    if (fn) fn(addr, rssi, data, len);
-    const ReportFn fn2 = g_report2;
-    if (fn2) fn2(addr, rssi, data, len);
-    i += 9 + len + 1;
-  }
-}
-
-// Controller to host (runs on the controller's task)
+// Controller to host (runs on the controller's task). The parsing is aether/hci_parse (tested).
 int onRecv(uint8_t *data, uint16_t len) {
-  if (len < 3 || data[0] != kH4Event) return 0;
-  const uint8_t evt = data[1];
-  const uint8_t plen = data[2];
-  const uint8_t *p = data + 3;
-  if (plen + 3u > len) return 0;
-  if (evt == kEvtCommandComplete && plen >= 4) {
-    const uint16_t op = p[1] | (p[2] << 8);
-    if (op == g_waitFor) {
-      g_status = p[3];
+  const hci_parse::Parsed e = hci_parse::event(data, len);
+  if (e.kind == hci_parse::Event::CommandComplete || e.kind == hci_parse::Event::CommandStatus) {
+    if (e.opcode == g_waitFor) {
+      g_status = e.status;
       g_waitFor = 0;
       xSemaphoreGive(g_done);
     }
-  } else if (evt == kEvtCommandStatus && plen >= 4) {
-    const uint16_t op = p[2] | (p[3] << 8);
-    if (op == g_waitFor) {
-      g_status = p[0];
-      g_waitFor = 0;
-      xSemaphoreGive(g_done);
-    }
-  } else if (evt == kEvtLeMeta && plen >= 1 && p[0] == kLeAdvReport) {
-    parseReports(p + 1, plen - 1);
+  } else if (e.kind == hci_parse::Event::AdvReports) {
+    hci_parse::reports(e.reports, e.reportsLen, [](const uint8_t *addr, int8_t rssi, const uint8_t *d, uint8_t n) {
+      const ReportFn fn = g_report;
+      if (fn) fn(addr, rssi, d, n);
+      const ReportFn fn2 = g_report2;
+      if (fn2) fn2(addr, rssi, d, n);
+    });
   }
   return 0;
 }

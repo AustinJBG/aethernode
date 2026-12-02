@@ -1,6 +1,9 @@
 #include "wifi_trial.h"
 
+#include <Arduino.h>
 #include <Preferences.h>
+
+#include "aether/net_policy.h"
 
 namespace aether {
 namespace wifi_trial {
@@ -10,6 +13,7 @@ const char *kNs = "wifitry";
 State g_state = State::None;
 std::string g_ssid;
 bool g_trying = false;
+uint32_t g_resultAt = 0;  // when this boot's result came (millis)
 }  // namespace
 
 bool start(NodeConfig &cfg, const std::string &ssid, const std::string &pass, std::string &err) {
@@ -33,11 +37,15 @@ bool start(NodeConfig &cfg, const std::string &ssid, const std::string &pass, st
 
 void onBoot() {
   Preferences p;
-  if (!p.begin(kNs, true)) return;
+  if (!p.begin(kNs, false)) return;
   g_trying = p.getBool("on", false);
   g_ssid = p.getString("ssid", "").c_str();
-  const uint8_t res = p.getUChar("res", 0);
+  uint8_t store = 0;
+  const uint8_t was = p.getUChar("res", 0);
+  const uint8_t res = net_policy::trialResultAtBoot(g_trying, was, store);
+  if (store != was) p.putUChar("res", store);
   p.end();
+  g_resultAt = millis();
   g_state = g_trying ? State::Trying : res == 1 ? State::Joined : res == 2 ? State::Reverted : State::None;
 }
 
@@ -47,6 +55,7 @@ int loop(NodeConfig &cfg, bool joined, uint32_t nowMs) {
   if (joined) {
     g_trying = false;
     g_state = State::Joined;
+    g_resultAt = nowMs;
     if (p.begin(kNs, false)) {
       p.putBool("on", false);
       p.remove("oldPass");
@@ -68,7 +77,21 @@ int loop(NodeConfig &cfg, bool joined, uint32_t nowMs) {
   return -1;
 }
 
-State state() { return g_state; }
+State state() {
+  if ((g_state == State::Joined || g_state == State::Reverted) && millis() - g_resultAt > kShowMs) return State::None;
+  return g_state;
+}
+
+void forget() {
+  Preferences p;
+  if (p.begin(kNs, false)) {
+    p.clear();
+    p.end();
+  }
+  g_trying = false;
+  g_state = State::None;
+  g_ssid.clear();
+}
 const std::string &ssid() { return g_ssid; }
 
 }  // namespace wifi_trial

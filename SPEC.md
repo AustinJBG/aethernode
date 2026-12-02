@@ -2,6 +2,93 @@
 
 Nov 27, 2026 · AG
 
+## Status: what was built
+
+*Checked against firmware 0.19.27 InDev, 1 December 2026.*
+
+This is the plan the project started from, kept for its reasoning. It was written before most of
+the firmware existed, and the build went another way in places. **Don't plan a rig from this
+file.** How a node behaves is in `docs/standalone-setup.md`; how to script one is in `docs/api.md`.
+Where they disagree with this file, they are right. Below this section the text is as first
+written, apart from a few lines marked *(not built)* or *(built differently)*.
+
+**Not built**
+
+- **The controller app** (the whole "Controller app spec" section, and phases 6 to 8). `app/` is
+  empty. The show logic runs on the node instead: looks, up to 8 cue lists, a schedule and effects.
+  Whatever this plan gives the app (finding nodes, patching across nodes, relaying sACN) is absent
+  unless listed as built on the node.
+- **USB as a way to control lights**: the ENTTEC framing, "USB mode", "USB is always on", a laptop
+  on USB running a cluster. The USB port is a text console at 115200 baud and the port used to
+  flash the board.
+- **Relay between nodes.** Cluster frames go one hop, so every member has to hear the leader
+  directly.
+- **One owner per light, enforced.** Nothing stops two standalone nodes, or two clusters, from
+  driving the same bulb. A node only checks its own list for duplicates and overlapping addresses.
+- **A sequence counter owned by the leader, and every member sending every command.** One node
+  sends to each light: the leader, unless the light's "Sent by" names another node.
+- **A list of allowed OSC senders.** OSC has no password and no sender check.
+- **Settings for** HTP on the dimmer, the source timeout (fixed at 2.5 s), the crossfade between
+  sources (fixed at 1 s), the Art-Net priority (fixed at 100), what to do when the signal is lost
+  (the lights hold), a dimmer curve and minimum level per fixture, and the fixed colour of the
+  1-channel personality (always white). Some of the logic is in the core with no setting that
+  reaches it.
+- A gamma curve, emitter declarations and a strobe channel, Onyx fixture profiles, the relay
+  driver for power-cycling a branch, and the fallback address when DHCP fails.
+- Temperature in the status, and rates per second (totals are shown).
+- From "Development practices": `docs/hardware-test.md`, clang-format, Prettier and ESLint, Vitest
+  and Playwright, a runnable simulator, an API version number, and migration of older settings
+  (older settings load because missing fields keep their defaults).
+
+**Built differently**
+
+- **Two drivers**, not one: BR Mesh bulbs and Aputure (Sidus Mesh) lights, with 7 and 9-channel
+  personalities for Aputure.
+- **BOOT button:** a press turns pairing mode on or off, a 3-second hold starts the access point,
+  a 10-second hold resets the network settings and passwords (not a factory reset: that is on the
+  page). Holding it at power-up starts the ESP32's loader. The WT32-ETH01 has no button and no LED.
+- **Node names** are `aethernode-` and the last four hex digits of the board's address.
+- **Cluster:** the leader alone merges the inputs and runs the show, and the members pass sACN,
+  Art-Net, page, HTTP and OSC control to it. The link runs on the channel the Wi-Fi is on and
+  follows it; there is no channel to set. When a member dies the leader takes over sending to its
+  lights. A cluster has a name, a key and a priority per node; the universe is each node's own.
+- **sACN multicast** is joined only on Ethernet with the option on. Unicast always works.
+- **The page** has the tabs Live, Looks, Cues, Lights and Setup (Nodes, Network, Output, Security,
+  System). Live is a programmer (select lights, then set them with shared faders), not a fader per
+  fixture. The live connection is a WebSocket on port 81, for up to 3 pages; more pages poll.
+- **Pairing:** the node listens for new bulbs only while pairing mode is on (5 minutes). A mesh
+  key is made with `newkey` on the USB console or comes from a backup; the page has no control
+  for it.
+- **Status and settings (with the secrets left out) can always be read without a login.** It is
+  not an option.
+- **Refresh:** a value is sent again 0.12 s and 1 s after its last send. After that, when nothing
+  else is being sent, each settled light gets its value again in turn: a bulb every 12 s, an
+  Aputure light every 15 s, never an Aputure effect (0.24.0; before, nothing was refreshed on a
+  timer).
+- **Watchdog:** a software check of the main loop, 20 seconds, not a hardware watchdog. A node
+  that is on the Wi-Fi or the cable but can't send for a minute also restarts. A node on its own
+  carries on with its show after a crash, a watchdog or a software restart (0.25.0; before, the
+  power-up look replaced it).
+- **Update rollback:** new firmware runs on trial, and three starts without one healthy minute
+  (up a minute and on the network or its access point; five minutes without counts as a failed
+  start) go back to the old one. An interrupted upload leaves the running firmware in place.
+- **Identify** flashes for 5 seconds unless told longer.
+- **Tunables:** only the send time is a stored setting. The gap and the per-light interval are set
+  from the USB console and last until a restart.
+- **Access-point fallback:** the time is in the settings (`apFallbackS`) but the page has no field
+  for it, and a node that had been on the Wi-Fi waits 3 minutes.
+- **Power-up look:** kept with the show, and used only if one is chosen.
+- **Process:** release notes are written in `changelog.json` and `CHANGELOG.md` is generated. CI
+  runs on pushes to main and on pull requests. The page is tested by a Node script against a
+  stand-in node, not in a browser. The operator guide is `docs/standalone-setup.md`, which is long.
+
+**Built, and not in this plan:** the Aputure driver and its lights' built-in effects, effects run
+by the node, several cue lists, the schedule, Show mode, adopting new nodes over the cluster link,
+the cluster's shared access point, the update feed with one-click updates, and encrypted backups.
+
+**Built but not yet proven on hardware:** the WT32-ETH01 (Ethernet) board's behaviours. The code
+is there and compiles in CI.
+
 ## Overview
 
 **AetherNode — sACN/Art-Net lighting node for wireless and wired fixtures.** Ethernet in, through the air out.
@@ -45,8 +132,8 @@ Build and test on the WROOM-32 boards already on hand. For the permanent install
 - **Power:** USB 5 V on the DevKit; the WT32-ETH01 takes 5 V or 3.3 V from a small supply inside the box.
 - **Enclosure:** Plastic IP65 box (metal blocks Bluetooth), cable gland for power and Ethernet, mounted high and out of direct sun.
 - **Placement:** Central to the lights. Add a second node if one can't reach the far group (about 100 ft away).
-- **Front-panel basics:** the board's BOOT button forces access-point mode when held at power-up, and does a factory reset when held for 10 s. The on-board LED shows network and data state.
-- **Labelling:** each node is labelled with its name (`aethernode-1`…) and its default access-point password.
+- **Front-panel basics:** *(built differently)* the board's BOOT button turns pairing mode on or off with a press, starts the access point when held 3 s, and resets the network settings and passwords when held 10 s. The on-board LED shows network and data state.
+- **Labelling:** each node is labelled with its name (`aethernode-1`…) and its own access-point password (each board makes one at first boot).
 - **Spare:** keep one flashed, configured spare per event. A backup config restores it in a minute.
 - **Power quality:** use a known-good 5 V supply. Brownout detection is on, so a sagging supply restarts the node into its power-up look instead of leaving it in a strange state.
 
@@ -91,7 +178,7 @@ In a cluster, input that reaches any member travels the cluster link with its or
 
 **Config and status**
 
-- Settings stored on the board (NVS): network (Wi-Fi or Ethernet, static IP), universe, start address, mesh key, fixture list (light ID → DMX address), loss behaviour, power-up look.
+- Settings stored on the board (NVS; a file on the flash filesystem since 0.21.0): network (Wi-Fi or Ethernet, static IP), universe, start address, mesh key, fixture list (light ID → DMX address), loss behaviour, power-up look.
 - Built-in web app for control, patch, settings and status (see Node control below).
 - OTA firmware updates over the network; USB only for the first flash.
 
@@ -119,7 +206,7 @@ The node runs on the production network when there is one, and on a single cable
 
 **Addressing and discovery**
 
-- DHCP with a reservation by default, static IP optional. If Ethernet gets no DHCP answer, fall back to a configured static address so a direct laptop cable still works.
+- DHCP with a reservation by default, static IP optional (address, mask, gateway and DNS on Setup > Network). Not built yet: falling back to a configured address when Ethernet gets no DHCP answer; today a fixed address is used always or not at all.
 - mDNS name per node (`aethernode-1.local`), so you never have to hunt for an IP.
 - Answers Art-Net ArtPoll with its name, IP and universe, so Onyx and other consoles list it.
 - Prints mode and IP over USB at boot. The on-board LED shows the state: no network, network up, receiving data.
@@ -140,7 +227,7 @@ The node runs on the production network when there is one, and on a single cable
 **Security**
 
 - Admin password on the web app and API, with an optional read-only status view without login. An API token for Companion.
-- OTA updates need a password. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
+- OTA updates need the admin password (the API token isn't enough), and on a node with no password are only taken over its own access point; the same goes for backup, restore, factory reset, cluster changes, the token, and the first admin password itself (with the access-point password and the update feed). A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
 - The own-AP network uses WPA2 with a configurable password.
 - sACN and Art-Net have no authentication, which is why they stay on the production VLAN.
 
@@ -163,6 +250,8 @@ Nodes can form a **cluster** and behave as one device: one patch, one look, and 
 **The cluster link (ESP-NOW)**
 
 - Nodes talk directly over ESP-NOW: peer to peer, with no access point or router, encrypted with the cluster key.
+- **No replays:** each frame carries the sender's counter, which only goes up (it is stored, so a restart doesn't reuse one). A node that has just started knows nobody's counter yet, so it takes another node's frames only once that node echoes the random session number it started with: a recording made before can't (0.22.2).
+- **One format at a time:** a node on firmware with another cluster frame format is listed as needing the same firmware, and the node with the newer format neither leads nor sends to lights while it hears one on an older format, so a cluster being updated never has two leaders (0.23.0).
 - What it carries: the merged look (only the fixtures that changed), cue and scene state, the leader's sequence counter, heartbeats, and config sync (patch, groups, scenes), so every member holds a full copy.
 - **Any node is a way in.** Input arriving at any member, whether network, USB, or its own web app over its own access point, is passed to the rest of the cluster over the link.
 - **Relay:** a node beyond Wi-Fi range gets its data from its neighbours, hopping node to node with a configurable hop limit.
@@ -175,7 +264,7 @@ Nodes can form a **cluster** and behave as one device: one patch, one look, and 
 | --- | --- |
 | Production Wi-Fi or AP down | The cluster runs on over the link. The leader keeps playback; a phone on any node's own access point, or a laptop on USB or Ethernet into any node, controls the whole cluster |
 | Lighting PC loses the network | If it has a direct cable (USB or Ethernet) to any node, Onyx keeps working: its sACN enters that node and travels the link to the rest |
-| Leader dies | The next member by priority takes over within a few seconds with the current look and cue position, because every member already holds the state |
+| Leader dies | The next member by priority takes over within a few seconds with the current look and cue position, because every member already holds the state. Fades, cue delays and follows carry on with the time they had left; effects, submasters and parks carry over (0.23.0) |
 | A member dies | The rest carry on. Lights only it could reach hold their last look, and the web app flags the gap |
 | Nothing left but power | The leader runs stored scenes and cues; Companion or a phone on a node's access point still triggers them |
 
@@ -227,18 +316,13 @@ A node can run a small event on its own. Scenes and fades are stored on the boar
 
 **API for Companion, OSC and scripts**
 
-| Action | HTTP | OSC |
-| --- | --- | --- |
-| Recall a scene with a fade | `POST /api/scene/{id}/go?fade=2` | `/aethernode/scene/{id} [fade]` |
-| Cue list GO / BACK | `POST /api/cue/go`, `/api/cue/back` | `/aethernode/cue/go`, `/aethernode/cue/back` |
-| Set a fixture or group | `POST /api/fixture/{id}` (dim, r, g, b, w, fade) | `/aethernode/fixture/{id}/dim [value] [fade]` |
-| Grand master, blackout | `POST /api/master`, `/api/blackout` | `/aethernode/master [0–1]`, `/aethernode/blackout [0/1]` |
-| Park, release | `POST /api/park/{id}`, `/api/release` | `/aethernode/park/{id}`, `/aethernode/release` |
-| Identify a light | `POST /api/identify/{id}` | `/aethernode/identify/{id}` |
-| Status | `GET /api/status` | — |
+*(Built differently.)* The table that stood here gave addresses that were never built: the OSC
+addresses have no `/aethernode` prefix, and several HTTP paths differ. The real routes, their
+parameters and who may call them are in `docs/api.md`.
 
-- HTTP calls carry the API token. OSC listens on a configurable UDP port and accepts only listed sender IPs.
-- A WebSocket at `/ws` pushes live state to the web app and the controller app.
+- HTTP calls that change something carry the API token or the admin login. OSC listens on a
+  configurable UDP port; it has no password and no list of allowed senders *(not built)*.
+- The page's live state comes over a WebSocket on port 81, not `/ws`, for up to 3 pages at once.
 - Companion uses its generic HTTP and OSC modules at first. A dedicated Companion module, with live feedback on button colours, comes later.
 
 **Built-in web app**
@@ -318,14 +402,14 @@ Every failure should leave the lights in a known, sensible state, never dark by 
 | USB cable pulled | Same as above; the app warns at once and retries the port |
 | Wi-Fi drops | Holds the look, reconnects automatically, and starts its own access point after the timeout if it can't |
 | Node loses power or reboots | Power-up scene from config until a source arrives |
-| Bluetooth command lost | The next change resends full state, with an optional refresh of every light every few seconds to catch strays |
+| Bluetooth command lost | The next change resends full state, and an idle air resends each settled light's value every 12-15 s to catch strays (0.24.0) |
 | Two sources at once | Merged by priority (see Inputs and arbitration); the web app shows who is in control |
 | A light driven by two nodes | Normal inside a cluster (identical commands). Across clusters or standalone nodes it's blocked in the patch; optionally a node listens for an outside node driving its light IDs and flags it |
 | Firmware update fails | Dual-partition OTA rolls back to the previous firmware automatically |
 | Config corrupt or invalid | Boots with safe defaults plus its own access point, and keeps the last good config for restore |
 
 - **Network:** unicast sACN on the production SSID/VLAN (2.4 GHz for the dev boards), with a DHCP reservation for each node.
-- **Watchdog:** a hardware watchdog restarts the node if the firmware hangs; the power-up look covers the restart.
+- **Watchdog:** *(built differently)* a software check restarts the node if its main loop stops for 20 seconds; a node on its own comes back to the show it had, and the power-up look covers a power cut.
 - **Fallback:** keep the BR Mesh app until own-key pairing is proven and the system has run a full event. After that it isn't needed.
 
 ## Development practices
@@ -350,7 +434,8 @@ The core logic is tested on the PC with no hardware, every commit is built autom
 
 **CI (GitHub Actions, on every push and pull request)**
 
-- Build the firmware for both boards (`esp32dev` and WT32-ETH01) and run the native tests.
+- Build the firmware for both boards (`esp32dev` and WT32-ETH01) and run the native tests, plain and with AddressSanitizer and UBSan (`native-asan`).
+- Check the control page before it goes into the firmware: every script parses, and the page runs against a stand-in node (`firmware/web/test/page-test.mjs`).
 - Lint, type-check and test the controller app; build the node web app and fail if the bundle goes over its size budget.
 - Scan for committed secrets (mesh key, passwords, tokens).
 
@@ -370,7 +455,7 @@ The core logic is tested on the PC with no hardware, every commit is built autom
 
 **Docs in the repo**
 
-- `README.md` (what it is, quick start), `docs/operator-guide.md` (one page for show day), `docs/api.md` (HTTP, OSC and USB reference), `docs/protocol-notes.md` (what we learned about FastCon timing).
+- `README.md` (what it is, quick start), `docs/operator-guide.md` (one page for show day), `docs/api.md` (HTTP and OSC reference; there is no USB control), `docs/protocol-notes.md` (what we learned about FastCon timing).
 
 ## Licence
 

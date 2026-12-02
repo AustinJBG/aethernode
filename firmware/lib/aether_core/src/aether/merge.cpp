@@ -31,22 +31,49 @@ void Merger::resize() {
     if (s.used) s.entries.resize(n);
 }
 
+void Merger::remap(const std::vector<int> &from) {
+  const size_t n = from.size();
+  auto moved = [&](size_t i, size_t had) { return from[i] >= 0 && static_cast<size_t>(from[i]) < had; };
+  std::vector<Out> o(n);
+  for (size_t i = 0; i < n; i++)
+    if (moved(i, out_.size())) o[i] = out_[static_cast<size_t>(from[i])];
+  out_.swap(o);
+  for (Source &s : sources_) {
+    if (!s.used) continue;
+    std::vector<Entry> e(n);
+    for (size_t i = 0; i < n; i++)
+      if (moved(i, s.entries.size())) e[i] = s.entries[static_cast<size_t>(from[i])];
+    s.entries.swap(e);
+  }
+}
+
+static bool isNetwork(SourceKind k) { return k == SourceKind::Sacn || k == SourceKind::ArtNet || k == SourceKind::Usb; }
+
 int Merger::findOrAddSource(const SourceId &id, SourceKind kind, const char *name) {
   int freeSlot = -1;
+  size_t network = 0;
   for (size_t i = 0; i < kMaxSources; i++) {
     if (sources_[i].used && sources_[i].id == id && sources_[i].kind == kind) return static_cast<int>(i);
+    if (sources_[i].used && isNetwork(sources_[i].kind)) network++;
     if (!sources_[i].used && freeSlot < 0) freeSlot = static_cast<int>(i);
   }
-  if (freeSlot < 0) return -1;  // full: ignore new sources until one drops out
+  // Full: a new network source waits until one drops out (counted); the local ones always fit, as
+  // there is one of each and three slots beyond the network's
+  if (freeSlot < 0 || (isNetwork(kind) && network >= kNetSources)) {
+    refused_++;
+    return -1;
+  }
   Source &s = sources_[freeSlot];
   s = Source();
   s.used = true;
   s.gen = ++nextGen_;
   s.id = id;
   s.kind = kind;
-  if (name) {
+  if (name && name[0]) {
     strncpy(s.name, name, sizeof(s.name) - 1);
     s.name[sizeof(s.name) - 1] = '\0';
+  } else {
+    strcpy(s.name, "(unnamed)");  // A-127: a sender that leaves its name blank
   }
   switch (kind) {
     case SourceKind::Sacn: s.basePriority = 100; break;
@@ -105,26 +132,29 @@ void Merger::onPerAddressPriority(const SourceId &id, uint16_t universe, const u
   if (si < 0) return;
   Source &s = sources_[si];
   const uint32_t now = clock_.millis();
-  std::vector<uint8_t> p(prio, prio + std::min<size_t>(count, 512));
+  const size_t n = std::min<size_t>(count, 512);
+  size_t i = 0;
+  while (i < s.papUniverses.size() && s.papUniverses[i] != universe) i++;
+  if (i == s.papUniverses.size()) {  // a universe's first: its place, kept for the next ones
+    s.papUniverses.push_back(universe);
+    s.pap.emplace_back();
+    s.pap.back().reserve(512);
+    s.papSeenMs.push_back(now);
+  }
+  // Written in place: no heap per packet (A-42: a 512-byte vector each time)
+  std::vector<uint8_t> &p = s.pap[i];
+  p.assign(prio, prio + n);
   for (uint8_t &x : p)
     if (x > 200) x = 200;
-  for (size_t i = 0; i < s.papUniverses.size(); i++) {
-    if (s.papUniverses[i] == universe) {
-      s.pap[i] = p;
-      s.papSeenMs[i] = now;
-      return;
-    }
-  }
-  s.papUniverses.push_back(universe);
-  s.pap.push_back(p);
-  s.papSeenMs.push_back(now);
+  s.papSeenMs[i] = now;
 }
 
 void Merger::dropSource(int i) { sources_[i] = Source(); }
 
 void Merger::onTerminated(const SourceId &id) {
+  // Only an sACN source: a CID made to look like a fixed tag dropped the park or local playback (A-128)
   for (size_t i = 0; i < kMaxSources; i++)
-    if (sources_[i].used && sources_[i].id == id) dropSource(static_cast<int>(i));
+    if (sources_[i].used && sources_[i].kind == SourceKind::Sacn && sources_[i].id == id) dropSource(static_cast<int>(i));
 }
 
 static uint8_t tagFor(SourceKind k) { return static_cast<uint8_t>(k); }
@@ -181,10 +211,14 @@ bool Merger::tick() {
     uint32_t bestChanged = 0;
     uint8_t htpDim = 0;
     for (size_t i = 0; i < kMaxSources; i++) {
-      const Source &s = sources_[i];
+      Source &s = sources_[i];
       if (!s.used || f >= s.entries.size()) continue;
-      const Entry &e = s.entries[f];
+      Entry &e = s.entries[f];
       if (!entryLive(s, e, now)) continue;
+      // A value unchanged for longer than 2^30 ms (12.4 days) reads as changed 2^30 ms ago, so the
+      // latest-change comparison below stays inside 32 bits (A-130: after 24.8 days unchanged, a
+      // power-up look beat the console's newer change on an equal priority)
+      if (now - e.changedMs > kOldMs) e.changedMs = now - kOldMs;
       if (e.prio > bestPrio) {
         best = static_cast<int>(i), bestPrio = e.prio, bestChanged = e.changedMs, htpDim = e.v.dim;
       } else if (e.prio == bestPrio) {
@@ -238,14 +272,20 @@ bool Merger::tick() {
 
     // Effects over the look (park and identify hold still), then submaster, grand master and
     // blackout over every source (park included)
-    FixtureValues fin = o.merged;
-    const bool held = o.controller >= 0 && (o.controllerKind == SourceKind::Park || o.controllerKind == SourceKind::Identify);
-    if (fx_ && fx_->any() && !held && f < patch_.size()) fx_->apply(patch_[f].lightId, fin, now);
-    fin.dim = blackout_ ? 0 : static_cast<uint8_t>((static_cast<uint32_t>(fin.dim) * gm_ * o.sub + 32512) / 65025);
+    const FixtureValues fin = finish(f, o.merged, now);
     if (!sameValues(fin, o.finalV)) changed = true;
     o.finalV = fin;
   }
   return changed;
+}
+
+FixtureValues Merger::finish(size_t f, FixtureValues fin, uint32_t now) const {
+  if (f >= out_.size()) return fin;
+  const Out &o = out_[f];
+  const bool held = o.controller >= 0 && (o.controllerKind == SourceKind::Park || o.controllerKind == SourceKind::Identify);
+  if (fx_ && fx_->any() && !held && f < patch_.size()) fx_->apply(patch_[f].lightId, fin, now);
+  fin.dim = blackout_ ? 0 : static_cast<uint8_t>((static_cast<uint32_t>(fin.dim) * gm_ * o.sub + 32512) / 65025);
+  return fin;
 }
 
 const char *Merger::controller(size_t fixture) const {

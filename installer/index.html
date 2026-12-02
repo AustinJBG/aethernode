@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AetherNode installer</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<!-- ESP Web Tools (Apache-2.0, https://github.com/esphome/esp-web-tools): flashes over Web Serial -->
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<!-- ESP Web Tools (Apache-2.0, https://github.com/esphome/esp-web-tools): flashes over Web Serial.
+     Served from this site, one exact version (EWT_VERSION in .github/workflows/release.yml copies
+     its dist/web here as esp-web-tools/), not from a CDN that hands out whatever 10.x is newest. -->
+<script type="module" src="esp-web-tools/install-button.js"></script>
 <style>
   :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #1b1e23; --muted: #5d6470;
           --line: #d9dde3; --accent: #2f6fde; --warn: #9a5b00; }
@@ -70,8 +72,8 @@
         button while you click Install.</li>
     </ol>
     <p class="warn">Installing over USB starts the node fresh: its Wi-Fi, passwords, lights and mesh
-      key are erased. To keep them, download a backup first (Setup &gt; Firmware), or update over
-      Wi-Fi instead (below).</p>
+      key are erased. To keep them, download a backup first (Setup &gt; System &gt; Backup and
+      restore), or update over Wi-Fi instead (below).</p>
     <div class="install">
       <esp-web-install-button id="btn" manifest="firmware/esp32dev/manifest.json">
         <button slot="activate">Install</button>
@@ -87,26 +89,38 @@
     <ol>
       <li>Unplug the board (and on the WT32-ETH01, take IO0 off GND), then power it from any USB
         supply.</li>
-      <li>On a phone, join the Wi-Fi network <b>aethernode-xxxx</b>. Password: <b>aethernode</b>.</li>
+      <li>On a phone, join the Wi-Fi network <b>aethernode-xxxx</b>. Each board makes its own
+        8-character password the first time it starts, and prints it at every start as
+        <b>Access point password: ...</b>. Read it before you unplug the board in step 1: in the
+        installer, open <b>Logs &amp; Console</b> and reset the board. Write it on the node's label.</li>
       <li>The setup page opens by itself (or browse to <b>http://192.168.4.1</b>). Under
-        <b>Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
+        <b>Setup &gt; Network</b>, tap <b>Scan</b>, pick your network, type its password and tap
         <b>Save and restart</b>. Then find it at <b>http://aethernode-xxxx.local</b>.</li>
     </ol>
+    <p class="muted">These images carry no mesh key. Aputure lights don't need one. Before pairing
+      BR Mesh bulbs, restore a backup from a node that has the key (Setup &gt; System &gt; Backup
+      and restore), or type <code>newkey</code> in the installer's Logs &amp; Console to make one.</p>
     <p class="muted">The WT32-ETH01 also joins a wired network by itself: plug in Ethernet. Set an
       admin password under Setup &gt; Security before the node goes on a shared network.</p>
   </section>
 
   <section>
     <h2>Updating a node that's already running</h2>
-    <p>No USB needed, and it keeps everything on the node. Download the update file for its board,
-      then on the node's page go to <b>Setup &gt; Firmware</b>, choose the file and tap
+    <p>No USB needed, and it keeps everything on the node. On the node's page go to
+      <b>Setup &gt; System</b> and tap <b>Check for updates</b>, then <b>Install</b> (in a cluster,
+      <b>Install on every member</b>): the node downloads the firmware itself. Or download the
+      update file for its board, choose it under <b>Firmware</b> on the same page and tap
       <b>Update</b> (or <b>Update all nodes</b>). From a terminal:</p>
-    <p><code>curl -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
-    <p class="muted">Add <code>-u admin:&lt;password&gt;</code> once the node has an admin password.</p>
+    <p><code>curl -u admin:&lt;admin-password&gt; -F firmware=@aethernode-esp32dev-ota.bin http://&lt;node-ip&gt;/api/update</code></p>
+    <p class="muted">The node needs an admin password for this. With none set it only takes
+      firmware over its own access point (<code>http://192.168.4.1/api/update</code>, no
+      <code>-u</code>).</p>
     <p class="files">Files for <b id="fboard">ESP32 DevKit</b>:
       <a id="fota" href="firmware/esp32dev/aethernode-esp32dev-ota.bin" download>Wi-Fi update file</a> ·
       <a id="ffull" href="firmware/esp32dev/aethernode-esp32dev.bin" download>full USB image</a>
       (for <code>flash.ps1</code> / <code>flash.py</code>, flashed at 0x0).</p>
+    <p class="muted">AetherNode is MIT licensed (<a href="LICENSE.txt">licence</a>). The images
+      include third-party software: <a href="THIRD_PARTY.md">notices</a>.</p>
   </section>
 </main>
 <script>

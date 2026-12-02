@@ -21,7 +21,8 @@ What we've learned about the protocol and its timing. Facts only; sources in bra
   sends white mode for white alone and folds W into RGB as a pastel when a colour is set.
 - **Blink test, 2 Hz:** some changes were missed with each value sent once for 50 ms at a 20-40 ms
   advertising interval (1-2 advertising events). Now the interval is fixed at 20 ms (2-3 events
-  per burst) and settled values are resent after 120 ms and 1 s. Still to measure: which blink
+  per burst) and settled values are resent after 120 ms and 1 s (while other lights keep changing,
+  a resend that is 300 ms overdue takes one slot in four). Still to measure: which blink
   rate stays clean with these, and whether a longer send time beats the resends.
 - Sequence number counts 0..254 then wraps to 1. Repeats of the same value reuse the same packet.
 - **Open question:** esphome-fastcon declares the manufacturer-data AD length as payload + 2 (0x1A),

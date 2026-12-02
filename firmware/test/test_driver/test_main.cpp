@@ -2,10 +2,13 @@
 // fairness, per-light minimum interval and repeats.
 #include <unity.h>
 
+#include <string>
+
 #include "../fakes.h"
 #include "aether/brmesh_driver.h"
 #include "aether/channel_map.h"
 #include "aether/fastcon_codec.h"
+#include "aether/ring.h"
 
 using namespace aether;
 
@@ -248,6 +251,279 @@ void test_refresh_waits_for_new_values() {
   TEST_ASSERT_EQUAL(1, r.drv.refreshes());
 }
 
+// Light 1 keeps changing (an effect); light 2 was set once, to black say, and its bulb missed it.
+// Its refreshes used to wait for as long as light 1 kept moving. Now each goes out once it is
+// 300 ms overdue, in one slot of every four.
+void test_refresh_goes_out_while_another_light_keeps_changing() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.send(2, LightCommand::on(0), false);
+  for (int t = 0; t < 3000; t += 10) {
+    r.drv.send(1, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 120)), false);
+    r.run(10);
+  }
+  TEST_ASSERT_EQUAL(2, r.drv.refreshes());      // both of light 2's, though light 1 never stopped
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 45);  // and light 1 kept nearly every slot (50 in 3 s)
+  LightCommand last;
+  TEST_ASSERT_TRUE(r.drv.lastSent(2, last));
+}
+
+// A cue to twelve lights: the first light's refresh is long overdue before the last has had its
+// value, and still waits. A refresh only passes lights that have been sent to since it came due.
+void test_refresh_never_passes_a_value_not_yet_sent() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 1;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(1);
+  for (uint8_t id = 2; id <= 13; id++) r.drv.send(id, LightCommand::on(127), false);
+  r.run(720);  // one slot each, 60 ms apart: light 13 goes at 720 ms
+  TEST_ASSERT_EQUAL(13, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.refreshes());
+  r.run(60);
+  TEST_ASSERT_EQUAL(1, r.drv.refreshes());
+}
+
+// Refreshes still give way to new values: one sending slot in four at most, however many are
+// overdue. (Twelve lights settle here, so 24 refreshes are wanted and the slots can't take them
+// all: with four lights the old version of this test passed with the limit removed.)
+void test_refresh_takes_one_slot_in_four_at_most() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 1;
+  r.drv.tunables().refresh2Ms = 1;
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(50), false);
+  r.run(2400);  // all twelve sent and (nothing else waiting) refreshed twice
+  TEST_ASSERT_EQUAL(24, r.drv.refreshes());
+  const uint32_t before = r.drv.refreshes();
+  const size_t startsBefore = r.adv.started.size();
+  // now light 1 changes without a pause while the twelve settle again
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(60), false);
+  for (int t = 0; t < 2400; t += 10) {
+    r.drv.send(1, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 120)), false);
+    r.run(10);
+  }
+  const uint32_t refreshed = r.drv.refreshes() - before;
+  const size_t starts = r.adv.started.size() - startsBefore;
+  TEST_ASSERT_TRUE(refreshed >= 4);           // the settled lights do get refreshed
+  TEST_ASSERT_TRUE(refreshed * 4 <= starts);  // in no more than a quarter of the slots
+  TEST_ASSERT_TRUE(refreshed < 24);           // (more were wanted than the limit lets through)
+}
+
+// A late refresh also waits for lights that have been sent before but not since it came due: a
+// second value on its way to twelve lights isn't held up by another light's repeat.
+void test_refresh_waits_for_values_sent_before_but_not_since() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 1;
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(50), false);
+  r.drv.send(2, LightCommand::on(50), false);
+  r.run(1700);  // thirteen lights sent and refreshed once: all settled
+  const uint32_t base = r.drv.refreshes();
+  TEST_ASSERT_EQUAL(13, base);
+  r.drv.send(1, LightCommand::on(100), false);  // light 1: sent first, its refresh due at once
+  for (uint8_t id = 10; id <= 21; id++) r.drv.send(id, LightCommand::on(60), false);  // then a second value for the twelve
+  for (int t = 0; t < 730; t += 10) {  // light 2 keeps changing all the while
+    r.drv.send(2, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 100)), false);
+    r.run(10);
+  }
+  // the twelfth has only just gone out: nothing was refreshed ahead of the twelve, though light
+  // 1's refresh (and the first of theirs) has been more than 300 ms overdue for a while
+  TEST_ASSERT_EQUAL(base, r.drv.refreshes());
+  for (int t = 730; t < 930; t += 10) {
+    r.drv.send(2, LightCommand::on(static_cast<uint8_t>(1 + (t / 10) % 100)), false);
+    r.run(10);
+  }
+  TEST_ASSERT_EQUAL(base + 1, r.drv.refreshes());  // and now one is
+}
+
+// A-107: a held look's value goes out again every keepAliveMs (a bulb power-cycled mid-look comes
+// back to it), and its two refreshes aren't started over by it
+static void test_keep_alive_resends_a_held_value() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().keepAliveMs = 12000;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(60000);
+  TEST_ASSERT_EQUAL(2, r.drv.refreshes());
+  TEST_ASSERT_EQUAL(4, r.drv.keepAlives());  // 13.1, 25.1, 37.1 and 49.1 s
+  TEST_ASSERT_EQUAL(7, r.adv.started.size());
+  for (size_t i = 1; i < r.adv.started.size(); i++) {
+    TEST_ASSERT_TRUE(r.adv.started[i].at - r.adv.started[i - 1].at <= 12100);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(r.adv.started[0].data.data(), r.adv.started[i].data.data(), r.adv.started[0].data.size());
+  }
+  r.drv.tunables().keepAliveMs = 0;  // off
+  r.run(30000);
+  TEST_ASSERT_EQUAL(7, r.adv.started.size());
+}
+
+// ... and never ahead of a new value, or while the router says an Aputure message is waiting
+static void test_keep_alive_waits_its_turn() {
+  Rig r;
+  r.drv.tunables().keepAliveMs = 1000;
+  r.drv.send(1, LightCommand::on(127), false);
+  r.run(1000);  // light 1's keep-alive is due now
+  r.drv.send(2, LightCommand::on(50), false);
+  r.run(1);
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+  const std::vector<uint8_t> one = r.adv.started[0].data;
+  TEST_ASSERT_FALSE(r.adv.started[1].data == one);  // the new value first
+  r.run(100);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.adv.started[2].data == one);  // then the keep-alive
+  r.drv.setKeepAliveOk(false);
+  const size_t n = r.adv.started.size();
+  r.run(5000);
+  TEST_ASSERT_EQUAL(n, r.adv.started.size());
+  r.drv.setKeepAliveOk(true);
+  r.run(100);
+  TEST_ASSERT_TRUE(r.adv.started.size() > n);
+}
+
+// A-108: a radio that refuses every start: tried after a gap that doubles up to 1 s (it was
+// every 10 ms, each try holding the loop in the controller's timeouts), and the value goes once it
+// takes it
+static void test_refused_starts_back_off() {
+  Rig r;
+  r.adv.failUntil = r.clock.ms + 5000;
+  r.drv.send(1, LightCommand::on(1), true);
+  r.run(5000);
+  TEST_ASSERT_TRUE(r.adv.attempts >= 8);
+  TEST_ASSERT_TRUE(r.adv.attempts <= 12);
+  TEST_ASSERT_EQUAL(0, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.drv.failingForMs() >= 4000);
+  r.run(1100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.failingForMs());
+  r.drv.send(1, LightCommand::on(2), true);  // and back to the usual gap at once
+  r.run(70);
+  TEST_ASSERT_EQUAL(2, r.adv.started.size());
+}
+
+// A-147: values dropped from the queue are owed: clearQueue() counts up cleared(), and the next
+// value for each light goes out even if it's the one sent before
+static void test_clear_queue_owes_the_values() {
+  Rig r;
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  r.drv.send(2, LightCommand::on(20), false);
+  const uint32_t c = r.drv.cleared();
+  r.drv.clearQueue();
+  TEST_ASSERT_EQUAL(c + 1, r.drv.cleared());
+  r.run(100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());  // light 2's went nowhere
+  r.drv.send(1, LightCommand::on(10), false);  // (what NodeCore does: every value again)
+  r.drv.send(2, LightCommand::on(20), false);
+  r.run(200);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  // resend(): the next value goes though it's the same
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  r.drv.resend(1);
+  r.drv.send(1, LightCommand::on(10), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+}
+
+// O-09: the send queues are fixed rings (no heap): order kept round the wrap, the front taken
+// back, a full ring refuses, and a removal from the middle keeps the rest in order
+static void test_ring() {
+  Ring<int, 4> q;
+  for (int round = 0; round < 1000; round++) {  // the head goes round 250 times
+    TEST_ASSERT_TRUE(q.push_back(round));
+    TEST_ASSERT_TRUE(q.push_back(round + 1));
+    TEST_ASSERT_EQUAL(round, q.front());
+    q.pop_front();
+    TEST_ASSERT_EQUAL(round + 1, q.front());
+    q.pop_front();
+    TEST_ASSERT_TRUE(q.empty());
+  }
+  q.push_back(1), q.push_back(2), q.push_front(0), q.push_back(3);
+  TEST_ASSERT_TRUE(q.full());
+  TEST_ASSERT_FALSE(q.push_back(9));
+  TEST_ASSERT_FALSE(q.push_front(9));
+  TEST_ASSERT_EQUAL(0, q[0]);
+  TEST_ASSERT_EQUAL(3, q[3]);
+  q.eraseAt(1);
+  int want[] = {0, 2, 3}, k = 0;
+  for (int v : q) TEST_ASSERT_EQUAL(want[k++], v);
+  TEST_ASSERT_EQUAL(3, k);
+  q.eraseAt(7);  // past the end: nothing
+  TEST_ASSERT_EQUAL(3, q.size());
+  q.clear();
+  TEST_ASSERT_TRUE(q.empty());
+}
+
+// O-09: more than a thousand sends through the light queue (its ring wraps several times), then a
+// start the radio refuses: that light goes again first, ahead of the others
+static void test_queue_wraps_and_retries_at_front() {
+  OrderRig r;
+  for (int round = 0; round < 400; round++) {
+    for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(1 + (round + id) % 250)), true);
+    r.run(200);
+  }
+  r.run(3000);
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 1100);
+  TEST_ASSERT_TRUE(r.drv.idle());
+  TEST_ASSERT_EQUAL(0, r.drv.queueDepth());
+  r.order.clear();
+  r.adv.failNext = true;
+  r.drv.send(1, LightCommand::on(7), true);
+  r.drv.send(2, LightCommand::on(7), true);
+  r.drv.send(3, LightCommand::on(7), true);
+  r.runTracking(400, {1, 2, 3});
+  TEST_ASSERT_TRUE(r.order.size() >= 3);
+  TEST_ASSERT_EQUAL(1, r.order[0]);
+  TEST_ASSERT_EQUAL(2, r.order[1]);
+  TEST_ASSERT_EQUAL(3, r.order[2]);
+}
+
+// O-10: 16 bulbs set at once reach the last one within 450 ms (60 ms a light made it 0.9 s), and
+// every one still gets its value 3 times within 3 s (the first send and two refreshes)
+static void test_a_rush_reaches_every_light_fast() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().busyDurMs = 20;
+  for (uint8_t id = 1; id <= 16; id++) r.drv.send(id, LightCommand::on(200), true);
+  r.run(3000);
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 48);
+  const uint32_t last = r.adv.started[15].at - r.adv.started[0].at;
+  TEST_ASSERT_TRUE_MESSAGE(last <= 450, std::to_string(last).c_str());
+  // the first sends were short, the refreshes full length
+  TEST_ASSERT_UINT32_WITHIN(1, 30, r.adv.started[1].at - r.adv.started[0].at);
+  TEST_ASSERT_TRUE(r.drv.idle());
+  // and a light changed on its own still gets the full burst
+  const size_t before = r.adv.started.size();
+  r.drv.send(1, LightCommand::on(10), true);
+  r.drv.send(2, LightCommand::on(10), true);
+  r.run(200);
+  TEST_ASSERT_EQUAL_UINT32(60, r.adv.started[before + 1].at - r.adv.started[before].at);
+}
+
+// T-18: the radio refuses every start for 5 s (seen mid-cue: the controller reporting advertising
+// errors) while three lights change 50 times. Once it's back each light gets its newest value,
+// once: no burst of the stale ones, nothing sent while it was down.
+static void test_radio_down_then_recovers() {
+  Rig r;
+  r.adv.failUntil = r.clock.ms + 5000;
+  for (int i = 1; i <= 50; i++) {
+    for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(i)), true);
+    r.run(100);
+  }
+  TEST_ASSERT_EQUAL(0, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.adv.attempts > 0);
+  r.run(2000);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  for (uint8_t id = 1; id <= 3; id++) {
+    LightCommand last;
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, last));
+    TEST_ASSERT_TRUE(last == LightCommand::on(50));
+  }
+  for (const auto &p : r.adv.started) TEST_ASSERT_TRUE(p.at >= r.adv.failUntil);
+  TEST_ASSERT_TRUE(r.drv.idle());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -264,5 +540,17 @@ int main(int, char **) {
   RUN_TEST(test_latency_stats);
   RUN_TEST(test_refresh_resends_settled_value);
   RUN_TEST(test_refresh_waits_for_new_values);
+  RUN_TEST(test_refresh_goes_out_while_another_light_keeps_changing);
+  RUN_TEST(test_refresh_never_passes_a_value_not_yet_sent);
+  RUN_TEST(test_refresh_takes_one_slot_in_four_at_most);
+  RUN_TEST(test_refresh_waits_for_values_sent_before_but_not_since);
+  RUN_TEST(test_keep_alive_resends_a_held_value);
+  RUN_TEST(test_keep_alive_waits_its_turn);
+  RUN_TEST(test_refused_starts_back_off);
+  RUN_TEST(test_clear_queue_owes_the_values);
+  RUN_TEST(test_ring);
+  RUN_TEST(test_queue_wraps_and_retries_at_front);
+  RUN_TEST(test_a_rush_reaches_every_light_fast);
+  RUN_TEST(test_radio_down_then_recovers);
   return UNITY_END();
 }

@@ -6,6 +6,7 @@
 
 #include <cstring>
 
+#include "aether/hci_parse.h"
 #include "esp32_hci.h"
 
 namespace aether {
@@ -32,9 +33,13 @@ bool Esp32Scanner::start() {
   };
   want_ = true;
   startStatus_ = -1;
-  if (hci::command(hci::kLeSetScanParams, p, sizeof(p)) != 0) return false;
+  // A-149: refused, it isn't scanning (want_ stayed set, and pairing mode ran for 5 minutes
+  // hearing nothing)
+  const int ps = hci::command(hci::kLeSetScanParams, p, sizeof(p));
+  if (ps != 0) return startStatus_ = ps, want_ = false, false;
   const uint8_t on[2] = {1, 0};  // no duplicate filter: we want every repeat, to time the pairing window
   startStatus_ = hci::command(hci::kLeSetScanEnable, on, 2);
+  if (startStatus_ != 0) want_ = false;
   return startStatus_ == 0;
 }
 
@@ -50,25 +55,18 @@ bool Esp32Scanner::poll(ScanResult &out) { return g_queue && xQueueReceive(g_que
 void Esp32Scanner::onReport(const uint8_t addr[6], int8_t rssi, const uint8_t *data, uint8_t len) {
   if (!want_ || !g_queue) return;
   reports_ = reports_ + 1;
-  // Find the manufacturer data (AD type 0xFF)
-  for (uint8_t i = 0; i + 1 < len;) {
-    const uint8_t l = data[i];
-    if (!l || i + 1 + l > len) return;
-    if (data[i + 1] == 0xFF) {
-      const uint8_t *mfr = data + i + 2;
-      const uint8_t n = l - 1;
-      if (n < 2 || mfr[0] != 0xf0 || mfr[1] != 0xff) return;  // FastCon only
-      fastcon_ = fastcon_ + 1;
-      ScanResult r;
-      for (int b = 0; b < 6; b++) r.addr[b] = addr[5 - b];  // most significant byte first, as before
-      r.rssi = rssi;
-      r.mfrLen = n > sizeof(r.mfr) ? sizeof(r.mfr) : n;
-      memcpy(r.mfr, mfr, r.mfrLen);
-      if (xQueueSend(g_queue, &r, 0) != pdTRUE) dropped_ = dropped_ + 1;
-      return;
-    }
-    i += 1 + l;
-  }
+  // The manufacturer data (AD type 0xFF)
+  const uint8_t *mfr = nullptr;
+  uint8_t n = 0;
+  if (!hci_parse::findAd(data, len, 0xFF, mfr, n)) return;
+  if (n < 2 || mfr[0] != 0xf0 || mfr[1] != 0xff) return;  // FastCon only
+  fastcon_ = fastcon_ + 1;
+  ScanResult r;
+  for (int b = 0; b < 6; b++) r.addr[b] = addr[5 - b];  // most significant byte first, as before
+  r.rssi = rssi;
+  r.mfrLen = n > sizeof(r.mfr) ? sizeof(r.mfr) : n;
+  memcpy(r.mfr, mfr, r.mfrLen);
+  if (xQueueSend(g_queue, &r, 0) != pdTRUE) dropped_ = dropped_ + 1;
 }
 
 }  // namespace aether

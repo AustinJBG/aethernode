@@ -32,15 +32,37 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Build dependencies (not redistributed in this repo)
+## Inside the firmware images
 
-| Dependency | Licence | Notes |
+The released images (the installer's, the update files and the files on the releases page) are
+built with PlatformIO `espressif32` 6.9.0 and link the components below. None of their source is
+in this repo. This file and `LICENSE` are published beside the images.
+
+| Component | Licence | Notes |
 | --- | --- | --- |
-| ESP32 Arduino core (via PlatformIO `espressif32` 6.9.0) | LGPL-2.1 | Satisfied by publishing full source |
-| ESP-IDF Bluetooth (Bluedroid) | Apache-2.0 | Part of the ESP32 core |
-| Unity test framework (native tests only) | MIT | Not linked into the firmware |
-| ArduinoJson 7.2.1 (Benoit Blanchon) | MIT | Settings storage and the setup page's JSON API; compiled into the firmware, so its MIT notice ships with binaries |
-| ESP32 Arduino WiFi, WebServer, DNSServer, ESPmDNS, ETH, Preferences | LGPL-2.1 | Part of the ESP32 core |
+| ESP32 Arduino core, with its WiFi, WebServer, DNSServer, ESPmDNS, ETH, Preferences, Update, HTTPClient, WiFiClientSecure and LittleFS libraries | LGPL-2.1 | Satisfied by publishing this project's full source, so the firmware can be rebuilt against another copy of the core |
+| ESP-IDF (the framework under the Arduino core, and the second-stage bootloader in the full USB images) | Apache-2.0 | Espressif Systems |
+| Bluetooth controller and host (Bluedroid) | Apache-2.0 | Part of ESP-IDF |
+| FreeRTOS kernel | MIT | Part of ESP-IDF |
+| lwIP (TCP/IP) | BSD-3-Clause | Part of ESP-IDF |
+| Mbed TLS (TLS for the update download, AES-CCM for the cluster link and Sidus Mesh) | Apache-2.0 | Part of ESP-IDF |
+| Root certificate bundle (Mozilla's list, for the update download) | MPL-2.0 | Part of the Arduino core |
+| littlefs, through esp_littlefs (the show's storage) | BSD-3-Clause, MIT | Part of the Arduino core |
+| newlib (C library) | BSD-style licences | Part of the toolchain |
+| ArduinoJson 7.2.1 (Benoit Blanchon) | MIT | Settings, show and the page's JSON API |
+| dennispg/esphome-fastcon (adapted) | MIT | See above |
+
+The component list follows the notices the ESP32 Arduino core and ESP-IDF ship with; their full
+licence texts are in those projects.
+
+## Tools (not in the images)
+
+| Tool | Licence | Notes |
+| --- | --- | --- |
+| Unity test framework | MIT | Native tests only |
+| ESP Web Tools (the web installer's flasher) | Apache-2.0 | Served with the installer from this project's own site (one pinned version, checked against npm's hash when a release is published; A-154). Its bundle includes esptool-js (Apache-2.0), Lit (BSD-3-Clause), Material Web (Apache-2.0), the Improv Wi-Fi SDK (Apache-2.0) and tslib (0BSD); its licence file is copied beside it |
+| esptool | GPL-2.0-or-later | Run by `flash.py` and `flash.ps1` and by the build; not redistributed |
+| PlatformIO Core | Apache-2.0 | Build tool |
 
 ## Reference only (no code copied)
 

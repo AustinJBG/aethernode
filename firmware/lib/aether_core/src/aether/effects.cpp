@@ -20,7 +20,12 @@ uint8_t scale(uint8_t v, float k) { return static_cast<uint8_t>(std::lround(v * 
 
 }  // namespace
 
-const char *effectName(EffectType t) { return kNames[static_cast<int>(t)]; }
+const char *effectName(EffectType t) {
+  // (a member shows the leader's effects by the number the leader sent: one from a later
+  // firmware with more effects must not index past the table)
+  const unsigned i = static_cast<unsigned>(t);
+  return i < 5 ? kNames[i] : "effect";
+}
 
 bool parseEffect(const std::string &s, EffectType &t) {
   for (int i = 0; i < 5; i++)
@@ -62,8 +67,15 @@ void Effects::apply(uint8_t lightId, FixtureValues &v, uint32_t now) const {
     const size_t k = static_cast<size_t>(at - ls.begin()), n = ls.size();
     const float size = r.spec.size / 255.f;
     const float offset = n > 1 ? static_cast<float>(k) / n * (r.spec.spread / 255.f) : 0.f;
-    const float cyc = static_cast<float>(now - r.startMs) / r.spec.periodMs;
-    float ph = cyc - offset;
+    // The phase from whole milliseconds into this cycle (A-75: a float of the time since the start
+    // lost its fraction as days went by: a 0.1 s effect froze after 9.7 days). Its start moves on
+    // by whole cycles past 2^31 ms, so the clock's wrap at 49.7 days never lands mid-cycle.
+    uint32_t el = now - r.startMs;
+    if (el >= 0x80000000u) {
+      r.startMs += el - el % r.spec.periodMs;
+      el = now - r.startMs;
+    }
+    float ph = static_cast<float>(el % r.spec.periodMs) / r.spec.periodMs - offset;
     ph -= std::floor(ph);
     switch (r.spec.type) {
       case EffectType::Breathe: {

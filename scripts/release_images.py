@@ -15,8 +15,12 @@ would upload and the app offset), cross-checked against the build's partition ta
 to the partition scheme can't produce an image that won't boot. The metadata is read before
 building, because `pio project metadata` empties the build folder.
 
+A build made on a PC that has config/lights.local.json carries that rig's mesh key: this refuses to
+make images of one unless --local is given, and then names every file "-local". They must never be
+published or handed to anyone else (CI builds have no local config, so no key).
+
 Run from the repo root:  python scripts/release_images.py --out site esp32dev wt32-eth01
-Needs PlatformIO and esptool (pip install platformio "esptool>=4.7,<5").
+Needs PlatformIO and esptool (pip install -r firmware/requirements.txt: the versions CI uses).
 """
 import argparse
 import json
@@ -31,6 +35,16 @@ import tempfile
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 FIRMWARE = os.path.join(ROOT, "firmware")
 VERSION_H = os.path.join(FIRMWARE, "lib", "aether_core", "src", "aether", "version.h")
+LOCAL_HEADER = os.path.join(FIRMWARE, "include", "aether_local_config.gen.h")
+
+
+def built_with_mesh_key():
+    """True if the build put this PC's mesh key in the images (read here, never printed)."""
+    try:
+        with open(LOCAL_HEADER, encoding="utf-8") as f:
+            return re.search(r"#define AETHER_HAS_MESH_KEY 1\b", f.read()) is not None
+    except OSError:
+        return False
 
 BOARD_NAMES = {
     "esp32dev": "ESP32 DevKit (USB)",
@@ -91,7 +105,7 @@ def esptool_merge(out, parts):
     subprocess.run(cmd, check=True)
 
 
-def make_env(env, meta, out_dir, version, stage):
+def make_env(env, meta, out_dir, version, stage, sfx=""):
     if env not in meta:
         fail("PlatformIO gave no metadata for " + env)
     m = meta[env]
@@ -122,8 +136,8 @@ def make_env(env, meta, out_dir, version, stage):
     os.makedirs(site, exist_ok=True)
     os.makedirs(rel, exist_ok=True)
 
-    full = os.path.join(site, "aethernode-%s.bin" % env)
-    ota = os.path.join(site, "aethernode-%s-ota.bin" % env)
+    full = os.path.join(site, "aethernode-%s%s.bin" % (env, sfx))
+    ota = os.path.join(site, "aethernode-%s%s-ota.bin" % (env, sfx))
     esptool_merge(full, images + [(app_offset, app)])
     shutil.copyfile(app, ota)
 
@@ -145,16 +159,19 @@ def make_env(env, meta, out_dir, version, stage):
         json.dump(manifest, f, indent=2)
         f.write("\n")
 
-    shutil.copyfile(full, os.path.join(rel, "aethernode-%s-%s.bin" % (version, env)))
-    shutil.copyfile(ota, os.path.join(rel, "aethernode-%s-%s-ota.bin" % (version, env)))
+    shutil.copyfile(full, os.path.join(rel, "aethernode-%s-%s%s.bin" % (version, env, sfx)))
+    shutil.copyfile(ota, os.path.join(rel, "aethernode-%s-%s%s-ota.bin" % (version, env, sfx)))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True, help="output folder (the Pages site)")
     ap.add_argument("--tag", help="the git tag being released; must be v<version.h version>")
+    ap.add_argument("--local", action="store_true", help="allow a build carrying this PC's mesh key (files named -local)")
     ap.add_argument("envs", nargs="+")
     a = ap.parse_args()
+    if a.local and a.tag:
+        fail("--local images are never released: leave out --tag")
 
     version, stage = firmware_version()
     if a.tag and a.tag != "v" + version:
@@ -165,8 +182,12 @@ def main():
     for env in a.envs:
         cmd += ["-e", env]
     subprocess.run(cmd, check=True)
+    keyed = built_with_mesh_key()
+    if keyed and not a.local:
+        fail("the build carries this PC's mesh key (config/lights.local.json): its images must not be published. "
+             "Build where there is no local config (CI), or pass --local for images that stay on this PC")
     for env in a.envs:
-        make_env(env, meta, a.out, version, stage)
+        make_env(env, meta, a.out, version, stage, "-local" if keyed else "")
 
     with open(os.path.join(a.out, "version.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"version": version, "stage": stage, "boards": a.envs}, f, indent=2)
