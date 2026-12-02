@@ -444,9 +444,11 @@ static void test_battery_poll() {
   uint32_t now = 100000;
   // ten minutes of a busy show: nothing
   for (int s = 0; s < 600; s++, now += 1000) TEST_ASSERT_EQUAL(-1, p.pick(now, false, true, 3, light));
-  // still for 1.9 s: nothing yet; at 2 s, light 0
+  // the last change at `still` (quiet counts from the last loop that saw one); still for 1.9 s:
+  // nothing yet; at 2 s, light 0
   const uint32_t still = now;
-  TEST_ASSERT_EQUAL(-1, p.pick(still, true, true, 3, light));
+  TEST_ASSERT_EQUAL(-1, p.pick(still, false, true, 3, light));
+  TEST_ASSERT_EQUAL(-1, p.pick(still + 1, true, true, 3, light));
   TEST_ASSERT_EQUAL(-1, p.pick(still + 1999, true, true, 3, light));
   TEST_ASSERT_EQUAL(0, p.pick(still + 2000, true, true, 3, light));
   p.asked(still + 2000, true);
