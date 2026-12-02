@@ -1,0 +1,10 @@
+# The Python tools CI installs (firmware.yml and release.yml: pip install -r firmware/requirements.txt),
+# pinned to exact versions so a new release on PyPI can't change a build or a release image
+# without a commit here (T-32). Top-level pins only: their dependencies are not pinned or hashed
+# (pip's --require-hashes needs every transitive package, including platform wheels such as
+# cryptography's, which takes a resolver run to produce).
+#
+# To move one: change the version here, push, and check the Firmware workflow passes.
+platformio==6.2.0
+# merge_bin for the full images (scripts/release_images.py); flash.py on a PC takes any 4.7+ 4.x
+esptool==4.14.0

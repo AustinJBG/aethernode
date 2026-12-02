@@ -11,7 +11,7 @@ const char *const kDiagnostic[] = {
     "ageS",      "agoS",     "allocFails", "apClients",  "artnetPackets", "btQueue",   "btSends",
     "btStartUs", "btStartUsMax", "encodeFails", "framesDropped", "framesIn", "framesOut", "heap",      "heapBlock",
     "heapKB",    "heapMin",  "locateS",    "otherUniverse", "radioFails", "rssi",    "sacnPackets",
-    "secondsLeft", "sends",  "seq",        "uptimeS",
+    "secondsLeft", "sends",  "seq",        "stackFree", "taskStackFree", "uptimeS",
 };
 
 struct Fnv {

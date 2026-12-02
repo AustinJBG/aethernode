@@ -60,7 +60,7 @@ licence texts are in those projects.
 | Tool | Licence | Notes |
 | --- | --- | --- |
 | Unity test framework | MIT | Native tests only |
-| ESP Web Tools (the web installer's flasher) | Apache-2.0 | Loaded by the installer page from unpkg, not copied here |
+| ESP Web Tools (the web installer's flasher) | Apache-2.0 | Served with the installer from this project's own site (one pinned version, checked against npm's hash when a release is published; A-154). Its bundle includes esptool-js (Apache-2.0), Lit (BSD-3-Clause), Material Web (Apache-2.0), the Improv Wi-Fi SDK (Apache-2.0) and tslib (0BSD); its licence file is copied beside it |
 | esptool | GPL-2.0-or-later | Run by `flash.py` and `flash.ps1` and by the build; not redistributed |
 | PlatformIO Core | Apache-2.0 | Build tool |
 

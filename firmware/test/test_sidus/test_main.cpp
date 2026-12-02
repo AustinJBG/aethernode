@@ -2,7 +2,10 @@
 // values become commands, the driver's scheduling, and sharing the radio with BR Mesh.
 #include <unity.h>
 
+#include <string>
+
 #include "../fakes.h"
+#include "aether/battery_poll.h"
 #include "aether/brmesh_driver.h"
 #include "aether/config.h"
 #include "aether/patch.h"
@@ -375,6 +378,101 @@ static void test_router_failing_sidus_lets_bulbs_go() {
   for (int i = 0; i < 2000; i++) r.router.tick(), r.clock.ms++;
   TEST_ASSERT_TRUE(r.enc.sent.size() >= 1);
   TEST_ASSERT_TRUE(r.sid.stats().sends >= 1);
+}
+
+// T-28: test_router_takes_turns only asked for "more than 15" each. In a 4 s fade both kinds of
+// light get a fair share of the air (each at least a third of the messages), and a second after
+// the fade stops each light holds its final value: the same as a rig that only ever had that value.
+static void test_router_share_and_final_values() {
+  struct R {
+    FakeClock clock;
+    FakeAdvertiser adv;
+    FakeEncoder enc;
+    BrMeshDriver mesh{adv, clock};
+    SidusDriver sid{adv, clock, enc};
+    RoutingDriver router{mesh, sid};
+    R() {
+      adv.clock = &clock;
+      const uint8_t key[4] = {1, 2, 3, 4};
+      mesh.begin();
+      mesh.setMeshKey(key);
+      mesh.tunables().advDurationMs = 50;
+      mesh.tunables().gapMs = 10;
+      sid.tunables().refreshMs = 0;
+      sid.configure({SidusLight{10, 0x0100, 5600, false}});
+    }
+    void set(uint8_t level) {
+      router.setFixture(1, fv(level, 255, 0, 0, 0));
+      router.setFixture(2, fv(level, 0, 255, 0, 0));
+      router.setFixture(10, fv(level, 0, 0, 0, 255));
+    }
+    void run(int ms) {
+      for (int i = 0; i < ms; i++) router.tick(), clock.ms++;
+    }
+  };
+  R r;
+  for (int step = 0; step < 40; step++) r.set(static_cast<uint8_t>(10 + step)), r.run(100);
+  const uint32_t bulbs = r.mesh.status().sends, aputure = r.sid.stats().sends, all = bulbs + aputure;
+  TEST_ASSERT_TRUE_MESSAGE(bulbs * 3 >= all, (std::to_string(bulbs) + " of " + std::to_string(all)).c_str());
+  TEST_ASSERT_TRUE_MESSAGE(aputure * 3 >= all, (std::to_string(aputure) + " of " + std::to_string(all)).c_str());
+  r.run(1000);
+  R end;  // the final value, and nothing before it
+  end.set(10 + 39);
+  end.run(1000);
+  for (uint8_t id : {1, 2}) {
+    LightCommand a, b;
+    TEST_ASSERT_TRUE(r.mesh.lastSent(id, a));
+    TEST_ASSERT_TRUE(end.mesh.lastSent(id, b));
+    TEST_ASSERT_TRUE(a == b);
+  }
+  TEST_ASSERT_FALSE(r.enc.sent.empty());
+  TEST_ASSERT_FALSE(end.enc.sent.empty());
+  TEST_ASSERT_TRUE(r.enc.sent.back() == end.enc.sent.back());
+}
+
+// T-24: the battery asks. None while the lights keep changing; once they are still for 2 s, one
+// ask a minute, each light in turn; a light that missed 3 asks only every 10th round; not ready
+// (a job running) waits without losing the turn, and an ask that couldn't start goes again
+static void test_battery_poll() {
+  BatteryPoll p;
+  uint8_t misses[3] = {0, 0, 0};
+  bool aputure[3] = {true, false, true};  // light 1 is a bulb
+  auto light = [&](size_t i, uint8_t &m) {
+    m = misses[i];
+    return aputure[i];
+  };
+  uint32_t now = 100000;
+  // ten minutes of a busy show: nothing
+  for (int s = 0; s < 600; s++, now += 1000) TEST_ASSERT_EQUAL(-1, p.pick(now, false, true, 3, light));
+  // still for 1.9 s: nothing yet; at 2 s, light 0
+  const uint32_t still = now;
+  TEST_ASSERT_EQUAL(-1, p.pick(still, true, true, 3, light));
+  TEST_ASSERT_EQUAL(-1, p.pick(still + 1999, true, true, 3, light));
+  TEST_ASSERT_EQUAL(0, p.pick(still + 2000, true, true, 3, light));
+  p.asked(still + 2000, true);
+  now = still + 2000;
+  TEST_ASSERT_EQUAL(-1, p.pick(now + 59999, true, true, 3, light));  // once a minute
+  // a job running when its minute comes: it waits, and light 2 is next after
+  TEST_ASSERT_EQUAL(-1, p.pick(now + 60000, true, false, 3, light));
+  TEST_ASSERT_EQUAL(2, p.pick(now + 60001, true, true, 3, light));
+  // couldn't start: the same light again
+  p.asked(now + 60001, false);
+  TEST_ASSERT_EQUAL(2, p.pick(now + 60002, true, true, 3, light));
+  p.asked(now + 60002, true);
+  now += 60002;
+  TEST_ASSERT_EQUAL(0, p.pick(now + 60000, true, true, 3, light));  // round and round
+  p.asked(now + 60000, true);
+  now += 60000;
+  // light 2 switched off (3 asks missed): skipped, except every 10th round
+  misses[2] = 3;
+  int asks2 = 0;
+  for (int r = 0; r < 20; r++) {
+    now += 60000;
+    const int i = p.pick(now, true, true, 3, light);
+    if (i == 2) asks2++;
+    if (i >= 0) p.asked(now, true);
+  }
+  TEST_ASSERT_TRUE(asks2 >= 1 && asks2 <= 3);
 }
 
 static void test_config_aputure_lights() {
@@ -1080,6 +1178,8 @@ int main() {
   RUN_TEST(test_driver_refresh_and_no_keys);
   RUN_TEST(test_configure_keeps_state_and_rerenders);
   RUN_TEST(test_router_takes_turns);
+  RUN_TEST(test_router_share_and_final_values);
+  RUN_TEST(test_battery_poll);
   RUN_TEST(test_config_aputure_lights);
   RUN_TEST(test_openclapper_vectors);
   RUN_TEST(test_cct_above_10000);

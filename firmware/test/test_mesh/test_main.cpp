@@ -582,8 +582,27 @@ void test_keys_wait_for_a_job() {
   TEST_ASSERT_FALSE(k.net().have);
 }
 
+// T-13: at the end of the 24-bit count no number is handed out (one more would wrap to 0, a number
+// the lights have seen); a fresh address counts from 1 again
+void test_sequence_numbers_stop_at_24_bits() {
+  SeqAlloc a;
+  a.begin(0xFFFFFE);
+  uint32_t upTo = 0;
+  TEST_ASSERT_TRUE(a.due(0, upTo));
+  a.stored(upTo, true, 0);
+  TEST_ASSERT_EQUAL_UINT32(0xFFFFFE, a.take());
+  TEST_ASSERT_EQUAL_UINT32(0xFFFFFF, a.take());
+  TEST_ASSERT_EQUAL_UINT32(0, a.take());
+  TEST_ASSERT_EQUAL_UINT32(0, a.take());
+  a.restart(1);
+  TEST_ASSERT_TRUE(a.due(0, upTo));
+  a.stored(upTo, true, 0);
+  TEST_ASSERT_EQUAL_UINT32(1, a.take());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_sequence_numbers_stop_at_24_bits);
   RUN_TEST(test_aes);
   RUN_TEST(test_cmac);
   RUN_TEST(test_ccm_vectors);

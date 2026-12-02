@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AetherNode installer</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<!-- ESP Web Tools (Apache-2.0, https://github.com/esphome/esp-web-tools): flashes over Web Serial -->
-<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<!-- ESP Web Tools (Apache-2.0, https://github.com/esphome/esp-web-tools): flashes over Web Serial.
+     Served from this site, one exact version (EWT_VERSION in .github/workflows/release.yml copies
+     its dist/web here as esp-web-tools/), not from a CDN that hands out whatever 10.x is newest. -->
+<script type="module" src="esp-web-tools/install-button.js"></script>
 <style>
   :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #1b1e23; --muted: #5d6470;
           --line: #d9dde3; --accent: #2f6fde; --warn: #9a5b00; }

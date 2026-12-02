@@ -193,6 +193,11 @@ class Playback {
   // The last minute run (dayKey * 1440 + minute, -1 = none): kept over a restart (A-77)
   int32_t lastScheduleKey() const { return lastScheduleKey_; }
   void setLastScheduleKey(int32_t k) { lastScheduleKey_ = k; }
+  // A cluster member, which doesn't run the schedule (the leader does): it notes each minute as
+  // seen, so that taking over the lead mid-minute doesn't run that minute's events again (T-10: a
+  // Go run by the old leader at 18:30:00 ran a second time on the new one, advancing the list
+  // twice). Minutes after the last one seen still catch up as usual.
+  void scheduleSeen(int dayKey, int minuteOfDay) { lastScheduleKey_ = dayKey * 1440 + minuteOfDay; }
 
   // Advance fades and cue timing; feeds the merger. Call before the merger ticks.
   void tick();

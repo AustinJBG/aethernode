@@ -20,7 +20,7 @@ make images of one unless --local is given, and then names every file "-local". 
 published or handed to anyone else (CI builds have no local config, so no key).
 
 Run from the repo root:  python scripts/release_images.py --out site esp32dev wt32-eth01
-Needs PlatformIO and esptool (pip install platformio "esptool>=4.7,<5").
+Needs PlatformIO and esptool (pip install -r firmware/requirements.txt: the versions CI uses).
 """
 import argparse
 import json

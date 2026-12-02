@@ -147,8 +147,11 @@ struct SeqAlloc {
     next = from ? from : 1;
     saved = 0;
   }
-  // The next number, 0 if none is safe yet
-  uint32_t take() { return next < saved ? next++ : 0; }
+  // The next number, 0 if none is safe yet. Never past kLast (the field is 24 bits: one more would
+  // wrap to a number the lights have seen, T-13). The node takes a fresh address well before that
+  // (sidusSeqSpent); this is the backstop.
+  static constexpr uint32_t kLast = 0xFFFFFF;
+  uint32_t take() { return next < saved && next <= kLast ? next++ : 0; }
   // True: store upTo now (outside the lock), then call stored()
   bool due(uint32_t now, uint32_t &upTo) {
     if (storing || next + kMargin < saved) return false;

@@ -61,6 +61,10 @@ uint32_t crashCount();
 uint32_t allocFails();
 // The biggest block that can be allocated now
 size_t largestBlock();
+// Stack never used so far, in bytes: the main loop's (read once a second), the loop watchdog's
+// (-1 before it starts). T-23
+uint32_t loopStackFree();
+int watchStackFree();
 // Memory is low: less than this is free, or the biggest block is small
 constexpr size_t kLowFree = 20 * 1024, kLowBlock = 8 * 1024;
 bool memoryLow();

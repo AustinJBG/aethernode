@@ -1131,6 +1131,137 @@ static void test_a_called_off_sleep_stays_off() {
   TEST_ASSERT_EQUAL(1, drv.sleeps.size());
 }
 
+// T-18: a node with no lights runs and sends nothing. One with the most lights its settings allow
+// gives every one of them its value: 102 five-channel lights fill a universe (SPEC), and with one
+// channel each, every light ID there is (255).
+static void test_zero_and_most_lights() {
+  {
+    NodeRig r;
+    r.cfg.fixtures.clear();
+    r.node.applyConfig(r.cfg);
+    TEST_ASSERT_EQUAL(0, r.node.patch().size());
+    std::vector<uint8_t> s(512, 255);
+    r.sacnFrame(s, 1);
+    r.run(100);
+    r.node.merger().setBlackout(true);
+    r.run(20);
+    TEST_ASSERT_EQUAL(0, r.drv.sets.size());
+    TEST_ASSERT_EQUAL(1, r.node.stats().sacnPackets);
+    TEST_ASSERT_FALSE(r.node.park(1, FixtureValues()));
+    TEST_ASSERT_FALSE(r.node.identify(1, 1000));
+    TEST_ASSERT_EQUAL(0, r.node.output(0).dim);
+  }
+  {
+    NodeRig r;
+    r.cfg.fixtures.clear();
+    for (int id = 1; id <= 102; id++) TEST_ASSERT_TRUE(addLight(r.cfg, static_cast<uint8_t>(id)));
+    TEST_ASSERT_FALSE(addLight(r.cfg, 103));  // the universe is full
+    r.node.applyConfig(r.cfg);
+    TEST_ASSERT_EQUAL(102, r.node.patch().size());
+    std::vector<uint8_t> s(512, 0);
+    for (int k = 0; k < 102; k++) s[5 * k] = static_cast<uint8_t>(k + 1), s[5 * k + 1] = static_cast<uint8_t>(254 - k);
+    r.sacnFrame(s, 1);
+    r.run(20);
+    for (int id = 1; id <= 102; id++) {
+      const FixtureValues *v = r.drv.last(static_cast<uint16_t>(id));
+      TEST_ASSERT_NOT_NULL(v);
+      TEST_ASSERT_EQUAL(id, v->dim);
+      TEST_ASSERT_EQUAL(255 - id, v->r);
+    }
+  }
+  {
+    NodeRig r;
+    r.cfg.fixtures.clear();
+    for (int id = 1; id <= 255; id++) {
+      FixtureConfig f;
+      f.lightId = static_cast<uint8_t>(id);
+      f.address = static_cast<uint16_t>(id);
+      f.personality = Personality::Ch1;
+      r.cfg.fixtures.push_back(f);
+    }
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(validateConfig(r.cfg, err), err.c_str());
+    TEST_ASSERT_EQUAL(0, freeLightId(r.cfg));  // every light ID is in use
+    r.node.applyConfig(r.cfg);
+    TEST_ASSERT_EQUAL(255, r.node.patch().size());
+    std::vector<uint8_t> s(512, 0);
+    for (int id = 1; id <= 255; id++) s[id - 1] = static_cast<uint8_t>(id);
+    r.sacnFrame(s, 1);
+    r.run(20);
+    for (int id = 1; id <= 255; id++) {
+      const FixtureValues *v = r.drv.last(static_cast<uint16_t>(id));
+      TEST_ASSERT_NOT_NULL(v);
+      TEST_ASSERT_EQUAL(id, v->dim);
+      TEST_ASSERT_EQUAL(255, v->r);  // a one-channel light's colour is fixed: white from the RGB
+    }
+  }
+}
+
+// T-25: a glide keeps time in the low 16 bits of the clock (Pace::stepMs). One that runs over
+// their wrap (every 65,536 ms) or the clock's own (at 49.7 days) steps as any other: the same
+// 98-101 rising steps of 1% as test_speed_steps, none skipped or repeated.
+static void test_speed_across_clock_wraps() {
+  // 62536: the 16-bit clock wraps 3 s into the glide. 0xFFFFF000: both wrap 4,096 ms in.
+  for (uint32_t start : {62536u, 0xFFFFF000u}) {
+    NodeRig r;
+    r.clock.ms = start;
+    r.cfg.fixtures[0].speed = 10;  // light 1: 10%/s, a step each 100 ms
+    r.node.applyConfig(r.cfg);
+    TEST_ASSERT_EQUAL(10, r.node.speed(1));
+    FixtureValues full;
+    full.dim = 255, full.w = 255;
+    r.node.park(1, full);
+    r.run(20);
+    TEST_ASSERT_TRUE(r.drv.last(1)->dim <= 6);
+    r.run(5000);
+    const uint8_t mid = r.drv.last(1)->dim;
+    TEST_ASSERT_TRUE(mid >= 120 && mid <= 140);
+    r.run(6000);
+    TEST_ASSERT_EQUAL(255, r.drv.last(1)->dim);
+    int prev = -1;
+    size_t steps = 0;
+    for (const auto &e : r.drv.sets) {
+      if (e.first != 1) continue;
+      TEST_ASSERT_TRUE(e.second.dim > prev);
+      TEST_ASSERT_TRUE(prev < 0 || e.second.dim - prev <= 3);  // 1% = 2 or 3 of 255
+      TEST_ASSERT_EQUAL(255, e.second.w);
+      prev = e.second.dim;
+      steps++;
+    }
+    TEST_ASSERT_TRUE(steps >= 98 && steps <= 101);
+  }
+}
+
+// T-28: a Flash ends on time. The page asks for 5 s unless told otherwise, 0.5-120 s (web.cpp):
+// at the last tick before its end the light still shows the Flash, and from the tick at its end
+// the console's look, with the console sending all the while.
+static void test_identify_releases_on_time() {
+  for (uint32_t dur : {500u, 5000u}) {
+    NodeRig r;
+    std::vector<uint8_t> s(512, 0);
+    s[0] = 10, s[1] = 255;  // light 1: dim red
+    uint8_t seq = 1;
+    r.sacnFrame(s, seq++);
+    r.run(20);
+    TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+    const uint32_t t0 = r.clock.ms;
+    TEST_ASSERT_TRUE(r.node.identify(1, dur));
+    auto runTo = [&](uint32_t ms) {  // ticks every 10 ms up to t0 + ms (not at it), the console every 100
+      while (r.clock.ms - t0 < ms) {
+        if ((r.clock.ms - t0) % 100 == 0) r.sacnFrame(s, seq++);
+        r.node.tick();
+        r.clock.ms += 10;
+      }
+    };
+    runTo(dur);  // the last tick 10 ms before the end
+    TEST_ASSERT_EQUAL(0, r.drv.last(1)->r);  // the Flash (white, or off between): not the console's red
+    runTo(dur + 60);  // ticks at the end and 50 ms after
+    TEST_ASSERT_EQUAL(10, r.drv.last(1)->dim);
+    TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);
+    TEST_ASSERT_EQUAL(0, r.drv.last(1)->w);
+  }
+}
+
 // Stand-in for AES-GCM: XOR with a stream from the password, salt and IV; the tag over the
 // password and the text, so a wrong password or a changed byte is caught
 struct FakeBackupCipher : backup::Cipher {
@@ -1319,6 +1450,9 @@ int main(int, char **) {
   RUN_TEST(test_flash_ends_after_a_settings_change);
   RUN_TEST(test_blackout_reaches_held_lights_after_a_settings_change);
   RUN_TEST(test_a_called_off_sleep_stays_off);
+  RUN_TEST(test_zero_and_most_lights);
+  RUN_TEST(test_speed_across_clock_wraps);
+  RUN_TEST(test_identify_releases_on_time);
   RUN_TEST(test_backup_keeps_every_secret_out_of_the_readable_part);
   return UNITY_END();
 }

@@ -74,8 +74,8 @@ std::string showToJson(const Show &show) {
     JsonObject o = sch.add<JsonObject>();
     o["on"] = e.on;
     o["name"] = e.name;
-    char t[6];
-    snprintf(t, sizeof(t), "%02u:%02u", e.minute / 60, e.minute % 60);
+    char t[12];  // ("HH:MM"; room for any number, so the compiler can see nothing is cut)
+    snprintf(t, sizeof(t), "%02u:%02u", static_cast<unsigned>(e.minute / 60), static_cast<unsigned>(e.minute % 60));
     o["time"] = t;
     o["days"] = e.days;
     o["do"] = kDo[static_cast<int>(e.act)];

@@ -56,7 +56,7 @@ constexpr size_t kHeader = 8, kTag = 8;
 constexpr size_t kMaxBody = kMaxFrame - kHeader - kTag;
 constexpr size_t kChunkHead = 20;
 constexpr size_t kChunkData = kMaxBody - kChunkHead;
-constexpr size_t kMaxBlob = 64 * 1024;
+constexpr size_t kMaxBlob = 64 * 1024;  // the biggest version taken; a bigger one is refused as too big (takeTooBig)
 constexpr uint32_t kRefuseMs = 30000;  // how long a version the app couldn't use is left alone
 
 // Whether there's memory to apply a received version of `blobBytes`: the text is parsed into a

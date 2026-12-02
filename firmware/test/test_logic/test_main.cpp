@@ -305,8 +305,35 @@ static void test_stuck_report_names_the_stage() {
   TEST_ASSERT_EQUAL(11, strlen(small));
 }
 
+// T-15: the loop watchdog's sums. A beat made after the watchdog read the time is not "stuck" (it
+// was 4294967 s and restarted a node mid-show); 19,999 ms quiet is fine and 20,000 is not, across
+// the 49.7-day wrap too
+static void test_watchdog_arithmetic() {
+  using namespace loop_stage;
+  TEST_ASSERT_FALSE(stuck(1000, 1005, 20000));
+  TEST_ASSERT_EQUAL_INT32(-5, quietMs(1000, 1005));
+  TEST_ASSERT_FALSE(stuck(20999, 1000, 20000));
+  TEST_ASSERT_TRUE(stuck(21000, 1000, 20000));
+  TEST_ASSERT_EQUAL_INT32(19, quietMs(3, 0xFFFFFFF0u));
+  TEST_ASSERT_FALSE(stuck(3, 0xFFFFFFF0u, 20000));
+  TEST_ASSERT_TRUE(stuck(19984, 0xFFFFFFF0u, 20000));
+  TEST_ASSERT_FALSE(stuck(0xFFFFFFF0u, 3, 20000));  // a beat just after the wrap, read before it
+  // the out-of-memory window
+  TEST_ASSERT_TRUE(failedJustBefore(100, 95));
+  TEST_ASSERT_FALSE(failedJustBefore(100, 94));
+  TEST_ASSERT_FALSE(failedJustBefore(5, 100));  // stamped after the crash: not this crash's
+  char b[24];
+  duration(b, sizeof b, 119);
+  TEST_ASSERT_EQUAL_STRING("119 s", b);
+  duration(b, sizeof b, 900);
+  TEST_ASSERT_EQUAL_STRING("15 min", b);
+  duration(b, sizeof b, 3 * 3600 + 7 * 60 + 5);
+  TEST_ASSERT_EQUAL_STRING("3 h 7 min", b);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_watchdog_arithmetic);
   RUN_TEST(test_stuck_report_names_the_stage);
   RUN_TEST(test_map_off_cases);
   RUN_TEST(test_map_color_and_brightness);

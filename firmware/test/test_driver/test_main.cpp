@@ -501,6 +501,29 @@ static void test_a_rush_reaches_every_light_fast() {
   TEST_ASSERT_EQUAL_UINT32(60, r.adv.started[before + 1].at - r.adv.started[before].at);
 }
 
+// T-18: the radio refuses every start for 5 s (seen mid-cue: the controller reporting advertising
+// errors) while three lights change 50 times. Once it's back each light gets its newest value,
+// once: no burst of the stale ones, nothing sent while it was down.
+static void test_radio_down_then_recovers() {
+  Rig r;
+  r.adv.failUntil = r.clock.ms + 5000;
+  for (int i = 1; i <= 50; i++) {
+    for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(i)), true);
+    r.run(100);
+  }
+  TEST_ASSERT_EQUAL(0, r.adv.started.size());
+  TEST_ASSERT_TRUE(r.adv.attempts > 0);
+  r.run(2000);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  for (uint8_t id = 1; id <= 3; id++) {
+    LightCommand last;
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, last));
+    TEST_ASSERT_TRUE(last == LightCommand::on(50));
+  }
+  for (const auto &p : r.adv.started) TEST_ASSERT_TRUE(p.at >= r.adv.failUntil);
+  TEST_ASSERT_TRUE(r.drv.idle());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -528,5 +551,6 @@ int main(int, char **) {
   RUN_TEST(test_ring);
   RUN_TEST(test_queue_wraps_and_retries_at_front);
   RUN_TEST(test_a_rush_reaches_every_light_fast);
+  RUN_TEST(test_radio_down_then_recovers);
   return UNITY_END();
 }

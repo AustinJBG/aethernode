@@ -35,5 +35,11 @@ void describe(char *out, size_t cap, uint8_t stage, const char *route) {
     snprintf(out, cap, "It was in %s", n);
 }
 
+void duration(char *out, size_t cap, uint32_t s) {
+  if (s < 120) snprintf(out, cap, "%u s", static_cast<unsigned>(s));
+  else if (s < 7200) snprintf(out, cap, "%u min", static_cast<unsigned>(s / 60));
+  else snprintf(out, cap, "%u h %u min", static_cast<unsigned>(s / 3600), static_cast<unsigned>(s % 3600 / 60));
+}
+
 }  // namespace loop_stage
 }  // namespace aether

@@ -2,6 +2,7 @@
 // checks the newest release matches the firmware version in version.h, and keeps the version in
 // README's Status line in step with it (the front page said 0.17.0 two minor versions on).
 // Run: node scripts/changelog-md.mjs   (add --check to only verify, for CI)
+// Tests: node --test scripts/changelog.test.mjs (the CLI below only runs when this is the script run)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -54,6 +55,56 @@ export function numberingFault(log) {
   return '';
 }
 
+// Stage labels a release may carry ("" or none: a stable release). InDev until the planned
+// features are in, then Alpha; Beta and RC are there for when it gets that far.
+export const STAGES = ['InDev', 'Alpha', 'Beta', 'RC'];
+export const TYPES = ['added', 'changed', 'fixed', 'removed'];
+
+// The shape of the whole file, every release (T-29): --check used to look only at the top entry,
+// so a duplicated version, a release out of order, a typo'd type ("fix") or an empty title further
+// down went into CHANGELOG.md, the page's changelog and the release notes. Returns the faults,
+// each naming the release; [] if there are none.
+export function validate(log) {
+  const faults = [];
+  if (!log || !Array.isArray(log.releases) || log.releases.length === 0) return ['changelog.json has no "releases" list'];
+  const semver = /^(\d+)\.(\d+)\.(\d+)$/;
+  const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+  const seen = new Set();
+  let prev = null;  // the release above (newer)
+  log.releases.forEach((r, i) => {
+    const name = typeof r?.version === 'string' && r.version ? r.version : `release #${i + 1}`;
+    const bad = (msg) => faults.push(`${name}: ${msg}`);
+    const v = semver.exec(r?.version ?? '');
+    if (!v) bad(`version "${r?.version}" is not like 1.2.3`);
+    else if (seen.has(r.version)) bad('the version appears more than once');
+    seen.add(r?.version);
+    if (r?.stage !== undefined && r.stage !== '' && !STAGES.includes(r.stage)) bad(`stage "${r.stage}" is not one of ${STAGES.join(', ')} (or none)`);
+    const dateOk = typeof r?.date === 'string' && isoDate.test(r.date) && !Number.isNaN(Date.parse(r.date + 'T00:00:00Z')) &&
+      new Date(r.date + 'T00:00:00Z').toISOString().startsWith(r.date);
+    if (!dateOk) bad(`date "${r?.date}" is not a real YYYY-MM-DD date`);
+    if (prev) {
+      const pv = semver.exec(prev.version ?? '');
+      if (v && pv) {
+        const a = v.slice(1).map(Number), b = pv.slice(1).map(Number);
+        const cmp = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+        if (cmp >= 0 && r.version !== prev.version) bad(`it is listed below ${prev.version}, but is not older: newest first`);
+      }
+      if (dateOk && typeof prev.date === 'string' && isoDate.test(prev.date) && r.date > prev.date) {
+        bad(`dated ${r.date}, after ${prev.version} above it (${prev.date}): dates must not go up down the list`);
+      }
+    }
+    if (!Array.isArray(r?.entries) || r.entries.length === 0) bad('it has no entries');
+    else r.entries.forEach((e, j) => {
+      const at = `entry ${j + 1}${typeof e?.title === 'string' && e.title.trim() ? ` ("${e.title}")` : ''}`;
+      if (!TYPES.includes(e?.type)) bad(`${at}: type "${e?.type}" is not one of ${TYPES.join(', ')}`);
+      if (typeof e?.title !== 'string' || !e.title.trim()) bad(`${at}: no title`);
+      if (typeof e?.detail !== 'string' || !e.detail.trim()) bad(`${at}: no detail`);
+    });
+    prev = r;
+  });
+  return faults;
+}
+
 export function firmwareVersion(headerText) {
   const v = /#define AETHER_FW_VERSION "([^"]+)"/.exec(headerText)?.[1];
   const s = /#define AETHER_FW_STAGE "([^"]*)"/.exec(headerText)?.[1];
@@ -63,6 +114,11 @@ export function firmwareVersion(headerText) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const log = JSON.parse(readFileSync(new URL('changelog.json', root), 'utf8'));
   const fw = firmwareVersion(readFileSync(new URL('firmware/lib/aether_core/src/aether/version.h', root), 'utf8'));
+  const faults = validate(log);
+  if (faults.length) {
+    for (const f of faults) console.error('changelog.json: ' + f);
+    process.exit(1);
+  }
   const top = log.releases[0];
   if (top.version !== fw.version || (top.stage || '') !== (fw.stage || '')) {
     console.error(`changelog.json says ${top.version} ${top.stage}, version.h says ${fw.version} ${fw.stage}`);

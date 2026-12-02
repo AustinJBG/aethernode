@@ -52,6 +52,10 @@ volatile uint32_t g_fails = 0;
 volatile uint32_t g_beatMs = 0;
 
 void (*volatile g_everySecond)() = nullptr;
+// Each task's stack never used so far, in bytes (T-23: the stack sizes were guesses both ways;
+// now the status and the 10-minute MEM line show the readings to size them from)
+TaskHandle_t g_watchTask = nullptr;
+uint32_t g_loopStackFree = 0;
 
 // Watches the main loop from its own task (core 0, above the loop's priority)
 void watchTask(void *) {
@@ -59,8 +63,9 @@ void watchTask(void *) {
     vTaskDelay(pdMS_TO_TICKS(1000));
     if (void (*fn)() = g_everySecond) fn();
     const uint32_t beat = g_beatMs;  // first: a beat after millis() made it wrap (a false "stuck")
-    const int32_t quiet = static_cast<int32_t>(millis() - beat);
-    if (quiet < static_cast<int32_t>(kStuckMs)) continue;
+    const uint32_t now = millis();
+    if (!aether::loop_stage::stuck(now, beat, kStuckMs)) continue;  // (the arithmetic: loop_stage.h, tested)
+    const int32_t quiet = aether::loop_stage::quietMs(now, beat);
     g_kept.stuck = quiet / 1000;
     ets_printf("\nSTUCK: the main loop hasn't run for %u s (in %s %s): crashing on purpose to save where it is\n", (unsigned)(quiet / 1000),
                aether::loop_stage::name(g_kept.stage), g_kept.route);
@@ -87,9 +92,7 @@ void IRAM_ATTR onAllocFailed(size_t size, uint32_t caps, const char *fn) {
 
 std::string duration(uint32_t s) {
   char b[32];
-  if (s < 120) snprintf(b, sizeof(b), "%u s", (unsigned)s);
-  else if (s < 7200) snprintf(b, sizeof(b), "%u min", (unsigned)(s / 60));
-  else snprintf(b, sizeof(b), "%u h %u min", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+  aether::loop_stage::duration(b, sizeof b, s);
   return b;
 }
 
@@ -127,7 +130,7 @@ std::string report(int why) {
   }
   char b[160];
   // Out of memory: an allocation failed within a few seconds of the crash
-  if (g_keptValid && g_atBoot.fails && g_atBoot.upS - g_atBoot.failUpS <= 5) {
+  if (g_keptValid && g_atBoot.fails && aether::loop_stage::failedJustBefore(g_atBoot.upS, g_atBoot.failUpS)) {
     snprintf(b, sizeof(b), ": out of memory (needed %u bytes%s%.*s; %u free, biggest block %u)", (unsigned)g_atBoot.failSize,
              g_atBoot.failFn[0] ? " in " : "", (int)sizeof(g_atBoot.failFn), g_atBoot.failFn, (unsigned)g_atBoot.failFree,
              (unsigned)g_atBoot.failBlock);
@@ -199,7 +202,7 @@ void begin() {
   g_kept.magic = kMagic;
   heap_caps_register_failed_alloc_callback(onAllocFailed);
   g_beatMs = millis();
-  xTaskCreatePinnedToCore(watchTask, "loopwatch", 2048, nullptr, 5, nullptr, 0);
+  xTaskCreatePinnedToCore(watchTask, "loopwatch", 2048, nullptr, 5, &g_watchTask, 0);
 
   Preferences p;
   if (p.begin("diag", false)) {
@@ -256,15 +259,20 @@ int resetCode() { return g_code; }
 
 uint32_t uptimeS() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
 
+uint32_t loopStackFree() { return g_loopStackFree; }
+int watchStackFree() { return g_watchTask ? static_cast<int>(uxTaskGetStackHighWaterMark(g_watchTask)) : -1; }
+
 void loop(uint32_t nowMs) {
   g_beatMs = nowMs;
   static uint32_t at = 0;
   if (nowMs - at < 1000) return;  // walking the heap costs a little: once a second
   at = nowMs;
   g_kept.upS = uptimeS();
+  g_loopStackFree = uxTaskGetStackHighWaterMark(nullptr);  // (this is the loop's task)
   if (g_kept.upS % 600 == 0)
-    Serial.printf("MEM %u KB free, lowest %u KB, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),
-                  (unsigned)(ESP.getMinFreeHeap() / 1024), (unsigned)(largestBlock() / 1024));
+    Serial.printf("MEM %u KB free, lowest %u KB, biggest block %u KB; stack never used: loop %u, watch %d bytes\n",
+                  (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getMinFreeHeap() / 1024),
+                  (unsigned)(largestBlock() / 1024), (unsigned)g_loopStackFree, watchStackFree());
   if (memoryLow()) {
     if (!g_lowSaid)
       Serial.printf("WARN memory low: %u KB free, biggest block %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024),

@@ -1,8 +1,13 @@
 // The Nodes list: heartbeats round-trip, our own and junk are ignored, quiet nodes are forgotten.
 #include <unity.h>
 
+#include <cctype>
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
+#include "aether/config.h"
 #include "aether/peers.h"
 
 using namespace aether;
@@ -233,6 +238,89 @@ static void test_a_member_lends_its_clock() {
   TEST_ASSERT_EQUAL_UINT32(0, back.clockS);
 }
 
+// Stand-in for the firmware's HMAC keyed by a whole cluster key
+static peers::Mac keyMac(const uint8_t key[16]) {
+  const std::vector<uint8_t> k(key, key + 16);
+  return [k](const char *t, size_t n, uint8_t out[8]) {
+    uint64_t h = 1469598103934665603ull;
+    for (uint8_t b : k) h = (h ^ b) * 1099511628211ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ static_cast<uint8_t>(t[i])) * 1099511628211ull;
+    for (int i = 0; i < 8; i++) out[i] = static_cast<uint8_t>(h >> (8 * i));
+  };
+}
+
+static std::string hexOf(const uint8_t *p, size_t n, bool upper) {
+  std::string s;
+  char b[3];
+  for (size_t i = 0; i < n; i++) {
+    snprintf(b, sizeof(b), upper ? "%02X" : "%02x", p[i]);
+    s += b;
+  }
+  return s;
+}
+
+// T-28: a heartbeat goes to the whole network, signed or not, so nothing secret may be in it. It's
+// built here as main.cpp's selfInfo() builds it (the name, light count and cluster from the
+// settings), from settings with every secret set, and signed with the cluster key: none of the
+// secrets is in its bytes, as text, as hex in either case or as raw bytes, and no field names one.
+static void test_heartbeat_has_no_secrets() {
+  NodeConfig c;
+  c.name = "booth-2";
+  c.wifiSsid = "Venue";
+  c.wifiPass = "wifi-test-value-1";
+  c.apPass = "ap-test-value-22";
+  c.adminPass = "admin-test-value-3";
+  c.apiToken = "token-test-value-4";
+  c.clusterApPass = "cluster-ap-value-5";
+  c.hasMeshKey = true;
+  for (int i = 0; i < 4; i++) c.meshKey[i] = static_cast<uint8_t>(0xA1 + i);
+  c.clusterName = "Main stage";
+  c.hasSidusKeys = true;
+  for (int i = 0; i < 16; i++) {
+    c.clusterKey[i] = static_cast<uint8_t>(0x10 + i);
+    c.sidusNetKey[i] = static_cast<uint8_t>(0x30 + i);
+    c.sidusAppKey[i] = static_cast<uint8_t>(0x50 + i);
+  }
+  FixtureConfig ap;
+  ap.lightId = 1;
+  ap.aputure = true;
+  ap.meshAddr = 0x0100;
+  for (int i = 0; i < 16; i++) ap.devKey[i] = static_cast<uint8_t>(0x70 + i);
+  c.fixtures.push_back(ap);
+
+  peers::Info i = node("aethernode-ab12", "x");
+  i.name = c.name;
+  i.lights = static_cast<uint16_t>(c.fixtures.size());
+  i.cluster = c.clusterName;
+  i.trial = true;
+  i.heapKB = 52, i.heapMinKB = 35, i.restart = "power on", i.crashes = 1;
+  i.clockS = 1764600000;
+  const std::string hb = peers::heartbeat(i, keyMac(c.clusterKey));
+  TEST_ASSERT_TRUE(peers::signedBy(hb.data(), hb.size(), keyMac(c.clusterKey)));  // (the key was used)
+  TEST_ASSERT_TRUE(hb.find("booth-2") != std::string::npos);
+
+  for (const std::string *s : {&c.wifiPass, &c.apPass, &c.adminPass, &c.apiToken, &c.clusterApPass})
+    TEST_ASSERT_TRUE_MESSAGE(hb.find(*s) == std::string::npos, s->c_str());
+  struct Key {
+    const char *what;
+    const uint8_t *p;
+    size_t n;
+  };
+  const Key keys[] = {{"mesh key", c.meshKey, 4},
+                      {"cluster key", c.clusterKey, 16},
+                      {"Sidus network key", c.sidusNetKey, 16},
+                      {"Sidus app key", c.sidusAppKey, 16},
+                      {"device key", c.fixtures[0].devKey, 16}};
+  for (const Key &k : keys) {
+    TEST_ASSERT_TRUE_MESSAGE(hb.find(hexOf(k.p, k.n, false)) == std::string::npos, k.what);
+    TEST_ASSERT_TRUE_MESSAGE(hb.find(hexOf(k.p, k.n, true)) == std::string::npos, k.what);
+    TEST_ASSERT_TRUE_MESSAGE(hb.find(std::string(reinterpret_cast<const char *>(k.p), k.n)) == std::string::npos, k.what);
+  }
+  std::string lower = hb;
+  for (char &ch : lower) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+  for (const char *w : {"pass", "key", "token", "secret"}) TEST_ASSERT_TRUE_MESSAGE(lower.find(w) == std::string::npos, w);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_heartbeat_round_trip);
@@ -244,5 +332,6 @@ int main() {
   RUN_TEST(test_full_table_drops_the_stalest);
   RUN_TEST(test_signed_heartbeats);
   RUN_TEST(test_a_member_lends_its_clock);
+  RUN_TEST(test_heartbeat_has_no_secrets);
   return UNITY_END();
 }

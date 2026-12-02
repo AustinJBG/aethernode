@@ -36,10 +36,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini', 'firmware/requirements.txt') }}
           restore-keys: platformio-${{ runner.os }}-
 
-      - run: pip install --upgrade platformio "esptool>=4.7,<5"
+      # Exact versions (firmware/requirements.txt), so PyPI can't change a build without a commit
+      - run: pip install -r requirements.txt
 
       # The native tests compile with the host's g++
       - name: Check host compiler
@@ -75,19 +76,91 @@ jobs:
         working-directory: .
         run: AETHER_FEED_DIR="$RUNNER_TEMP/ota" node firmware/web/test/page-test.mjs
 
-      # Each board's firmware must leave room in its 1,966,080-byte app slot (min_spiffs.csv): a
-      # build past 90% fails here, long before one too big to install at all (O-04)
-      - name: Firmware fits its slot (at most 90%)
+      # Each board's size against its budget (scripts/size_gate.py, table in the run's summary):
+      # firmware.bin at most 90% of its 1,966,080-byte app slot (min_spiffs.csv), long before one
+      # too big to install at all (O-04); static RAM (.dram0.data + .bss from the ELF), which is
+      # gone before the heap Wi-Fi, Bluetooth and the web server share; and the gzipped control
+      # page. A change that needs more raises the budget in the script, on purpose (T-20, T-23)
+      - name: Firmware size within budget (flash, RAM, page)
+        run: python ../scripts/size_gate.py esp32dev wt32-eth01
+
+  # REPORT ONLY (T-30): static analysis (cppcheck through `pio check`) and line coverage of the
+  # native tests, written to the run's summary. Neither can fail the workflow yet: nobody has seen
+  # how many defects cppcheck finds in this code, so it reports until the findings are triaged and
+  # a threshold is chosen. Then drop the continue-on-error lines (and add --fail-on-defect=high to
+  # pio check, or a minimum to gcovr with --fail-under-line) to make them gates.
+  analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true # report only: a failure here never fails the workflow
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Restore only: the firmware job saves this cache with everything the builds need, and a
+      # save from here first (with less in it) would keep it from doing so
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini', 'firmware/requirements.txt') }}
+          restore-keys: platformio-${{ runner.os }}-
+
+      # gcovr only for the coverage report, pinned like the rest
+      - run: pip install -r requirements.txt gcovr==8.8
+
+      # cppcheck over this project's own code only (src/ and lib/aether_core), not the Arduino core
+      # or the IDF (--skip-packages). Defects are counted into the summary; the full list is in this
+      # step's log.
+      - name: Static analysis (report only)
+        continue-on-error: true
         run: |
-          slot=1966080; max=$((slot * 90 / 100))
-          for env in esp32dev wt32-eth01; do
-            size=$(stat -c %s ".pio/build/$env/firmware.bin")
-            echo "$env: $size bytes, $((size * 100 / slot))% of the slot (at most $max)"
-            if [ "$size" -gt "$max" ]; then
-              echo "::error::$env firmware.bin is $size bytes, over 90% of its $slot-byte slot"
-              exit 1
-            fi
-          done
+          set -o pipefail
+          pio check -e esp32dev --skip-packages --src-filters "+<src/> +<lib/aether_core/src/>" 2>&1 | tee "$RUNNER_TEMP/check.txt"
+          {
+            echo "### Static analysis (cppcheck, report only)"
+            echo
+            echo "| Severity | Defects |"
+            echo "|---|---:|"
+            for sev in high medium low; do
+              echo "| $sev | $(grep -cE "\[$sev:" "$RUNNER_TEMP/check.txt" || true) |"
+            done
+            echo
+            echo "<details><summary>Defects</summary>"
+            echo
+            echo '```'
+            grep -E '\[(high|medium|low):' "$RUNNER_TEMP/check.txt" | head -300 || true
+            echo '```'
+            echo "</details>"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The native tests again, built with gcov instrumentation (PLATFORMIO_BUILD_FLAGS adds to every
+      # env's build_flags), then how much of lib/aether_core they ran
+      - name: Native tests with coverage (report only)
+        continue-on-error: true
+        env:
+          PLATFORMIO_BUILD_FLAGS: --coverage -lgcov
+        run: pio test -e native
+
+      - name: Coverage summary (report only)
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          gcovr --root . --filter 'lib/aether_core/' --print-summary .pio/build/native | tee "$RUNNER_TEMP/coverage.txt"
+          {
+            echo "### Coverage of lib/aether_core by the native tests (report only)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/coverage.txt"
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
 
   changelog:
     runs-on: ubuntu-latest
@@ -97,7 +170,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # changelog.json matches version.h, and CHANGELOG.md was regenerated
+      # The checks themselves: a duplicated version, a release out of order, a type like "fix" or
+      # an empty title must fail (T-29)
+      - name: Changelog checks' tests
+        run: node --test scripts/changelog.test.mjs
+      # Every release is well-formed (validate()), changelog.json matches version.h, the numbering
+      # rule holds, and CHANGELOG.md and README's Status line were regenerated
       - run: node scripts/changelog-md.mjs --check
 
   # The control page is gzipped into the firmware as it is: check its scripts parse, and run them
@@ -111,6 +189,10 @@ jobs:
         with:
           node-version: 24
       - run: node firmware/web/test/page-test.mjs
+      # Every route in web.cpp that changes something checks who is asking before anything else
+      # (T-16): a new POST handler without allow()/authorised()/adminOnly()/risky() first fails here
+      - name: Routes check who is asking
+        run: node scripts/route-auth-check.mjs --list
 
   secrets:
     runs-on: ubuntu-latest

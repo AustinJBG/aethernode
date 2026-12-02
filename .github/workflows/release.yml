@@ -87,10 +87,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini', 'firmware/requirements.txt') }}
           restore-keys: platformio-${{ runner.os }}-
 
-      - run: pip install --upgrade platformio "esptool>=4.7,<5"
+      # Exact versions (firmware/requirements.txt), so PyPI can't change a build without a commit
+      - run: pip install -r firmware/requirements.txt
 
       # What the live feed offers now: a tag must be newer (unless republish), and the notes cover
       # every release after it, not only the newest
@@ -150,6 +151,35 @@ jobs:
           cp LICENSE site/LICENSE.txt
           cp THIRD_PARTY.md site/
           cp LICENSE THIRD_PARTY.md release/
+
+      # ESP Web Tools, served by the site itself (A-154): the installer loaded esp-web-tools@10 from
+      # unpkg, so whatever 10.x unpkg handed out that day is what flashed people's boards. This exact
+      # version, checked against the sha512 the npm registry lists for it, goes in
+      # site/esp-web-tools/ with its licence. To move to another version, change both values (the
+      # integrity is `npm view esp-web-tools@<version> dist.integrity`).
+      - name: ESP Web Tools for the installer
+        env:
+          EWT_VERSION: 10.5.2
+          EWT_INTEGRITY: sha512-i5qsHv1bnrb/9gmKEN7qIaDTMOMy6OctrgFVXStrU2s79erY2Z7IKydveNk0eDhQTarfwyR4eXspOUIF6kYawg==
+        run: |
+          tmp="$RUNNER_TEMP/esp-web-tools"
+          mkdir -p "$tmp"
+          npm pack "esp-web-tools@$EWT_VERSION" --ignore-scripts --pack-destination "$tmp" > /dev/null
+          tgz="$tmp/esp-web-tools-$EWT_VERSION.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 -w0)"
+          if [ "$got" != "$EWT_INTEGRITY" ]; then
+            echo "::error::esp-web-tools-$EWT_VERSION.tgz is not the file pinned in release.yml ($got)"
+            exit 1
+          fi
+          tar -xzf "$tgz" -C "$tmp"
+          test -f "$tmp/package/dist/web/install-button.js"
+          mkdir -p site/esp-web-tools
+          cp -R "$tmp/package/dist/web/." site/esp-web-tools/
+          cp "$tmp/package/LICENSE" site/esp-web-tools/LICENSE.txt
+          # the page must load this copy, not a CDN's
+          grep -q 'src="esp-web-tools/install-button.js"' site/index.html || {
+            echo "::error::installer/index.html doesn't load esp-web-tools/install-button.js"; exit 1; }
+          ls -l site/esp-web-tools
 
       # The update feed, from the same build: latest.json and the update files side by side
       - name: Update feed

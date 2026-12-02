@@ -902,8 +902,10 @@ void loop() {
     g_core->setRoom(cluster::roomFor(ESP.getFreeHeap(), ESP.getMaxAllocHeap()));
     size_t big = 0;
     if (g_core->takeTooBig(v, big)) {
-      g_h.log->printf("WARN cluster: version %lu (%u KB) is too big for this node's free memory\n", (unsigned long)v.counter, (unsigned)(big / 1024 + 1));
-      addEvent(2, "The cluster's newest settings and show (" + std::to_string(big / 1024 + 1) + " KB) are too big for this node's free memory. It keeps its own and is out of step with the others.");
+      const bool overLimit = big > cluster::kMaxBlob;  // (bigger than any member takes, T-12)
+      const char *why = overLimit ? "bigger than a cluster can share (64 KB)" : "too big for this node's free memory";
+      g_h.log->printf("WARN cluster: version %lu (%u KB) is %s\n", (unsigned long)v.counter, (unsigned)(big / 1024 + 1), why);
+      addEvent(2, "The cluster's newest settings and show (" + std::to_string(big / 1024 + 1) + " KB) are " + why + ". This node keeps its own and is out of step with the others.");
     }
     // While a newer version is held by a member or on its way, nothing of ours is published: it
     // would go out above the newer one and replace it everywhere (a spare node switched on with an

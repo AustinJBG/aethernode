@@ -553,6 +553,10 @@ FixtureValues NodeCore::paced(uint8_t lightId, size_t i, const FixtureValues &v,
   // (After a restart it starts from dark, so the first value comes up at its speed too.)
   if (!sp || v.fxEffect() || (i < identifyUntil_.size() && identifyUntil_[i]) || (blinkUntil_ && blinkFixture_ == i))
     return settle();
+  // The glide keeps time in the clock's low 16 bits (Pace::stepMs): t - stepMs comes out right
+  // across their wrap, and the clock's own, only while a step (per: 1,000 ms at most, at 1%/s) and
+  // the time between two ticks stay below 65,536 ms. A speed below 1%/s needs a wider clock (T-25,
+  // test_speed_across_clock_wraps).
   const uint16_t per = static_cast<uint16_t>(1000u / sp);
   const uint16_t t = static_cast<uint16_t>(now);
   if (!(v == p.to)) {  // a new value: glide there from where it is

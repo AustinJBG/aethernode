@@ -905,10 +905,14 @@ void Core::handleChunk(const uint8_t *b, size_t n) {
   const Version v = getVersion(b);
   const uint32_t total = get32(b + 10);
   const uint16_t index = get16(b + 14), count = get16(b + 16);
-  if (!(version_ < v) || total > kMaxBlob || count != chunkCount(total) || index >= count) return;
+  if (!(version_ < v) || count != chunkCount(total) || index >= count) return;
   if (received_ && receivedVersion_ == v) return;
   if (refused(v)) return;
-  if (total > room_) {  // no memory to hold it, let alone apply it: left alone for a while
+  // No memory to hold it, let alone apply it, or bigger than any version may be: left alone for a
+  // while, and the app is told. (One over kMaxBlob used to be dropped a piece at a time without a
+  // word: the node asked for it again every 2 s, the sender sent all of it each time, and the link
+  // never went quiet, T-12.)
+  if (total > room_ || total > kMaxBlob) {
     refuse(v);
     tooBig_ = v, tooBigBytes_ = total, hasTooBig_ = true;
     return;

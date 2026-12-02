@@ -246,6 +246,7 @@ marked `?` are only present when they apply.
 | `name`, `builtIn`, `firmware` | The node's name, its fixed built-in name (`aethernode-xxxx`), and the version label, for example `0.20.0 InDev` |
 | `mode`, `ip`, `ssid`, `rssi`, `apSsid?`, `apClients?` | How it is connected |
 | `uptimeS`, `heap`, `heapMin`, `heapBlock`, `memoryLow?`, `allocFails?` | Uptime in seconds and free memory in bytes |
+| `stackFree` | Bytes of each task's stack never used so far: `loop` (the main loop) and `watch?` (the loop watchdog, once it has started). The 10-minute `MEM` line on the console shows the same |
 | `resetReason`, `restart`, `crashed?`, `crashReport?`, `crashes?` | Why it last restarted. `crashReport` (true): a crash report is saved; read it with `GET /api/events` |
 | `configVersion`, `showVersion` | Change counters for the settings and the show. `showVersion` is the `base` for `POST /api/show` |
 | `storage?` | Text, when the stored settings or show can't be read or saved |

@@ -940,8 +940,116 @@ static void test_json_text_needs_one_block_or_gives_nothing() {
   TEST_ASSERT_TRUE(again == full);
 }
 
+// One allocation fails (the at-th), wherever it falls; the rest work. Shrinking never fails.
+struct FailOnceAllocator : ArduinoJson::Allocator {
+  size_t count = 0, at;
+  bool failed = false;
+  std::map<void *, size_t> sizes;
+  explicit FailOnceAllocator(size_t n) : at(n) {}
+  bool fail() {
+    if (count++ != at) return false;
+    failed = true;
+    return true;
+  }
+  void *allocate(size_t n) override {
+    if (fail()) return nullptr;
+    void *p = malloc(n ? n : 1);
+    if (p) sizes[p] = n;
+    return p;
+  }
+  void deallocate(void *p) override {
+    if (!p) return;
+    sizes.erase(p);
+    free(p);
+  }
+  void *reallocate(void *p, size_t n) override {
+    const size_t old = p ? sizes[p] : 0;
+    if (n > old && fail()) return nullptr;
+    void *q = realloc(p, n ? n : 1);
+    if (!q) return nullptr;
+    if (p) sizes.erase(p);
+    sizes[q] = n;
+    return q;
+  }
+};
+
+// T-03: the capped heap above runs out at a few sizes; here each allocation in turn fails, so every
+// place one can fail is tried. Reading a show always says so and leaves the show it was given
+// alone; writing a show or the settings gives the whole text or none.
+static void test_a_failure_at_any_allocation_is_caught() {
+  Show s;
+  for (int i = 1; i <= 12; i++) {
+    Scene sc;
+    sc.id = static_cast<uint16_t>(i);
+    sc.name = "Look " + std::to_string(i);
+    SceneLight a, b;
+    a.lightId = 1, a.v.dim = 200, b.lightId = 2, b.v.dim = 100;
+    sc.lights = {a, b};
+    s.scenes.push_back(sc);
+  }
+  NodeConfig cfg;
+  for (uint8_t id = 1; id <= 8; id++) addLight(cfg, id);
+  const std::string fullShow = showToJson(s), fullCfg = configToJson(cfg, true);
+  TEST_ASSERT_FALSE(fullShow.empty());
+  TEST_ASSERT_FALSE(fullCfg.empty());
+  int failures = 0;
+  for (size_t at = 0; at < 5000; at++) {
+    FailOnceAllocator r(at);
+    setJsonAllocator(&r);
+    Show other;
+    other.scenes.push_back(s.scenes[0]);
+    std::string err;
+    const bool ok = showFromJson(fullShow, other, err);
+    setJsonAllocator(nullptr);
+    if (!r.failed) {  // past the last allocation: it worked
+      TEST_ASSERT_TRUE(ok);
+      TEST_ASSERT_EQUAL(12, static_cast<int>(other.scenes.size()));
+      break;
+    }
+    failures++;
+    TEST_ASSERT_FALSE(ok);
+    TEST_ASSERT_EQUAL(1, static_cast<int>(other.scenes.size()));
+    TEST_ASSERT_FALSE(err.empty());
+  }
+  TEST_ASSERT_TRUE(failures > 0);
+  for (size_t at = 0; at < 5000; at++) {
+    FailOnceAllocator w1(at), w2(at);
+    setJsonAllocator(&w1);
+    const std::string gotShow = showToJson(s);
+    setJsonAllocator(&w2);
+    const std::string gotCfg = configToJson(cfg, true);
+    setJsonAllocator(nullptr);
+    TEST_ASSERT_TRUE(gotShow.empty() || gotShow == fullShow);
+    TEST_ASSERT_TRUE(gotCfg.empty() || gotCfg == fullCfg);
+    if (!w1.failed && !w2.failed) break;
+  }
+}
+
+// T-10: the old leader ran 18:30's Go and went; the member that takes over in that minute doesn't run
+// it again (the list advanced twice), and runs the next minute's as usual
+void test_schedule_not_run_twice_over_a_leader_change() {
+  Rig r;
+  r.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  ScheduleEvent a, b;
+  a.minute = 18 * 60 + 30, a.look = 1;
+  b.minute = 18 * 60 + 31, b.look = 1;
+  r.show.schedule = {a, b};
+  r.pb.scheduleSeen(100, 18 * 60 + 29);  // a member, each second
+  r.pb.scheduleSeen(100, 18 * 60 + 30);
+  TEST_ASSERT_EQUAL(0, r.pb.runSchedule(100, 3, 18 * 60 + 30));  // the lead, in the same minute
+  TEST_ASSERT_EQUAL(1, r.pb.runSchedule(100, 3, 18 * 60 + 31));
+  // a member that took the lead after a quiet spell still catches up the minutes it hadn't seen
+  Rig m;
+  m.scene(1, 0, fv(255, 255, 0, 0), fv(255, 255, 0, 0));
+  m.show.schedule = {a};
+  m.pb.scheduleSeen(100, 18 * 60 + 28);
+  TEST_ASSERT_EQUAL(1, m.pb.runSchedule(100, 3, 18 * 60 + 32));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_schedule_not_run_twice_over_a_leader_change);
+  RUN_TEST(test_a_failure_at_any_allocation_is_caught);
   RUN_TEST(test_show_json_ct_gm);
   RUN_TEST(test_show_json_round_trip_and_checks);
   RUN_TEST(test_live_value_drives_light);

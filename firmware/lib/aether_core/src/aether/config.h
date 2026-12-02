@@ -47,10 +47,12 @@ struct GroupConfig {
   std::vector<uint8_t> lights;
 };
 constexpr size_t kMaxGroups = 32;
-// The most room the settings can take as JSON: 102 lights (a universe of 5-channel ones), every
-// one an Aputure light with a 32-character name, and 32 groups of all of them, come to about 44 KB.
-// The settings file (settings_store.cpp, on the 128 KB filesystem with the show) has room for it;
-// NVS, where they were before 0.21.0, held about 5 KB (A-110).
+// Room planned for the settings as JSON: 102 lights (a universe of 5-channel ones), every one an
+// Aputure light with a 32-character name, and 32 groups of all of them, come to about 44 KB.
+// validateConfig allows more (255 one-channel lights, about 83 KB with every name and group at its
+// longest; found by test_config's largest-config test). Settings too big for the filesystem (128 KB,
+// shared with the show) are not saved: settings_store.cpp keeps the last saved copy and warns. NVS,
+// where they were before 0.21.0, held about 5 KB (A-110).
 constexpr size_t kSettingsBudget = 48 * 1024;
 
 // Where the release workflow publishes the update feed: the project's GitHub Pages site (README.md)

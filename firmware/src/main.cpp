@@ -15,6 +15,7 @@
 
 #include "board.h"
 #include "aether/access.h"
+#include "aether/battery_poll.h"
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
 #include "aether/config.h"
@@ -167,7 +168,10 @@ static void clockLoop(uint32_t now) {
   localtime_r(&t, &lt);
   // In a cluster the leader runs the schedule (the others would run it again)
   const char *role = cluster_link::role();
-  if (role[0] && strcmp(role, "leader") != 0) return;
+  if (role[0] && strcmp(role, "leader") != 0) {
+    g_playback.scheduleSeen(scheduleDay(lt.tm_year, lt.tm_yday), lt.tm_hour * 60 + lt.tm_min);  // (T-10)
+    return;
+  }
   const int ran = g_playback.runSchedule(scheduleDay(lt.tm_year, lt.tm_yday), lt.tm_wday, lt.tm_hour * 60 + lt.tm_min);
   if (ran) g_log.printf("Schedule %02d:%02d: %d event%s\n", lt.tm_hour, lt.tm_min, ran, ran == 1 ? "" : "s");
 }
@@ -858,30 +862,20 @@ void setup() {
   g_log.write("Type 'help' for commands ('net', 'config', 'wifi <name> <password>', 'pairmode on/off', 'go <scene>', 'cue go/back', 'release' too).\n> ");
 }
 
-// Battery lights (Aputure): each one this node sends to is asked for its battery about once a
-// minute. Asking takes the radio for up to half a second, so it only goes when the lights are
-// still (nothing sent for 2 s) and no bulbs are pairing, and gives the radio back as soon as there
-// is something to send (A-78). A light that missed its last 3 asks (switched off) is asked every
-// 10th time: it cost the whole wait every time.
+// Battery lights (Aputure): which to ask and when is aether/battery_poll.h (T-24, tested). The
+// ask gives the radio back as soon as there is something to send (A-78).
+static BatteryPoll g_batteryPoll;
 static void batteryLoop(uint32_t now) {
-  static uint32_t lastAsk = 0, busySince = 0, quietSince = 0, rounds = 0;
-  static size_t next = 0;
   const bool quiet = g_driver.idle() && !g_sidus.wants() && !g_sidus.onAir() && !g_pairing.scanning();
-  if (!quiet) quietSince = now;
-  if (now - lastAsk < 60000u || !sidus_mesh::keysLoaded() || sidus_mesh::busy()) return;
-  if (now - quietSince < 2000u) return;
-  (void)busySince;
-  const size_t n = g_cfg.fixtures.size();
-  for (size_t k = 0; k < n; k++) {
-    const FixtureConfig &f = g_cfg.fixtures[(next + k) % n];
-    if (!f.aputure || !g_node.sends(f.lightId)) continue;
-    if (sidus_mesh::batteryMisses(f.meshAddr) >= 3 && rounds % 10 != 0) continue;
-    next = (next + k + 1) % n;
-    if (sidus_mesh::askBattery(f.meshAddr)) lastAsk = now ? now : 1, rounds++;
-    return;
-  }
-  lastAsk = now ? now : 1;  // none to ask: look again in a minute
-  rounds++;
+  const bool ready = sidus_mesh::keysLoaded() && !sidus_mesh::busy();
+  const std::vector<FixtureConfig> &fx = g_cfg.fixtures;
+  const int i = g_batteryPoll.pick(now, quiet, ready, fx.size(), [&](size_t k, uint8_t &misses) {
+    const FixtureConfig &f = fx[k];
+    if (!f.aputure || !g_node.sends(f.lightId)) return false;
+    misses = sidus_mesh::batteryMisses(f.meshAddr);
+    return true;
+  });
+  if (i >= 0) g_batteryPoll.asked(now, sidus_mesh::askBattery(fx[static_cast<size_t>(i)].meshAddr));
 }
 
 void loop() {

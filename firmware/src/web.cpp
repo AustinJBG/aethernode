@@ -585,6 +585,11 @@ void buildStatus(JsonDocument &d) {
   d["showVersion"] = *g_ctx.showVersion;
   d["resetReason"] = diag::resetCode();  // 6/7 = watchdog, 32 = network stuck
   d["heapBlock"] = diag::largestBlock();  // the biggest allocation that would work now
+  {
+    JsonObject sf = d["stackFree"].to<JsonObject>();  // (T-23: bytes never used, to size the stacks)
+    sf["loop"] = diag::loopStackFree();
+    if (const int w = diag::watchStackFree(); w >= 0) sf["watch"] = w;
+  }
   if (diag::memoryLow()) d["memoryLow"] = true;
   {
     // Anything wrong with what's stored, in words for the Setup page

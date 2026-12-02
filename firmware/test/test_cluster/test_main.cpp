@@ -7,6 +7,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -1704,6 +1705,229 @@ static void test_show_state_more_than_fits() {
   TEST_ASSERT_EQUAL(0, encodeStateMore(s, b, 3));
 }
 
+// ---- edge paths (batch 9 of the pre-Alpha review) -------------------------------------------------
+
+// T-12: a member table holds kMaxMembers others. Seventeen nodes fill every table exactly, and agree
+// on one leader. An eighteenth, with the lowest ID of all, joins later: nobody has room to list it,
+// it lists sixteen of the seventeen, and it doesn't take the lead (it has just started; the others
+// have been running).
+static void test_member_table_full() {
+  FakeClock clock;
+  clock.t = 100000;  // everyone has been up a while
+  Air air;
+  std::vector<std::unique_ptr<Node>> nodes;
+  for (uint8_t i = 0; i <= kMaxMembers; i++) {
+    nodes.push_back(std::unique_ptr<Node>(new Node(static_cast<uint8_t>(0x10 + i), 7, clock)));
+    join(air, *nodes.back(), "n", 100);
+  }
+  run(clock, air, 3000);
+  const Node &first = *nodes[0];  // the lowest ID
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(first.core.isLeader());
+  for (const auto &n : nodes) {
+    TEST_ASSERT_EQUAL(kMaxMembers, n->core.members().size());
+    TEST_ASSERT_TRUE(first.id() == n->core.leader());
+  }
+  LateClock fresh(clock, clock.t);  // started just now
+  Node late(0x08, 7, fresh);
+  join(air, late, "late", 100);
+  run(clock, air, 4000);
+  TEST_ASSERT_EQUAL(kMaxMembers, late.core.members().size());  // seventeen heard, sixteen listed
+  TEST_ASSERT_EQUAL(1, leaders(air));
+  TEST_ASSERT_TRUE(first.core.isLeader());
+  TEST_ASSERT_FALSE(late.core.isLeader());
+  for (const auto &n : nodes) {
+    TEST_ASSERT_EQUAL(kMaxMembers, n->core.members().size());
+    TEST_ASSERT_NULL(std::as_const(n->core).member(late.id()));  // no room for it
+  }
+  // Every node that lists the leader names it (the late one may not have room for it)
+  for (Node *n : air.nodes)
+    if (n != &first && std::as_const(n->core).member(first.id())) {
+      TEST_ASSERT_TRUE(first.id() == n->core.leader());
+    }
+}
+
+// T-12: two members edit at the same moment, so both versions have the same counter. The higher
+// origin is the newer: every node ends on it, the winner never takes the other, and the loser
+// takes the winner's (its own edit is replaced, as any older version is: nothing says it was lost).
+static void test_same_counter_two_origins() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  join(air, c, "c", 100);
+  run(clock, air, 1500);
+  const std::string fromA = bigBlob(1000, 1), fromB = bigBlob(1100, 2);
+  a.core.localChange(fromA);
+  b.core.localChange(fromB);
+  TEST_ASSERT_EQUAL(1, a.core.version().counter);
+  TEST_ASSERT_EQUAL(1, b.core.version().counter);
+  const Version winner = b.core.version();  // b's ID is the higher
+  TEST_ASSERT_TRUE(a.core.version() < winner);
+  std::map<const Node *, std::string> held = {{&a, fromA}, {&b, fromB}, {&c, ""}};
+  std::map<const Node *, std::vector<Version>> took;
+  for (int i = 0; i < 50; i++) {  // the app applies whatever arrives
+    run(clock, air, 100);
+    for (Node *n : air.nodes) {
+      Version v;
+      std::string blob;
+      if (!n->core.takeReceived(v, blob)) continue;
+      took[n].push_back(v);
+      held[n] = blob;
+      n->core.setShared(v, blob);
+    }
+  }
+  run(clock, air, 1500);
+  for (Node *n : air.nodes) {
+    TEST_ASSERT_TRUE(n->core.version() == winner);
+    TEST_ASSERT_TRUE(held[n] == fromB);
+    TEST_ASSERT_TRUE(n->core.synced());
+    TEST_ASSERT_FALSE(n->core.behind());
+  }
+  TEST_ASSERT_TRUE(took[&b].empty());
+  TEST_ASSERT_FALSE(took[&a].empty());
+  TEST_ASSERT_TRUE(took[&a].back() == winner);
+}
+
+// T-12: a version of exactly kMaxBlob arrives whole. One byte more is refused at its first piece and
+// the app is told; it isn't asked for again while it's refused (it used to be dropped without a
+// word, asked for every 2 s and sent whole each time).
+static void test_blob_at_limit() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1500);
+  const std::string full = bigBlob(kMaxBlob, 7);
+  a.core.localChange(full);
+  std::string got;
+  bool done = false;
+  for (int i = 0; i < 20 && !done; i++) {  // 307 pieces, about 2.5 s
+    run(clock, air, 500);
+    done = applyIfReceived(b, &got);
+  }
+  TEST_ASSERT_TRUE(done);
+  TEST_ASSERT_EQUAL(kMaxBlob, got.size());
+  TEST_ASSERT_TRUE(got == full);
+  TEST_ASSERT_TRUE(b.core.version() == a.core.version());
+  const Version had = b.core.version();
+  a.core.localChange(bigBlob(kMaxBlob + 1, 8));
+  run(clock, air, 500);
+  Version v;
+  size_t bytes = 0;
+  TEST_ASSERT_FALSE(applyIfReceived(b));
+  TEST_ASSERT_TRUE(b.core.takeTooBig(v, bytes));
+  TEST_ASSERT_TRUE(v == a.core.version());
+  TEST_ASSERT_EQUAL(kMaxBlob + 1, bytes);
+  TEST_ASSERT_FALSE(b.core.takeTooBig(v, bytes));  // once
+  TEST_ASSERT_TRUE(b.core.version() == had);
+  TEST_ASSERT_TRUE(b.core.refused(v));
+  TEST_ASSERT_TRUE(b.core.behind());  // out of step, and seen to be
+  TEST_ASSERT_TRUE_MESSAGE(b.core.receiveHeld() < 32, std::to_string(b.core.receiveHeld()).c_str());  // nothing collected
+  const size_t sentBefore = b.sent.size();
+  run(clock, air, 10000);
+  size_t requests = 0;
+  for (size_t i = sentBefore; i < b.sent.size(); i++) requests += b.sent[i][3] == static_cast<uint8_t>(Type::Request);
+  TEST_ASSERT_EQUAL(0, static_cast<int>(requests));
+  TEST_ASSERT_FALSE(applyIfReceived(b));
+}
+
+// T-26: the type is in the nonce, so a genuine frame relabelled as another type doesn't open. The
+// frame is sealed here as b seals one, at a counter a hasn't had from b, and only its type byte is
+// changed (the replay test above changes the counter too).
+static void test_type_is_authenticated() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "a", 100);
+  join(air, b, "b", 100);
+  run(clock, air, 1500);
+  TEST_ASSERT_NOT_NULL(std::as_const(a.core).member(b.id()));
+  int calls = 0;
+  a.core.onOutput = [&](bool, bool, const LightValue *, size_t) { calls++; };
+  a.core.onState = [&](bool, const ShowState &) { calls++; };
+  a.core.onTiming = [&](bool, const Timing &) { calls++; };
+  a.core.onInput = [&](const InputMsg &) { calls++; };
+  a.core.onControl = [&](uint64_t, const std::string &) { return calls++, 200; };
+  const uint32_t counter = b.core.counter() + 1000;
+  const uint8_t body[10] = {0, 1, 5, 200, 1, 2, 3, 4, 0, 0};  // Output: flags, count, light 5's eight bytes
+  std::vector<uint8_t> genuine(kHeader + sizeof(body) + kTag);
+  {
+    uint8_t nonce[13] = {0};
+    memcpy(nonce, b.mac, 6);  // b's ID
+    for (int i = 0; i < 4; i++) nonce[6 + i] = static_cast<uint8_t>(counter >> (24 - 8 * i));
+    nonce[10] = static_cast<uint8_t>(Type::Output);
+    genuine[0] = kMagic0, genuine[1] = kMagic1, genuine[2] = kFormat, genuine[3] = nonce[10];
+    memcpy(genuine.data() + 4, nonce + 6, 4);
+    TEST_ASSERT_TRUE(b.crypto.seal(nonce, body, sizeof(body), genuine.data() + kHeader));
+  }
+  const uint32_t before = a.core.rejected();
+  const Type others[] = {Type::Hello, Type::Chunk,   Type::Request, Type::State,  Type::Input,
+                         Type::Control, Type::Ack, Type::Session, Type::Timing, Type::Battery};
+  for (Type t : others) {
+    std::vector<uint8_t> f = genuine;
+    f[3] = static_cast<uint8_t>(t);
+    a.core.onFrame(b.mac, f.data(), f.size(), -40);
+  }
+  TEST_ASSERT_EQUAL(before + 10, a.core.rejected());
+  TEST_ASSERT_EQUAL(0, calls);
+  // The frame as sealed is taken (so it was genuine)
+  a.core.onFrame(b.mac, genuine.data(), genuine.size(), -40);
+  TEST_ASSERT_EQUAL(before + 10, a.core.rejected());
+  TEST_ASSERT_EQUAL(1, calls);
+  b.core.setCounter(counter + 1);
+}
+
+// T-26: settings stored and read back give the same shared text, so the same hash: a node doesn't
+// publish a new version of settings that haven't changed (after a restart, say). A member that takes
+// them publishes the same text too.
+static void test_shared_json_is_stable() {
+  NodeConfig c1;
+  c1.sendMs = 70;
+  c1.aputureSpeed = 30, c1.bulbSpeed = 40;
+  c1.otaAutoCheck = true;
+  c1.tz = "EST5EDT";
+  c1.pairGroup = 3;
+  c1.adminPass = "front-of-house";
+  c1.apiToken = "companion-desk";
+  c1.clusterApPass = "stage-left-door";
+  c1.hasMeshKey = true;
+  c1.meshKey[0] = 1, c1.meshKey[3] = 4;
+  c1.hasSidusKeys = true;
+  c1.sidusNetKey[0] = 1, c1.sidusAppKey[0] = 2, c1.sidusIv = 5;
+  useSidusAddr(c1, 9);
+  useSidusAddr(c1, 4);
+  TEST_ASSERT_TRUE(addLight(c1, 5));
+  const uint8_t dk[16] = {3};
+  const uint8_t ap = addAputureLight(c1, 0x0104, 2, dk, "00a1b2c3");
+  TEST_ASSERT_TRUE(ap != 0);
+  c1.fixtures[0].speed = 40;
+  c1.fixtures[0].whiteRgb = true;
+  c1.fixtures[0].rgbWhite[1] = 200;
+  c1.fixtures[0].sentBy = 0x246f28000020ull;
+  c1.fixtures[1].kelvin = 3200;
+  c1.fixtures[1].sidusRgb = true;
+  GroupConfig g;
+  g.id = 3;
+  g.name = "front";
+  g.lights = {5, ap};
+  c1.groups.push_back(g);
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(validateConfig(c1, err), err.c_str());
+  NodeConfig c2;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(configToJson(c1, true), c2, err), err.c_str());
+  const std::string s1 = sharedConfigJson(c1), s2 = sharedConfigJson(c2);
+  TEST_ASSERT_FALSE(s1.empty());
+  TEST_ASSERT_TRUE(s1.find("\"sendMs\":70") != std::string::npos);
+  TEST_ASSERT_EQUAL_STRING(s1.c_str(), s2.c_str());
+  TEST_ASSERT_EQUAL_UINT32(cluster::hash(s1), cluster::hash(s2));
+  NodeConfig member;
+  TEST_ASSERT_TRUE_MESSAGE(applySharedConfigJson(s1, member, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING(s1.c_str(), sharedConfigJson(member).c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_leader_keeps_the_lead);
@@ -1749,5 +1973,10 @@ int main() {
   RUN_TEST(test_every_battery_light_arrives);
   RUN_TEST(test_a_wiped_counter_is_heard_again);
   RUN_TEST(test_timing_frames);
+  RUN_TEST(test_member_table_full);
+  RUN_TEST(test_same_counter_two_origins);
+  RUN_TEST(test_blob_at_limit);
+  RUN_TEST(test_type_is_authenticated);
+  RUN_TEST(test_shared_json_is_stable);
   return UNITY_END();
 }
