@@ -436,7 +436,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `pairGroup` | 1-255 |
   | `adminPass`, `apiToken` | Up to 64 characters each |
   | `clusterName`, `clusterChannel`, `clusterPriority` | Up to 32 characters; 1-13; 0-255 |
-  | `fixtures[]` | `id` 1-255, `address` 1-512, `personality` (`5ch`, `4ch`, `1ch`, `7ch`, `9ch`), `name` (up to 32), `type` (`mesh` or `aputure`), `speed` (0-100, or 255 = the type's default), `white` (`auto` or `rgbonly`), `rgbWhite` `[r,g,b]`, `sentBy` (a node ID, or empty = the leader). Aputure lights also `kelvin` 2000-10000 and `colour` (`hsi` or `rgb`) |
+  | `fixtures[]` | `id` 1-255, `address` 1-512, `personality` (`5ch`, `4ch`, `1ch`, `7ch`, `9ch`), `name` (up to 32), `type` (`mesh` or `aputure`), `speed` (0-100, or 255 = the type's default), `white` (`auto` or `rgbonly`), `rgbWhite` `[r,g,b]`, `sentBy` (a node ID, or empty = the leader), `pos` `[x,y]` 0-255 (its place on the Programmer's map from the top left; `[]` = not placed; left out = kept; since 0.33.0). Aputure lights also `kelvin` 2000-10000 and `colour` (`hsi` or `rgb`) |
   | `groups[]` | `id` 1-255, `name` 1-32 characters, `lights` (light IDs) |
 
 - **`POST /api/reboot`** saves anything unsaved and restarts.
@@ -751,7 +751,7 @@ What each thing adds to the text, at most (a 32-character name counts 34):
 
 | Item | Bytes |
 | --- | --- |
-| A light in the settings | 96 + name; + 8 + its bulb code; + 28 in a cluster; + 12 with a speed of its own; + 123 for an Aputure light. 335 at most |
+| A light in the settings | 96 + name; + 8 + its bulb code; + 28 in a cluster; + 12 with a speed of its own; + 123 for an Aputure light; + 16 placed on the map. 351 at most |
 | A group | 32 + name, + 4 for each light in it |
 | A look (scene) | 72 + name, + 26 for each light in it (42 with white and an effect) |
 | A cue list | 40 + name |

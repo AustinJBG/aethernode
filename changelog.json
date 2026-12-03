@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.33.0",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "added",
+          "title": "A map of the lights",
+          "detail": "Tiles / Map beside the Fixtures heading on the Programmer shows each light as a dot on a plan of the room, in its live colour with its level. Tap a light to select it, or drag a box round several (Shift adds them); the encoders and colour buttons then work on them as they do from the tiles. Layout lets you drag the lights to where they really are, the selected ones together. Their places are kept in the settings and shared by the cluster, like the groups; a node on older firmware keeps the lights and leaves their places out. For scripts: a light's \"pos\" [x, y], 0-255 (docs/api.md)."
+        }
+      ]
+    },
+    {
       "version": "0.32.1",
       "stage": "Alpha",
       "date": "2026-12-03",

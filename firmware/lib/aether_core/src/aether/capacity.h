@@ -25,8 +25,8 @@
 // What grows, at most (JSON bytes; a name counts at its length with escapes and quotes, 34 for a
 // plain 32-character name):
 //   a light in the settings        96 + name, + 8 + its bulb code, + 28 in a cluster (who sends to
-//                                  it), + 12 with a speed of its own, + 123 for an Aputure light:
-//                                  335 at most with a 32-character name
+//                                  it), + 12 with a speed of its own, + 123 for an Aputure light,
+//                                  + 16 placed on the map: 351 at most with a 32-character name
 //   a light in a group             4
 //   a group                        32 + name
 //   a look                         72 + name
@@ -53,9 +53,10 @@ constexpr size_t kMemoryFactor = 4;      // reading a file back takes about this
 constexpr size_t kMemorySpare = 6144;    // and this much more, as cluster::roomToApply
 constexpr size_t kLightRam = 1024;       // what a new light needs at run time, to leave room for
 
-constexpr size_t kFixtureFixed = 96, kFixtureBulb = 8, kFixtureSentBy = 28, kFixtureSpeed = 12, kFixtureAputure = 123;
+constexpr size_t kFixtureFixed = 96, kFixtureBulb = 8, kFixtureSentBy = 28, kFixtureSpeed = 12, kFixtureAputure = 123,
+                 kFixturePos = 16;
 // The most one light can add: every field, a 32-character name and a 32-character bulb code
-constexpr size_t kLightMax = kFixtureFixed + 34 + kFixtureBulb + 34 + kFixtureSentBy + kFixtureSpeed + kFixtureAputure;
+constexpr size_t kLightMax = kFixtureFixed + 34 + kFixtureBulb + 34 + kFixtureSentBy + kFixtureSpeed + kFixtureAputure + kFixturePos;
 constexpr size_t kGroupFixed = 32, kGroupLight = 4;
 constexpr size_t kSceneFixed = 72, kListFixed = 40, kCueFixed = 112, kEventFixed = 128;
 constexpr size_t kShowFixed = 64;

@@ -66,6 +66,7 @@ static FixtureConfig longestLight(uint8_t id, uint16_t address) {
   f.aputure = true;
   f.meshAddr = static_cast<uint16_t>(0x100 + id);
   f.kelvin = 10000;
+  f.placed = true, f.x = 255, f.y = 255;
   return f;
 }
 

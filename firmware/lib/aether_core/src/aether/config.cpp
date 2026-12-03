@@ -136,6 +136,10 @@ static void fixtureToJson(const FixtureConfig &f, JsonObject o, bool includeSecr
     o["sentBy"] = sb;
   }
   if (f.speed != 255) o["speed"] = f.speed;
+  if (f.placed) {
+    JsonArray p = o["pos"].to<JsonArray>();
+    p.add(f.x), p.add(f.y);
+  }
   o["white"] = f.whiteRgb ? "rgbonly" : "auto";
   JsonArray t = o["rgbWhite"].to<JsonArray>();
   for (uint8_t c : f.rgbWhite) t.add(c);
@@ -317,6 +321,7 @@ static int parseFixture(JsonObjectConst fo, const NodeConfig &cfg, FixtureConfig
   for (const FixtureConfig &old : cfg.fixtures)
     if (old.lightId == f.lightId) {
       f.bulb = old.bulb, f.whiteRgb = old.whiteRgb, f.sentBy = old.sentBy;
+      f.placed = old.placed, f.x = old.x, f.y = old.y;
       for (int k = 0; k < 3; k++) f.rgbWhite[k] = old.rgbWhite[k];
       if (old.aputure && type == "aputure") {
         f.meshAddr = old.meshAddr, f.elements = old.elements, f.kelvin = old.kelvin;
@@ -354,6 +359,18 @@ static int parseFixture(JsonObjectConst fo, const NodeConfig &cfg, FixtureConfig
     }
   }
   if (!readField<const char *>(fo, "bulb", f.bulb, err)) return -1;
+  // Its place on the map: [x, y], 0-255 each; [] takes it off (back to the page's grid); left out:
+  // kept. Firmware from before 0.33.0 reads past it (an unknown key) and keeps the light.
+  JsonVariantConst pv = fo["pos"];
+  if (!pv.isNull()) {
+    JsonArrayConst pa = pv.as<JsonArrayConst>();
+    if (!pv.is<JsonArrayConst>() || (pa.size() != 0 && pa.size() != 2)) return err = "pos must be [x, y] or []", -1;
+    for (size_t k = 0; k < pa.size(); k++)
+      if (!pa[k].is<long>() || pa[k].as<long>() < 0 || pa[k].as<long>() > 255) return err = "pos values must be 0-255", -1;
+    f.placed = pa.size() == 2;
+    f.x = f.placed ? static_cast<uint8_t>(pa[0].as<long>()) : 0;
+    f.y = f.placed ? static_cast<uint8_t>(pa[1].as<long>()) : 0;
+  }
   {
     std::string sb;
     if (!readField<const char *>(fo, "sentBy", sb, err)) return -1;
