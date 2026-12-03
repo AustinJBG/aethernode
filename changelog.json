@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.33.1",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Light names readable on a narrow screen",
+          "detail": "On the Fixtures page the name box shrank to a few letters when the window was narrow. It now keeps room for about 25 characters, and the table scrolls sideways to the other settings."
+        }
+      ]
+    },
+    {
       "version": "0.33.0",
       "stage": "Alpha",
       "date": "2026-12-03",
