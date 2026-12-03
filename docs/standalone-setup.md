@@ -49,8 +49,7 @@ terminal or script:
 curl.exe -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update
 ```
 
-The node must have an admin password for this (section 5): with none set, firmware is only taken
-over the node's own access point (`http://192.168.4.1/api/update`, no `-u`). The file has to be
+With no admin password set, leave out `-u` (section 5). The file has to be
 sent as a form (`-F`, as above): the node refuses anything else at that address, and refuses an
 upload from someone not logged in before reading it, so curl may report the refusal or a reset
 connection.
@@ -91,7 +90,7 @@ cluster and its key if it's in one, over an encrypted radio link (ESP-NOW, the k
 that one node). The new node restarts onto the network and, in a cluster, joins it. Only a node
 nobody has set up yet can be adopted: one that has a network, a cluster, an admin password, or
 looks and cues of its own doesn't listen for adoption (add it from the Nodes list instead).
-Adopting is done from a node that has an admin password, or over that node's own access point.
+Adopting is done from a node that has an admin password, or from any node while it has none.
 
 ## 2. Join the production network (optional)
 
@@ -131,9 +130,9 @@ wrong for that network: hold **BOOT** for 10 seconds to clear the network settin
 node switch it off and on, after which its own access point stays up for 3 minutes (also when the
 node has a Wi-Fi network set). Pulling the cable brings the access point back too.
 
-Set an **admin password** under **Security** now, while you're on the node's access point, before
-it goes on a shared network. Without one, anyone on the network can change its settings, and the
-first password can only be set over the node's own access point (section 5).
+Set an **admin password** under **Setup > Security** before the node goes on a network other
+people use: without one, anyone who reaches it can change its settings and firmware (section 5).
+You can set it from the access point or from the network the node is on.
 It needs at least 8 characters. Five wrong tries from one device hold that device off for 30
 seconds. The node speaks plain HTTP: the password and the API token cross the network as readable
 text, so keep the nodes on a network only your crew uses.
@@ -389,26 +388,26 @@ Looks and cues are stored on the board and survive a restart.
 - **Names** of looks, cues, cue lists and schedule events hold up to 32 bytes: a longer one is cut
   short (accented letters and symbols take 2 to 4 bytes each).
 
-**Who can do what.** The **API token** runs the show: lights, looks, cues, masters, effects and
+**Who can do what.** With an admin password set, anyone who reaches the node can run the show:
+lights, scenes, cues, masters, effects and Locate. Everything else asks for the password, once per
+browser: the page has its own login box, and **Log out** under **Setup > Security** forgets it.
+Turn on **Lock the page** there to ask for it before anything at all, the show included; while
+it's on, Companion needs the **API token**. The token runs the show: lights, looks, cues, masters, effects and
 Locate. That includes recording a look, updating or deleting one and choosing the power-up look,
 so the token can change the stored looks. Everything else needs the **admin password** once one
 is set: settings, replacing the whole show file,
 pairing, the light tests, restart, and above all firmware, backup and restore, factory reset, the
-cluster and the token itself. In a cluster the admin password and the token are the cluster's:
+cluster and the token itself. In a cluster the admin password, the lock and the token are the cluster's:
 set either on one member and every member has it, and a node that joins takes them. Remove the
 password on one member and it's removed on all; a member that simply never had one doesn't take
 the others' away (and if a node that has a password joins a cluster that never had one, the
 cluster takes that node's).
 
-**A node with no admin password** (every new node) runs the show and can be set up from anywhere on
-the network, but firmware, backup, restore, factory reset, cluster changes and the token are
-locked unless you're connected to the node's own access point. So are the settings that would
-hand the node to someone else: the admin password itself, the access-point password and the
-update feed. The page shows **No admin password** until you set one. Set it while you're on the
-node's access point during first setup, before the node goes on a network other people use. If it
-is already on the Wi-Fi with no password, hold **BOOT** for 3 seconds to start its access point,
-join that, and set the password under **Setup > Security**. A node that joins a cluster or is
-adopted takes the cluster's password and needs none of this.
+**A node with no admin password** (every new node) takes everything from anyone who reaches it:
+the show, settings, firmware, backups and its first password. The page shows **No admin password**
+until you set one, under **Setup > Security**, from wherever you are. (Before 0.31.0 the first
+password and firmware were only taken over the node's own access point.) A node that joins a
+cluster or is adopted takes the cluster's password.
 
 A change sent from another node's page (Update all, Add to cluster, Locate) is only taken when it
 was sent the way those pages send it, which a form on someone else's page can't do. Because of

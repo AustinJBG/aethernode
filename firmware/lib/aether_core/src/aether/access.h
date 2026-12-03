@@ -9,15 +9,18 @@
 namespace aether {
 namespace access {
 
-// What a request needs:
-//   Control  running the show: lights, looks, cues, masters, effects, Locate. The API token (for
-//            Companion) or the admin login.
+// What a request needs (0.31.0):
+//   Control  running the show: lights, scenes, cues, masters, effects, Locate. Open to whoever
+//            reaches the node, unless the page is locked (Setup > Security): then the API token
+//            (for Companion) or the admin login.
 //   Admin    changing the node: settings, the show file, pairing, tests, restart. The admin login;
 //            the token isn't enough.
 //   Risky    what takes a node over or gives its keys away: firmware, backup and restore, factory
-//            reset, cluster membership, the token itself. The admin login. And while no admin
-//            password is set (a new node), only over the node's own access point: on a shared
-//            network these are locked until a password exists.
+//            reset, cluster membership, the token itself. The admin login.
+// With no admin password set, everything is open, from any network: the page says so until one is
+// set. (Before 0.31.0 Risky was only taken over the node's own access point then, so the first
+// password couldn't be set from the network the node was on; and running the show asked for the
+// login with every light touched.)
 enum class Level : uint8_t { Control, Admin, Risky };
 
 struct Who {
@@ -25,6 +28,7 @@ struct Who {
   bool adminOk = false;      // the request carries it
   bool tokenOk = false;      // the request carries the API token
   bool ownAp = false;        // the request arrived over the node's own access point
+  bool lockControl = false;  // the page is locked: running the show needs a login too
 };
 
 enum class Verdict : uint8_t { Allow, Login, Locked };

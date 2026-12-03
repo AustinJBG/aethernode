@@ -9,9 +9,8 @@ namespace aether {
 namespace access {
 
 Verdict decide(Level need, const Who &w) {
-  if (!w.passwordSet) return need == Level::Risky && !w.ownAp ? Verdict::Locked : Verdict::Allow;
-  if (w.adminOk) return Verdict::Allow;
-  if (need == Level::Control && w.tokenOk) return Verdict::Allow;
+  if (!w.passwordSet || w.adminOk) return Verdict::Allow;
+  if (need == Level::Control && (w.tokenOk || !w.lockControl)) return Verdict::Allow;
   return Verdict::Login;
 }
 
