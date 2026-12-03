@@ -768,12 +768,13 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
 
 // 0.32.0: Bring every node up to this one's version. The node plans it; each node on the plan is
 // asked to fetch the firmware from this one with its ticket, one at a time, and waited for. A node
-// from before 0.32.0 (404) is sent this node's own firmware by the page instead.
+// from before 0.32.0 is sent this node's own firmware by the page instead, without being asked to
+// fetch (0.32.1: it can't answer that, and a real browser saw no answer at all).
 {
   const f0 = g.fetch, x0 = g.XMLHttpRequest, self = new Uint8Array(crypto.randomBytes(2000));
   const up = { pulls: [], uploads: [], fw: {}, pullError: {} };
-  const plan = { name: 'a', ip: '192.0.2.1', fw: '0.31.0 Alpha', board: 'esp32dev',
-    steps: [{ name: 'b', ip: '192.0.2.2', fw: '0.30.2 Alpha' }, { name: 'c', ip: '192.0.2.3', fw: '0.30.0 Alpha' }],
+  const plan = { name: 'a', ip: '192.0.2.1', fw: '0.32.1 Alpha', board: 'esp32dev',
+    steps: [{ name: 'b', ip: '192.0.2.2', fw: '0.32.0 Alpha' }, { name: 'c', ip: '192.0.2.3', fw: '0.30.2 Alpha' }],
     skipped: [{ name: 'd', why: 'built for the wt32-eth01 board' }] };
   g.fetch = async (u, o = {}) => {
     if (u === '/api/firmware/plan') return res(200, plan);
@@ -782,7 +783,7 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
     if (u === '/api/firmware/self') return new Response(self);
     let m = /^http:\/\/(192\.0\.2\.\d)\/api\/update\/pull$/.exec(u);
     if (m) {
-      if (m[1] === '192.0.2.3') return res(404, { error: 'not found' });  // firmware from before 0.32.0
+      if (m[1] === '192.0.2.3') { up.askedOld = true; throw new TypeError('Failed to fetch'); }  // before 0.32.0: the browser's CORS check fails
       up.pulls.push({ ip: m[1], body: JSON.parse(o.body) });
       if (!up.pullError[m[1]]) up.fw[m[1]] = plan.fw;
       return res(200, { ok: true, pulling: true });
@@ -803,7 +804,8 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   check('bring up: the first node is asked to fetch from this one, with the ticket', up.pulls.length === 1 && p0.ip === '192.0.2.2' && p0.body.from === '192.0.2.1' && p0.body.ticket === 'f'.repeat(32) && p0.body.fw === plan.fw && p0.body.board === 'esp32dev', JSON.stringify(up.pulls));
   const sent = up.uploads[0];
   check('a node too old to fetch is sent this node\'s own firmware by the page', up.uploads.length === 1 && sent.u === 'http://192.0.2.3/api/update' && Buffer.compare(Buffer.from(sent.bytes), Buffer.from(self)) === 0, JSON.stringify(up.uploads.map(x => x.u)));
-  check('and the page says they are done, and which were left', /^Done: b, c are on 0\.31\.0 Alpha\. Left as they are: d \(built for the wt32-eth01 board\)/.test(msg()), msg());
+  check('and it was never asked to fetch', !up.askedOld);
+  check('and the page says they are done, and which were left', /^Done: b, c are on 0\.32\.1 Alpha\. Left as they are: d \(built for the wt32-eth01 board\)/.test(msg()), msg());
   // a fetch that fails stops it there, with the node's reason
   up.pulls = [], up.uploads = [], up.fw = {}, up.pullError = { '192.0.2.2': "couldn't reach 192.0.2.1" };
   await run('__ask.push(true);bringUp()');
@@ -819,7 +821,7 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   const steps = plan.steps;
   plan.steps = [];
   await run('bringUp()');
-  check('with every node up to date it says so, and asks nothing', /^No node needs 0\.31\.0 Alpha\./.test(msg()), msg());
+  check('with every node up to date it says so, and asks nothing', /^No node needs 0\.32\.1 Alpha\./.test(msg()), msg());
   plan.steps = steps;
   g.fetch = f0;
   g.XMLHttpRequest = x0;

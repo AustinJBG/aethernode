@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.32.1",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "Bring every node up reaches nodes from before 0.32.0",
+          "detail": "A node on older firmware stopped it with \"didn't answer\": it was asked to fetch the firmware first, which it can't, and the browser stopped that request before the page saw the node's no. The page now sends those nodes the firmware itself straight away."
+        }
+      ]
+    },
+    {
       "version": "0.32.0",
       "stage": "Alpha",
       "date": "2026-12-03",
