@@ -24,6 +24,11 @@
           "type": "fixed",
           "title": "Show mode on a wide screen",
           "detail": "Show mode squeezed the whole page, header included, into two narrow columns on a wide screen. It now fills the screen: the output and submasters on the left, the cuelists and scenes beside them."
+        },
+        {
+          "type": "fixed",
+          "title": "Clearing the programmer over a fade goes fully dark",
+          "detail": "With nothing under it, a light cleared from the programmer with a fade stopped one step short of dark and stayed faintly lit (about 1%). It now gets dark as its last value before it is let go."
         }
       ]
     },

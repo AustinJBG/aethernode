@@ -320,7 +320,7 @@ void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve
   s.setDur(ms);
   s.scurve = c == FadeCurve::SCurve;
   s.active = true;
-  s.releasing = false;
+  s.releasing = s.ending = false;
   owner_[id] = owner;
   if (ms == 0) s.cur = v;
 }
@@ -341,6 +341,7 @@ void Playback::releaseOwned(uint16_t owner, uint32_t ms) {
     s.setDur(ms);
     s.scurve = false;
     s.releasing = true;
+    s.ending = false;
     if (ms == 0) s.cur = s.to;
   }
 }
@@ -404,7 +405,7 @@ void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
   s.start = clock_.millis();
   s.setDur(ms);
   s.scurve = 0;
-  s.releasing = false;
+  s.releasing = s.ending = false;
   s.active = true;
   if (ms == 0) s.cur = v;
   if (onWake && lit(v)) onWake(id);
@@ -420,6 +421,7 @@ void Playback::progRelease(uint8_t id, uint32_t ms) {
   s.start = clock_.millis();
   s.setDur(ms);
   s.releasing = true;
+  s.ending = false;
   if (ms == 0) {
     s.active = s.releasing = false;
     const int i = patch_.indexOfLight(id);
@@ -851,18 +853,26 @@ void Playback::tick() {
     LightState &s = st_[id];
     LightState &p = prog_[id];
     const int i = patch_.indexOfLight(static_cast<uint8_t>(id));
-    if (s.active && step(s, s.to) && s.releasing) {  // released, and its fade-out is done: let go
-      s.active = s.releasing = false;
-      if (!p.active) {
-        if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
-        continue;
+    // Released, and its fade-out is done: its last value (dark) goes out this tick, and it is let
+    // go on the next. Letting go at once left a bulb on the last step before dark (about 1%).
+    if (s.active && step(s, s.to) && s.releasing) {
+      if (!s.ending) {
+        s.ending = true;
+      } else {
+        s.active = s.releasing = s.ending = false;
+        if (!p.active) {
+          if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
+          continue;
+        }
       }
     }
     if (p.active) {
       // Releasing: back to the look under it, or out if there's none
       const bool done = step(p, p.releasing ? (s.active ? s.cur : FixtureValues()) : p.to);
-      if (p.releasing && done) {
-        p.active = p.releasing = false;
+      if (p.releasing && done && !s.active && !p.ending) {
+        p.ending = true;  // out, with nothing under it: dark goes out first (see above)
+      } else if (p.releasing && done) {
+        p.active = p.releasing = p.ending = false;
         if (!s.active) {
           if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
           continue;

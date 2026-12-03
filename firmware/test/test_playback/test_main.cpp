@@ -1104,6 +1104,13 @@ void test_release_then_go_again_and_the_programmer() {
   r.pb.clearProgrammer(0);
   r.run(50);
   TEST_ASSERT_FALSE(r.pb.controls(2));
+  // over a fade too, and dark is the last value it gets (it used to stop a step short of dark)
+  TEST_ASSERT_TRUE(r.pb.setLight(2, fv(200, 1, 2, 3)));
+  r.run(20);
+  r.pb.clearProgrammer(300);
+  r.run(400);
+  TEST_ASSERT_FALSE(r.pb.controls(2));
+  TEST_ASSERT_EQUAL(0, r.drv.last(2)->dim);
 }
 
 // Release on a cuelist: the lights its cues hold fade out over the current cue's fade, the list

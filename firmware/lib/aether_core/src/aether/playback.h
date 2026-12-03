@@ -256,8 +256,9 @@ class Playback {
     uint32_t active : 1;
     uint32_t releasing : 1;  // programmer: fading back to what's under it
     uint32_t scurve : 1;     // the fade's curve is S (else linear)
+    uint32_t ending : 1;     // releasing, and its last value has gone out this tick: let go next tick
     FixtureValues from, to, cur;
-    LightState() : dur(0), active(0), releasing(0), scurve(0) {}
+    LightState() : dur(0), active(0), releasing(0), scurve(0), ending(0) {}
     void setDur(uint32_t ms) { dur = ms > 0xFFFFFF ? 0xFFFFFF : ms; }
   };
   static_assert(sizeof(LightState) <= 32, "LightState: two per light");

@@ -14,6 +14,8 @@ Numbering: a release that adds something moves the middle number (0.20.0), and o
   Live is now Programmer, Cues is Cuelists, Looks are Scenes, Lights is Fixtures, Clear all is Release All and Master is Grand Master. The API and OSC addresses are unchanged: /api/look/... and /look/... still work.
 - **Fixed:** Show mode on a wide screen
   Show mode squeezed the whole page, header included, into two narrow columns on a wide screen. It now fills the screen: the output and submasters on the left, the cuelists and scenes beside them.
+- **Fixed:** Clearing the programmer over a fade goes fully dark
+  With nothing under it, a light cleared from the programmer with a fade stopped one step short of dark and stayed faintly lit (about 1%). It now gets dark as its last value before it is let go.
 
 ## 0.29.0 Alpha · 2026-12-02
 
