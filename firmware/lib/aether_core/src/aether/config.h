@@ -37,6 +37,10 @@ struct FixtureConfig {
   // In a cluster: the node that sends to it (its ID, the Wi-Fi MAC), 0 = the leader. If that
   // node is gone, the leader does.
   uint64_t sentBy = 0;
+  // Where it is on the Programmer's map (0.33.0): x and y, 0-255 from the top left. Not placed yet:
+  // the page sets it out in a grid with the others. Shared by a cluster, like the groups.
+  bool placed = false;
+  uint8_t x = 0, y = 0;
 };
 
 // A named set of lights: selected together on the Live tab, and a target for the API

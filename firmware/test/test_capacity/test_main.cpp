@@ -66,6 +66,7 @@ static FixtureConfig longestLight(uint8_t id, uint16_t address) {
   f.aputure = true;
   f.meshAddr = static_cast<uint16_t>(0x100 + id);
   f.kelvin = 10000;
+  f.placed = true, f.x = 255, f.y = 255;
   return f;
 }
 
@@ -185,7 +186,9 @@ static void test_most_lights_fit() {
     added++;
   }
   TEST_ASSERT_TRUE(added < 255);  // the limit stops it, not the light IDs
-  TEST_ASSERT_TRUE_MESSAGE(added >= 80, std::to_string(added).c_str());  // 80+ lights even at their longest
+  // 75+ lights even at their longest (76 since 0.33.0: a place on the map is 16 bytes a light;
+  // 80 before). A light with a short name, no bulb code and no Aputure fields is less than half that size.
+  TEST_ASSERT_TRUE_MESSAGE(added >= 75, std::to_string(added).c_str());
   TEST_ASSERT_TRUE_MESSAGE(why.find("The settings are full") == 0, why.c_str());
   TEST_ASSERT_TRUE(why.find("32 KB") != std::string::npos);
   const std::string j = configToJson(c, true);

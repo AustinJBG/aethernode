@@ -78,6 +78,7 @@ static NodeConfig everyField() {
   bulb.bulb = "a1b2c3d4e5f6";
   bulb.speed = 40;
   bulb.sentBy = 0x1c8f572e6e7cULL;
+  bulb.placed = true, bulb.x = 10, bulb.y = 200;
   c.fixtures.push_back(bulb);
 
   FixtureConfig ap;  // an Aputure light: every field it has set
@@ -96,6 +97,7 @@ static NodeConfig everyField() {
   ap.sidusRgb = true;
   ap.speed = 0;
   ap.sentBy = 0x24a1607b9e10ULL;
+  ap.placed = true, ap.x = 255, ap.y = 0;
   c.fixtures.push_back(ap);
 
   GroupConfig front;
@@ -132,7 +134,7 @@ static void expectSame(const NodeConfig &a, const NodeConfig &b) {
     const FixtureConfig &x = a.fixtures[i], &y = b.fixtures[i];
     SAME_F(lightId); SAME_F(address); SAME_F(personality); SAME_F(name); SAME_F(whiteRgb); SAME_F_BYTES(rgbWhite);
     SAME_F(bulb); SAME_F(aputure); SAME_F(meshAddr); SAME_F(elements); SAME_F_BYTES(devKey); SAME_F(kelvin);
-    SAME_F(sidusRgb); SAME_F(speed); SAME_F(sentBy);
+    SAME_F(sidusRgb); SAME_F(speed); SAME_F(sentBy); SAME_F(placed); SAME_F(x); SAME_F(y);
   }
   TEST_ASSERT_EQUAL(a.groups.size(), b.groups.size());
   for (size_t i = 0; i < a.groups.size(); i++) {
@@ -382,6 +384,7 @@ void test_largest_config_parses() {
     f.bulb = std::string(32, 'b');
     f.sentBy = 0x1c8f572e6e7cULL;
     f.speed = 40;
+    f.placed = true, f.x = 255, f.y = 255;
     c.fixtures.push_back(f);
   }
   for (int g = 1; g <= static_cast<int>(kMaxGroups); g++) {
@@ -447,6 +450,47 @@ void test_bulb_busy_gap_in_range() {
   TEST_ASSERT_EQUAL(3, d.bulbGapMs);
 }
 
+// 0.33.0: a light's place on the map, "pos": [x, y] at 0-255, [] to take it off. A list or an edit
+// that leaves it out keeps it, and anything else is refused and changes nothing.
+void test_map_position() {
+  const char *light = R"({"fixtures":[{"id":3,"address":1,"personality":"1ch")";
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(std::string(light) + R"(,"pos":[0,255]}]})", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.fixtures[0].placed);
+  TEST_ASSERT_EQUAL(0, c.fixtures[0].x);
+  TEST_ASSERT_EQUAL(255, c.fixtures[0].y);
+  JsonDocument d;
+  deserializeJson(d, configToJson(c, true));
+  TEST_ASSERT_EQUAL_STRING("[0,255]", textOf(d["fixtures"][0]["pos"]).c_str());
+
+  const std::string placed = configToJson(c, true);
+  for (const char *bad : {"[256,0]", "[0,-1]", "[1]", "[1,2,3]", "\"1,2\"", "[1.5,2]", "[\"a\",2]"}) {
+    TEST_ASSERT_FALSE_MESSAGE(applyConfigJson(std::string(light) + ",\"pos\":" + bad + "}]}", c, err), bad);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(placed.c_str(), configToJson(c, true).c_str(), bad);
+  }
+
+  // left out, in the whole list or in one light's edit: kept
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(std::string(light) + R"(,"name":"Desk"}]})", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.fixtures[0].placed && c.fixtures[0].x == 0 && c.fixtures[0].y == 255);
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"lightEdits":[{"id":3,"name":"Pulpit"}]})", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.fixtures[0].placed && c.fixtures[0].x == 0 && c.fixtures[0].y == 255);
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"lightEdits":[{"id":3,"pos":[128,64]}]})", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.fixtures[0].x == 128 && c.fixtures[0].y == 64);
+  TEST_ASSERT_EQUAL_STRING("Pulpit", c.fixtures[0].name.c_str());
+  // [] takes it off the map, and the stored form leaves it out
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(R"({"lightEdits":[{"id":3,"pos":[]}]})", c, err), err.c_str());
+  TEST_ASSERT_FALSE(c.fixtures[0].placed);
+  TEST_ASSERT_TRUE(configToJson(c, true).find("\"pos\"") == std::string::npos);
+
+  // A key this firmware doesn't know is read past, as firmware from before 0.33.0 reads "pos": the
+  // light and everything else in it are kept
+  NodeConfig o;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson(std::string(light) + R"(,"name":"New","later":[1,2],"more":{"a":1}}]})", o, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, o.fixtures.size());
+  TEST_ASSERT_EQUAL_STRING("New", o.fixtures[0].name.c_str());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_bulb_busy_gap_in_range);
@@ -455,5 +499,6 @@ int main(int, char **) {
   RUN_TEST(test_shared_fields_round_trip);
   RUN_TEST(test_ranges_table);
   RUN_TEST(test_largest_config_parses);
+  RUN_TEST(test_map_position);
   return UNITY_END();
 }

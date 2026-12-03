@@ -21,11 +21,13 @@ size_t jsonString(const std::string &s) {
 // {"id":255,"address":512,"personality":"5ch","name":…,"white":"rgbonly","rgbWhite":[255,255,255]},
 // and when they're there: "bulb":…, "sentBy":"…12…", "speed":255, and an Aputure light's
 // "type":"aputure","meshAddr":65535,"elements":255,"kelvin":10000,"colour":"rgb","devKey":"…32…"
+// and "pos":[255,255]
 size_t fixtureBytes(const FixtureConfig &f) {
   size_t n = kFixtureFixed + jsonString(f.name);
   if (!f.bulb.empty()) n += kFixtureBulb + jsonString(f.bulb);
   if (f.sentBy) n += kFixtureSentBy;
   if (f.speed != 255) n += kFixtureSpeed;
+  if (f.placed) n += kFixturePos;  // ,"pos":[255,255]
   if (f.aputure) n += kFixtureAputure;
   return n;
 }

@@ -855,5 +855,44 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   await paint(clone(leader));
 }
 
+// 0.33.0: the map. Light 1 is placed at the top left, light 2 not placed (the page puts it in its grid).
+// The map is 291 px square: 255 inside an 18 px inset, so a pixel is a step.
+{
+  node.cfg.fixtures = [{ id: 1, address: 1, personality: '5ch', name: 'Light 1', pos: [0, 0] }, { id: 2, address: 6, personality: '5ch', name: 'Light 2' }];
+  await run('loadCfg()');
+  await paint(clone(leader));
+  g.document.getElementById('map').getBoundingClientRect = () => ({ left: 0, top: 0, width: 291, height: 291 });
+  run('setView("map")');
+  const p2 = run('mapPos(2,1)'), at = (x, y) => '{clientX:' + (x + 18) + ',clientY:' + (y + 18) + ',pointerId:1}';
+  const selected = () => run('JSON.stringify([...sel].sort())');
+  check('the map shows each light in its colour, instead of the tiles',
+    String(els.map.innerHTML).includes('Light 2') && String(els.map.innerHTML).includes('rgb(') && els.cards.style.display === 'none');
+  check('a light not placed gets a place of its own', p2[0] > 20 && p2[1] > 20, JSON.stringify(p2));
+  run('selectNone();mapDown(' + at(3, 2) + ');mapUp()');
+  check('tapping a light selects it', selected() === '[1]', selected());
+  run('mapDown(' + at(3, 2) + ');mapUp()');
+  check('and tapping it again deselects it', selected() === '[]', selected());
+  run('mapDown(' + at(0, 0) + ');mapMove(' + at(p2[0] + 10, p2[1] + 10) + ');mapUp()');
+  check('a box selects the lights inside it', selected() === '[1,2]', selected());
+  run('mapDown(' + at(p2[0] - 5, p2[1] - 5) + ');mapMove(' + at(255, 255) + ');mapUp()');
+  check('a new box replaces the selection', selected() === '[2]', selected());
+  run('mapDown({clientX:18,clientY:18,pointerId:1,shiftKey:true});mapMove(' + at(5, 5) + ');mapUp()');
+  check('and with Shift adds to it', selected() === '[1,2]', selected());
+  check('the selection feeds the programmer', String(els.selInfo.textContent) === '2 SELECTED', String(els.selInfo.textContent));
+  // Layout: dragging a selected light moves the selection with it, saved as one edit of those lights
+  node.cfgBodies = [];
+  run('mapLay=true;mapDown(' + at(0, 0) + ');mapMove(' + at(100, 50) + ')');
+  check('a drag in Layout moves the light on the map', run('JSON.stringify(mapPos(1,0))') === '[100,50]');
+  await run('mapUp()');
+  await wait(10);
+  const body = JSON.stringify(node.cfgBodies[0]);
+  check('and saves where the selected lights now are',
+    body === JSON.stringify({ lightEdits: [{ id: 1, pos: [100, 50] }, { id: 2, pos: [Math.min(255, p2[0] + 100), Math.min(255, p2[1] + 50)] }] }), body);
+  node.cfgBodies = [];
+  run('selectNone();mapDown(' + at(3, 2) + ');mapUp()');
+  check('a tap in Layout still selects, and saves nothing', selected() === '[1]' && !node.cfgBodies.length, selected());
+  run('mapLay=false;setView("tiles");selectNone()');
+}
+
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');
 process.exit(failed ? 1 : 0);

@@ -264,6 +264,13 @@ one phone shows on every other page at once. If that port is blocked, pages poll
     Park only matters when something else is also trying to control the light: on a node with no
     console running it looks no different from setting a level.
   - **Identify** flashes a light white and off, twice a second, for 5 s. It goes over a park without removing it.
+- **Map** (from 0.33.0): **Tiles** / **Map** beside the Fixtures heading shows the lights as dots on a
+  plan of the room, each in its live colour with its level. Tap a light to select it (tap again to
+  deselect), or drag a box round several (Shift or Ctrl adds them to the selection); the encoders
+  and swatches then act on them as with the tiles. **Layout** lets you drag the lights to where
+  they really are (drag a selected light and the whole selection moves with it). Each place is
+  saved in the settings, shared by the cluster like the groups. A light not placed yet sits in a
+  grid with the others. Older firmware keeps the lights but not their places.
 - **Groups:** the row above the lights. Tap a group to select its lights (Shift adds them to the
   selection). **+ Group** saves the selected lights as a group; tap a group, then **Update**,
   **Rename** or **Delete** to change it. Each group is also an API target, `g<number>` (hover a
