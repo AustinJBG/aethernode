@@ -47,7 +47,7 @@ static NodeConfig longestBase() {
   c.clusterName = std::string(32, 'c');
   for (int i = 0; i < 16; i++) c.clusterKey[i] = static_cast<uint8_t>(i + 1);
   c.hasMeshKey = c.hasSidusKeys = true;
-  c.sidusIv = 0xFFFFFFFFu;
+  c.sidusIv = 2147483647u;  // the largest the settings take (10 digits)
   c.adminPassCleared = true;
   c.apFallbackS = 600;
   for (int a = 1; a <= 255; a++) c.sidusUsed.push_back(static_cast<uint8_t>(a));
