@@ -5,7 +5,7 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.30.0 Alpha. A standalone wireless node with a control page (a console-style
+**Status:** 0.30.1 Alpha. A standalone wireless node with a control page (a console-style
 programmer, scenes, cuelists, schedule, Show mode, a list of the other nodes and one-click updates
 for all of them, fetched by the page from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
@@ -20,9 +20,8 @@ No PlatformIO needed to put AetherNode on a board:
 
 - **Web installer:** open https://austinjbg.github.io/aethernode/ in Chrome or Edge on a computer,
   pick the board (ESP32 DevKit or WT32-ETH01), click **Install** and pick the USB port. Then join
-  the node's own Wi-Fi (**aethernode-xxxx**) to set it up. Each board makes its own password for
-  that network the first time it starts and prints it at every start ("Access point password:
-  ..."): read it in the installer's Logs & Console before unplugging the board.
+  the node's own Wi-Fi (**aethernode-xxxx**, password **aethernode**) to set it up: the setup page
+  opens by itself, or browse to http://192.168.4.1.
 - **Script:** download `aethernode-<version>-<board>.bin` and `flash.ps1` or `flash.py` from the
   [releases](https://github.com/AustinJBG/aethernode/releases), then
   `.\flash.ps1 aethernode-<version>-esp32dev.bin COM5` (or `python flash.py <file> <port>`).

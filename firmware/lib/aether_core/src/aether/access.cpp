@@ -107,13 +107,6 @@ std::string plainText(const std::string &s, size_t max) {
   return out;
 }
 
-std::string randomApPass(uint32_t (*rnd)()) {
-  static const char kAlpha[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no 0/o, 1/l/i
-  std::string p;
-  for (int i = 0; i < 8; i++) p += kAlpha[rnd() % (sizeof(kAlpha) - 1)];
-  return p;
-}
-
 bool LoginGuard::held(uint32_t ip, uint32_t now) const {
   bool allHeld = true;
   for (const Slot &s : slots_) {

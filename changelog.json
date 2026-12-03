@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.30.1",
+      "stage": "Alpha",
+      "date": "2026-12-02",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Every node's own Wi-Fi password is aethernode",
+          "detail": "A new node's access point, and a cluster's, now use the password aethernode, so the first node is easy to join from a laptop, tablet or phone: join its Wi-Fi and the setup page opens by itself, or browse to 192.168.4.1. From 0.19.15 to 0.30.0 each board made its own random password, and a cluster's was made from its key; a node set up then keeps a password it saved until you change it on Setup, and clusters go to aethernode unless one was chosen. Anyone who knows the default can join the node's own Wi-Fi, so set an admin password at each site: with one set they can't change anything."
+        }
+      ]
+    },
+    {
       "version": "0.30.0",
       "stage": "Alpha",
       "date": "2026-12-02",

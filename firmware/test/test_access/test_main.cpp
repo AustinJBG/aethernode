@@ -138,25 +138,14 @@ static void test_text_from_the_network() {
   TEST_ASSERT_EQUAL(24, static_cast<int>(plainText(std::string(80, 'z'), 24).size()));
 }
 
-static uint32_t g_seed = 1;
-static uint32_t fakeRandom() { return g_seed = g_seed * 1664525u + 1013904223u; }
 
-// Each board makes its own access-point password (it used to be one published word)
-static void test_random_ap_password() {
-  std::set<std::string> seen;
-  for (int i = 0; i < 50; i++) {
-    const std::string p = randomApPass(fakeRandom);
-    TEST_ASSERT_EQUAL(8, static_cast<int>(p.size()));
-    for (char c : p) TEST_ASSERT_TRUE((c >= 'a' && c <= 'z') || (c >= '2' && c <= '9'));
-    TEST_ASSERT_TRUE(p.find_first_of("0o1li") == std::string::npos);  // nothing easy to misread off a label
-    TEST_ASSERT_TRUE(p != kOldDefaultApPass);
-    seen.insert(p);
-    NodeConfig c;
-    c.apPass = p;
-    std::string err;
-    TEST_ASSERT_TRUE_MESSAGE(validateConfig(c, err), err.c_str());
-  }
-  TEST_ASSERT_EQUAL(50, static_cast<int>(seen.size()));
+// 0.30.1: every node starts with the same access-point password, so the first one is easy to join
+static void test_default_ap_password() {
+  NodeConfig c;
+  TEST_ASSERT_EQUAL_STRING(kDefaultApPass, c.apPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("aethernode", kDefaultApPass);
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(validateConfig(c, err), err.c_str());
 }
 
 // Adoption gives a node a network and a cluster with no login, so only a node nobody has set up
@@ -270,7 +259,7 @@ int main() {
   RUN_TEST(test_origin_allowed);
   RUN_TEST(test_local_host);
   RUN_TEST(test_text_from_the_network);
-  RUN_TEST(test_random_ap_password);
+  RUN_TEST(test_default_ap_password);
   RUN_TEST(test_adoptable);
   RUN_TEST(test_settings_that_hand_the_node_over);
   RUN_TEST(test_login_guard);

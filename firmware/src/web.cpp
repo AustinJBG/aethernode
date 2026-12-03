@@ -624,7 +624,8 @@ void buildStatus(JsonDocument &d) {
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
   if (c.adminPass.empty()) d["noPassword"] = true;  // the page says so until one is set
-  if (c.clusterName.empty() && c.apPass == access::kOldDefaultApPass) d["apDefault"] = true;
+  // the access point is on the default password (see access::kDefaultApPass)
+  if ((c.clusterName.empty() ? c.apPass : Net::clusterApPass(c)) == access::kDefaultApPass) d["apDefault"] = true;
   const InputStats &in = g_ctx.node->stats();
   d["receiving"] = g_ctx.node->receiving();
   d["sacnPackets"] = in.sacnPackets;

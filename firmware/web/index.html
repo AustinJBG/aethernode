@@ -595,8 +595,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.master<1)f.push('<span class="chip acc">GM '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
  if(st.bluetoothOff)f.push('<span class="chip bad" title="Bluetooth did not start this time, so no light gets anything from this node. Restart it.">Bluetooth off</span>');
- if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node. Until one is set, firmware, backups, resets, the cluster and the token only work over the node\'s own access point, and so does setting the password itself: join the node\'s access point, then Setup, Security.">No admin password</span>');
- if(st.apDefault)f.push('<span class="chip warn" title="This node\'s access point still uses the old password every AetherNode shared. Change it on Setup, Network.">Default access-point password</span>');
+ if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node'+(st.apDefault?', and anyone who joins its access point with the default password can update or reset it':'')+'. Until one is set, firmware, backups, resets, the cluster and the token only work over the node\'s own access point, and so does setting the password itself: join the node\'s access point, then Setup, Security.">No admin password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>');
@@ -1005,8 +1004,8 @@ function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
 async function setClusterAp(){const p=await askText('Cluster access-point password','',{text:'8-63 characters, the same on every member. Pick one that is hard to guess: whoever joins the access point can reach every member.',ok:'Save',max:63});if(p==null)return;
  if(p.length<8)return note('At least 8 characters');
  api('/api/config',{clusterApPass:p}).then(()=>{note('Saved: every member uses it. On the access point now? Join it again with the new password.');loadCfg()})}
-async function clearClusterAp(){if(!await ask('Go back to the password made from the cluster key?','Every member uses it again. Show its password to see it.',{ok:'Go back'}))return;
- api('/api/config',{clearClusterApPass:true}).then(()=>{note('Back to the password made from the cluster key');loadCfg()})}
+async function clearClusterAp(){if(!await ask('Go back to the default password?','Every member uses aethernode again.',{ok:'Go back'}))return;
+ api('/api/config',{clearClusterApPass:true}).then(()=>{note('Back to the default password');loadCfg()})}
 async function showApPass(){try{const r=await fetch('/api/cluster/invite',{cache:'no-store'}),j=await r.json();if(!r.ok)return note(j.error||'Error '+r.status);
  await ask(j.apSsid,'Password: '+j.apPass+'. Every member opens this network when none of them can join the Wi-Fi: join it from a phone or laptop and open 192.168.4.1. Control from any member reaches the leader over the cluster link.',{ok:'OK'})}catch(e){note("Couldn't read it")}}
 async function clusterCreate(){const n=($('clName').value||'').trim();if(!n)return note('Name the cluster first');

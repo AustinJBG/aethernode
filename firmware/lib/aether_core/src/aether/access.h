@@ -60,10 +60,10 @@ bool originAllowed(const std::string &origin, const std::string &host, bool cros
 std::string hostText(const std::string &s, size_t max = 32);
 std::string plainText(const std::string &s, size_t max = 32);
 
-// A node's own access-point password: 8 characters, made once at first boot (it used to be the
-// same published word on every node)
-constexpr const char *kOldDefaultApPass = "aethernode";
-std::string randomApPass(uint32_t (*rnd)());
+// The access-point password every node starts with, and a cluster's unless one is chosen (0.30.1:
+// the same word everywhere, so the first node is easy to join; 0.19.15 to 0.30.0 made a random
+// one per board). Whoever knows it can join: an admin password keeps them from changing anything.
+constexpr const char *kDefaultApPass = "aethernode";
 
 // A new admin password (POST /api/config) has at least 8 characters (A-119). One stored before
 // this rule keeps working, and clearing it is its own matter (a Risky change).

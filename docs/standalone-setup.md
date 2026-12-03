@@ -69,13 +69,18 @@ to make one. The key is saved on the board at once. On a node that already has l
 A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight away.
 
 1. Power the node from any USB supply.
-2. On your phone, join the Wi-Fi network named **aethernode-xxxx** (the last four characters are
-   from the board's MAC address). Each board makes its own 8-character password the first time it
-   starts: it's printed on the USB console at every start ("Access point password: ...", and in the
-   web installer's log), and Setup > Security > **Show** displays it later. Write it on the node's
-   label. (A node set up before 0.19.15, or after a BOOT-button network reset, uses the old shared
-   password **aethernode** until you change it; the page says so.)
-3. The setup page should open by itself. If it doesn't, browse to **http://192.168.4.1**.
+2. On your phone, tablet or laptop, join the Wi-Fi network named **aethernode-xxxx** (the last four
+   characters are from the board's MAC address; a cluster member's is **AetherNode <cluster>**). The
+   password is **aethernode** on every node (0.30.1; from 0.19.15 to 0.30.0 each board made its own,
+   which a node set up then keeps until you change it on Setup).
+3. The setup page opens by itself (the "sign in to network" page on a phone). If it doesn't, browse
+   to **http://192.168.4.1**: on the node's own Wi-Fi that address never changes.
+4. Set an admin password (Setup > Security) before the show. Anyone who knows the default Wi-Fi
+   password can join the node's own Wi-Fi; with an admin password set they can't change anything.
+5. To put it on your network, pick the Wi-Fi under Setup > Network. Once it joins, the page shows its
+   new address and opens it. On a phone, note that address: a phone's sign-in page closes when the
+   phone leaves the node's Wi-Fi, and Android doesn't open **.local** names, so open the address in
+   the browser.
 
 **Already have a node running?** Skip the access point: power the new node up near it, and on the
 running node's page open **Setup > Nodes > New nodes nearby**. The new node shows up within a few
