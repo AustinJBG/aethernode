@@ -277,11 +277,13 @@ All of these are `POST`, level Control, and passed to the leader by a cluster me
 
 | Path | Parameters | Notes | To leader |
 | --- | --- | --- | --- |
-| `/api/look/{id}/go` or `/api/scene/{id}/go` | `fade` | Recalls a look. Without `fade`, the look's own. `404 no such scene` | Yes |
+| `/api/look/{id}/go` or `/api/scene/{id}/go` | `fade` | Recalls a scene. Without `fade`, the scene's own. `404 no such scene` | Yes |
+| `/api/scene/{id}/release` or `/api/look/{id}/release` | `fade` | Releases a scene (0.30.0): the lights it holds now fade out (without `fade`, over the scene's own fade) and are let go, back to the console, or to the programmer over them. Lights another scene or a cue has taken since stay. `404 no such scene` | Yes |
 | `/api/cue/go` | `list` (1-8, default 1) | Next cue (the first, if none has run). `409 no next cue` | Yes |
 | `/api/cue/back` | `list` | Previous cue. `409 no previous cue` | Yes |
 | `/api/cue/{n}/go` | `list` | Jump to cue `n` (1-based). `404 no such cue` | Yes |
-| `/api/list/{l}/go`, `/api/list/{l}/back`, `/api/list/{l}/cue/{n}/go` | | The same on cue list `l`. `404 no such cue list` | Yes |
+| `/api/list/{l}/go`, `/api/list/{l}/back`, `/api/list/{l}/cue/{n}/go` | | The same on cuelist `l`. `404 no such cue list` | Yes |
+| `/api/list/{l}/release`, or `/api/cue/release` with `list` | `fade` | Releases a cuelist (0.30.0): the lights its cues hold fade out (without `fade`, over the current cue's fade) and are let go, and the list goes back to before cue 1, so GO runs cue 1. `404 no such cue list` | Yes |
 | `/api/fixture/{target}` | light values, `fade` | Sets lights in the programmer. No `fade` = at once | Yes |
 | `/api/fire/{target}` | | Fires a one-shot built-in effect (Explosion) again | Yes |
 | `/api/sleep/{target}` | | Puts Aputure lights to sleep; a new level wakes them | Yes |
@@ -311,7 +313,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | POST | `/api/scene/{id}/delete` | | Control | Yes |
 | POST | `/api/scene/{id}/edit` | `fade` | Control | Yes |
 | POST | `/api/scene/{id}/update` | | Control | Yes |
-| POST | `/api/scene/{id}/set` | `name`, `fade` (0-600 s) | Control | Yes |
+| POST | `/api/scene/{id}/set` | `name`, `fade` (0-600 s), `number` (1-999, 0.30.0: its cues, schedule events and the power-up scene follow; `409` if another scene has it) | Control | Yes |
 | POST | `/api/programmer/update` | | Control | Yes |
 | POST | `/api/programmer/cancel` | `fade` | Control | Yes |
 | POST | `/api/powerup` | `scene` (look id, 0 = none) | Control | Yes |
@@ -598,7 +600,9 @@ An `/aether` prefix is optional on every address (`/aether/cue/go`).
 | `/list/<l>/go` | optional `n` | Next cue, or cue `n`, on list `l` (1-8) |
 | `/list/<l>/back` | | Previous cue on list `l` |
 | `/list/<l>/cue/<n>/go` | | Cue `n` on list `l`. `/list/<l>/<n>/go` is read the same way |
-| `/look/<n>/go` or `/scene/<n>/go` | optional fade | Recall look `n` (1-65535). Without a fade, the look's own |
+| `/look/<n>/go` or `/scene/<n>/go` | optional fade | Recall scene `n` (1-65535). Without a fade, the scene's own |
+| `/look/<n>/release` or `/scene/<n>/release` | optional fade | Release scene `n` (0.30.0) |
+| `/cue/release`, `/list/<l>/release` | optional fade | Release cuelist 1, or `l` (0.30.0) |
 | `/master` | level | Grand master |
 | `/group/<n>/master` | level | Group `n`'s submaster (1-255) |
 | `/blackout` | optional number | No argument, or 0.5 and above: on. Below 0.5: off |

@@ -1169,6 +1169,27 @@ void cueGoTo(bool inPath) {
   sendOk();
 }
 
+// Release a scene: /api/scene/{id}/release [fade s]. Its lights fade out and are let go.
+void handleSceneRelease() {
+  if (!authorised()) return;
+  Params p;
+  const long id = reqPath(0).toInt();
+  if (id < 1 || id > 999 || !g_ctx.playback->releaseScene(static_cast<uint16_t>(id), fadeArgMs(p)))
+    return sendError(404, "no such scene");
+  sendOk();
+}
+
+// Release a cuelist: /api/list/{id}/release, or /api/cue/release?list= (default 1) [fade s]
+void cueRelease(bool inPath) {
+  uint8_t l;
+  if (!authorised() || !cueListArg(inPath, l)) return;
+  Params p;
+  if (!g_ctx.playback->releaseList(l, fadeArgMs(p))) return sendError(404, "no such cue list");
+  sendOk();
+}
+void handleCueRelease() { cueRelease(false); }
+void handleListRelease() { cueRelease(true); }
+
 void handleCueGo() { cueGo(false); }
 void handleCueBack() { cueBack(false); }
 void handleCueGoTo() { cueGoTo(false); }
@@ -2112,11 +2133,28 @@ void handleSceneDelete() {
   sendOk();
 }
 
-// POST /api/scene/{id}/set {name, fade}: a look's name or stored fade, and nothing else
+// POST /api/scene/{id}/set {name, fade, number}: a scene's name, stored fade or number (1-999;
+// its cues, schedule events and the power-up scene follow), and nothing else
 void handleSceneSet() {
   if (!authorised()) return;
   Params p;
   if (badBody(p)) return;
+  uint16_t id = static_cast<uint16_t>(reqPath(0).toInt());
+  if (p.has("number")) {
+    double n;
+    if (!p.get("number", n) || n != std::floor(n) || n < 1 || n > 999) return sendError(400, "number must be 1-999");
+    switch (g_ctx.playback->renumberScene(id, static_cast<uint16_t>(n))) {
+      case Playback::Renumber::Done: break;
+      case Playback::Renumber::NoScene: return sendError(404, "no such scene");
+      case Playback::Renumber::Taken: return sendError(409, "another scene has that number");
+      case Playback::Renumber::Bad: return sendError(400, "number must be 1-999");
+    }
+    id = static_cast<uint16_t>(n);
+    if (!p.has("fade") && p.str("name").empty()) {
+      showChanged();
+      return sendOk();
+    }
+  }
   int32_t fadeMs = -1;
   if (p.has("fade")) {
     double s;
@@ -2124,9 +2162,8 @@ void handleSceneSet() {
     fadeMs = static_cast<int32_t>(std::lround(s * 1000));
   }
   const std::string name = p.str("name");
-  if (fadeMs < 0 && name.empty()) return sendError(400, "give a name or a fade");
-  if (!g_ctx.playback->setScene(static_cast<uint16_t>(reqPath(0).toInt()), name, fadeMs))
-    return sendError(404, "no such look");
+  if (fadeMs < 0 && name.empty()) return sendError(400, "give a name, a fade or a number");
+  if (!g_ctx.playback->setScene(id, name, fadeMs)) return sendError(404, "no such scene");
   showChanged();
   sendOk();
 }
@@ -2162,6 +2199,10 @@ struct ControlRoute {
 };
 const ControlRoute kControlRoutes[] = {
     {"/api/scene/{}/go", handleSceneGo},
+    {"/api/scene/{}/release", handleSceneRelease},
+    {"/api/look/{}/release", handleSceneRelease},
+    {"/api/cue/release", handleCueRelease},
+    {"/api/list/{}/release", handleListRelease},
     {"/api/scene/{}/delete", handleSceneDelete},
     {"/api/scene/{}/edit", handleSceneEdit},
     {"/api/scene/{}/update", [] { handleSceneUpdate(static_cast<uint16_t>(reqPath(0).toInt())); }},
@@ -2630,6 +2671,8 @@ void Web::onOsc(const uint8_t *buf, size_t len, bool fromMember) {
         if (a.n >= 1) g_ctx.playback->cueGoTo(static_cast<size_t>(a.n - 1), a.list);
         break;
       case K::LookGo: g_ctx.playback->goScene(static_cast<uint16_t>(a.n), a.fadeMs); break;
+      case K::LookRelease: g_ctx.playback->releaseScene(static_cast<uint16_t>(a.n), a.fadeMs); break;
+      case K::ListRelease: g_ctx.playback->releaseList(a.list, a.fadeMs); break;
       case K::Master:
         g_master = a.level / 255.f;
         g_ctx.node->merger().setGrandMaster(a.level);

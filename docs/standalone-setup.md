@@ -230,12 +230,13 @@ updated afterwards. Type `aputure newaddr` on its USB console once.)
 
 ## 4. Run a show from the node (no console)
 
-The control page has five tabs: **Live**, **Cues**, **Looks**, **Lights** and **Setup**. It fills
+The control page has five tabs: **Programmer**, **Cuelists**, **Scenes**, **Fixtures** and **Setup**
+(named as on an Onyx console since 0.30.0: before, Live, Cues, Looks and Lights). It fills
 whatever screen it's on: phone, tablet or laptop. Tap the version at the top right for what's new.
 Open pages update live: the node pushes changes over a WebSocket (port 81), so a GO pressed on
 one phone shows on every other page at once. If that port is blocked, pages poll once a second.
 
-- **Live** works like a console's programmer. Tap lights to select them (tap again to deselect,
+- **Programmer** works like a console's programmer. Tap lights to select them (tap again to deselect,
   **All** / **None**), then set them with the encoders: **Intensity**, **Red**, **Green**, **Blue**
   and **White**, each with a fader, a value box, **-**/**+** buttons and the mouse wheel (fine
   steps; Shift for coarse). The **% / 0-255** toggle shows levels as percent or DMX values. **Colour picker** mode swaps the R/G/B encoders for a picker that sets
@@ -251,9 +252,9 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   - **Edit** on a look (or on a cue, for its look) clears the programmer and puts the look in it,
     live. Change the lights, then **Update** stores the programmer in the look (lights you added
     join it) or **Cancel** drops the changes. A look used by several cues changes in all of them.
-  - **Clear all** (under the master) clears the programmer, looks and cue lists, effects and parks.
+  - **Release All** (under the grand master) clears the programmer, scenes and cuelists, effects and parks.
     Lights go back to the console if it's sending, or hold their look.
-  - **Park** locks the selected lights at their level: nothing else (console, cues, Live) can
+  - **Park** locks the selected lights at their level: nothing else (console, cues, the programmer) can
     change them until you unpark. While a light is parked the encoders change its parked level.
     Park only matters when something else is also trying to control the light: on a node with no
     console running it looks no different from setting a level.
@@ -270,24 +271,27 @@ one phone shows on every other page at once. If that port is blocked, pages poll
   lights to run it on (the selection, all lights or a group), its period (one cycle, in seconds),
   size and spread, and tap **Start**. Up to 8 run at once, each listed with a **Stop**. Effects
   shape whatever the lights are already doing (Rainbow sets the colour), but not parked lights or
-  a light being identified. **Clear all** stops them all.
+  a light being identified. **Release All** stops them all.
 - **Appearance** (Setup): accent colour and a dark, black or light background, per browser.
 - **Full**, **Out** and the swatches fade over the time picked beside them (Snap to 5 s); the
   encoders always change at once.
-- **Looks** (called scenes before 0.5.0): set the lights (in Live, or from Onyx) and tap
-  **Record**. **Go** recalls a look with its fade (change it on the card any time); **Edit**
+- **Scenes** (called looks from 0.5.0 to 0.29.0): set the lights (in the Programmer, or from Onyx) and tap
+  **Record**. **Go** recalls a scene with its fade (change it on the card any time); **Release**
+  fades out the lights it holds and lets them go; tap its number or name to change either (cues
+  and the schedule follow a new number); **Edit**
   changes it live (see above); **Re-record** replaces it with everything lit now; **At power-up** makes it the look the node starts with after a power cut. The
   dots show each light's colour in the look.
-- **Cues:** the cue list. Each cue recalls a look, with a label, fade, delay and optional follow
+- **Cuelists:** each cue recalls a scene, with a label, fade, delay and optional follow
   (run the next cue by itself). **Record cue** stores what is lit now as a new look and adds a cue
   for it in one step; **Add cue** uses a look you already have. Big **GO** and **BACK** buttons;
-  the space bar is GO while the tab is open. **Save** lights up when there are unsaved changes.
+  the space bar is GO while the tab is open. **RELEASE** fades out the lights the cuelist holds and
+  takes it back to before cue 1. Show mode has RELEASE on every cuelist and under every scene. **Save** lights up when there are unsaved changes.
 - **Cue lists:** **+ List** adds another cue list (up to 8, 100 cues in all), shown as buttons
   above GO; tap one to work on it, with its own GO and BACK. Each list keeps its own place, so a
   house-lights list and a show list can run side by side. When two lists set the same light, the
   last one to GO wins. List 1 is the one the plain `/api/cue/...` URLs and OSC `/cue/...` run.
 - **Schedule** (Cues tab): timed events. Each has a time, the days it runs and what it does:
-  recall a look (with its fade or another), GO a cue list, jump to a cue, or Clear all. For
+  recall a scene (with its fade or another), GO a cuelist, jump to a cue, or Release All. For
   example doors open at 18:30 on show days, house lights off at 23:00 every night. The node sets
   its clock over the internet (NTP); set the time zone under **Setup > Network > Clock** (a list of
   common ones, or any POSIX TZ string). With no internet, the panel says the clock isn't set and
@@ -554,10 +558,11 @@ Use Companion's **Generic HTTP** module and send **POST** requests to the node:
 | Park / unpark light 4 | `.../api/park/4?dim=255&w=255`, `.../api/unpark/4` (groups and lists work here too) |
 | Clear the programmer | `.../api/programmer/clear?fade=1` (`&lights=1,2,g3` for some) |
 | Edit look 3 / update / cancel | `.../api/scene/3/edit`, `.../api/programmer/update`, `.../api/programmer/cancel` |
-| Clear all | `.../api/release` |
+| Release scene 2 / cuelist 1 | `.../api/scene/2/release`, `.../api/cue/release` (`.../api/list/2/release` for list 2) |
+| Release All | `.../api/release` |
 | Identify light 4 | `.../api/identify/4` (`?ms=10000` for longer; `.../api/identify?stop=1` stops) |
 
-Each look's number is shown under its name in the Looks tab. Once an admin
+Each scene's number is shown beside its name in the Scenes tab. Once an admin
 password is set, add `&token=...` (or `?token=...`) with the API token from **Setup > Security**,
 or better, where the sender lets you set headers, send `Authorization: Bearer <token>` instead (a
 token in a URL ends up in logs).
@@ -572,7 +577,8 @@ port). Companion's **Generic OSC** module, TouchOSC, QLab and most consoles can 
 | `/cue/go`, `/cue/back` | GO, BACK |
 | `/cue/3/go` (or `/cue/go 3`) | jump to cue 3 |
 | `/list/2/go`, `/list/2/back`, `/list/2/cue/3/go` | the same on cue list 2 (`/cue/...` is list 1) |
-| `/look/2/go [fade s]` | recall look 2 |
+| `/look/2/go [fade s]` | recall scene 2 |
+| `/look/2/release [fade s]`, `/cue/release`, `/list/2/release` | release scene 2, cuelist 1, cuelist 2 |
 | `/master <level>` | grand master |
 | `/group/1/master <level>` | group 1 submaster |
 | `/blackout 1`, `/blackout 0` | blackout on, off |

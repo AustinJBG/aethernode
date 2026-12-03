@@ -159,6 +159,12 @@ g.fetch = async (u, o = {}) => {
     if (m) {
       const at = node.show.scenes.find(x => x.id == m[1]);
       if (!at) return res(404, { error: 'no such look' });
+      if (b.number) {  // 0.30.0: a new number, and the cues follow
+        if (node.show.scenes.some(x => x.id == b.number)) return res(409, { error: 'another scene has that number' });
+        node.show.lists.forEach(l => l.cues.forEach(c => { if (c.scene == at.id) c.scene = b.number; }));
+        at.id = b.number;
+        node.show.scenes.sort((x, y) => x.id - y.id);
+      }
       if (b.name) at.name = b.name;
       if (b.fade != null) at.fade = b.fade;
       node.rev++;
@@ -263,6 +269,7 @@ run('listRename()');
 await wait(40);
 check('the same change on the newest show is saved', node.show.lists[0].name == 'Cue' && run('showRev') == node.rev, notes());
 
+const posted = start => node.posts.some(u => u.startsWith(start));
 // A-89: a look's fade and name go on their own, and leave unsaved cue edits unsaved
 {
   run('CL().cues.push({scene:1,name:"trying",fade:-1,delay:0,follow:false,followWait:0});dirty(true)');
@@ -271,10 +278,33 @@ check('the same change on the newest show is saved', node.show.lists[0].name == 
   clearNotes();
   run('sceneFade(1,9)');
   await wait(40);
-  run('renameScene(1)');  // (the name typed is "Cue")
+  run('$("askN").value=1;editScene(1)');  // (the name typed is "Cue"; the number stays)
   await wait(40);
   check("a look's fade and name change only that look", node.show.scenes[0].fade == 9 && node.show.scenes[0].name == 'Cue' && !node.posts.some(u => u.startsWith('/api/show')), node.posts.join(' '));
   check('and unsaved cue edits stay unsaved, and still on the page', JSON.stringify(node.show.lists) == before && run('cuesDirty===true&&CL().cues.some(c=>c.name=="trying")'), notes());
+  // 0.30.0: the number changes in the same dialog, and a number in use is refused on the page
+  node.posts.length = 0;
+  clearNotes();
+  node.show.scenes.push({ id: 5, name: 'Five', fade: 0, lights: [] });
+  node.rev++;
+  await run('loadShow()');
+  run('$("askN").value=5;editScene(1)');
+  await wait(40);
+  check('a scene number in use is refused, and nothing is sent', !node.posts.length && notes().includes('Scene 5 already exists'), notes());
+  run('$("askN").value=7;editScene(1)');
+  await wait(60);
+  check('a new number is saved', node.show.scenes.some(x => x.id == 7 && x.name == 'Cue') && !node.show.scenes.some(x => x.id == 1) && run('show.scenes.some(x=>x.id==7)'), node.posts.join(' '));
+  run('$("askN").value=1;editScene(7)');
+  await wait(60);
+  node.show.scenes = node.show.scenes.filter(x => x.id != 5);
+  node.rev++;
+  await run('loadShow()');
+  check('and back again', node.show.scenes[0].id == 1, JSON.stringify(node.show.scenes.map(x => x.id)));
+  // 0.30.0: RELEASE on the cuelist on screen
+  node.posts.length = 0;
+  run('cueRel()');
+  await wait(20);
+  check('RELEASE releases the cuelist on screen', posted('/api/list/1/release'), node.posts.join(' '));
   // A-90: a look deleted elsewhere takes its cues out of the unsaved lists too, as the node does
   node.show.scenes.push({ id: 12, name: 'Soon gone', fade: 1, lights: [] });
   node.rev++;
@@ -290,7 +320,7 @@ check('the same change on the newest show is saved', node.show.lists[0].name == 
   clearNotes();
   run('cueJump(0)');
   await wait(20);
-  check('a cue number is not sent while the order on screen is unsaved', !node.posts.some(u => /\/cue\/\d+\/go/.test(u)) && notes().includes('Save the cue list first'), notes());
+  check('a cue number is not sent while the order on screen is unsaved', !node.posts.some(u => /\/cue\/\d+\/go/.test(u)) && notes().includes('Save the cuelist first'), notes());
   run('__ask.length=0;saveShow()');
   await wait(60);
   run('cueJump(0)');
@@ -493,7 +523,7 @@ check('a look recorded elsewhere does not get in the way of saving cues',
 clearNotes();
 run('record()');
 await wait(40);
-check('records a look on the leader', notes().includes('Recorded look 5'), notes());
+check('records a look on the leader', notes().includes('Recorded scene 5'), notes());
 
 // -- a member's page
 node.status = member;
@@ -511,13 +541,13 @@ check("the leader's effect is listed with its Stop", String(els.fxList.innerHTML
 clearNotes();
 run('record()');
 await wait(900);
-check('records a look from a member', notes().includes('Recorded look 6') && node.show.scenes.some(x => x.id == 6), notes());
+check('records a look from a member', notes().includes('Recorded scene 6') && node.show.scenes.some(x => x.id == 6), notes());
 node.taken = 'Somebody else';
 clearNotes();
 run('record()');
 await wait(1800);
 check('a number another page took is not reported as recorded',
-  notes().includes('Recorded look 8') && node.show.scenes.find(x => x.id == 7).name == 'Somebody else', notes());
+  notes().includes('Recorded scene 8') && node.show.scenes.find(x => x.id == 7).name == 'Somebody else', notes());
 check("and that page's look is left as it was (the record is sent as a new look)",
   node.lastRecord.new == 1 && node.show.scenes.find(x => x.id == 7).lights.length == 1);
 clearNotes();
@@ -552,12 +582,11 @@ check('records a cue from a member', notes().includes('Recorded cue'), notes());
 }
 
 // -- one tap is not enough for what can't be undone (Clear all sits beside Blackout)
-const posted = start => node.posts.some(u => u.startsWith(start));
 node.posts.length = 0;
 clearNotes();
 run('__ask.push(false);clearLocal()');
 await wait(20);
-check('Clear all asks first, and does nothing on Cancel', notes().includes('ASK Clear all?') && !posted('/api/release'), notes());
+check('Clear all asks first, and does nothing on Cancel', notes().includes('ASK Release All?') && !posted('/api/release'), notes());
 run('__ask.push(true);clearLocal()');
 await wait(20);
 check('and clears on yes', posted('/api/release'));

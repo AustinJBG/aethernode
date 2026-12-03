@@ -180,6 +180,23 @@ class Playback {
   // network (playback stops controlling them).
   void release();
 
+  // Release one scene (Onyx: Release on its playback). The lights it holds now (not taken since by
+  // another scene or a cue) fade out over fadeMs (< 0: the scene's own fade) and are let go: back
+  // to the network, or to the programmer over them. False if there's no such scene.
+  bool releaseScene(uint16_t id, int32_t fadeMs = -1);
+  // Release a cuelist: the lights its cues hold fade out the same way (< 0: the current cue's
+  // fade), and the list goes back to before its first cue (GO runs cue 1). False if no such list.
+  bool releaseList(uint8_t list, int32_t fadeMs = -1);
+  // Who holds a light now: a scene's id, kListOwner | list for a cuelist, 0 for none (held by a
+  // new leader's snapshot, or let go). Not kept over a restart or a leader change.
+  static constexpr uint16_t kListOwner = 0x8000;
+  uint16_t owner(uint8_t lightId) const { return owner_[lightId]; }
+
+  // A scene's number, changed (1-999). Every reference follows: the cues and schedule events that
+  // use it, the power-up scene, what's on stage. Taken: another scene has that number.
+  enum class Renumber : uint8_t { Done, NoScene, Taken, Bad };
+  Renumber renumberScene(uint16_t from, uint16_t to);
+
   // Runs a schedule event's action now (whether or not it's on). False if its target is gone.
   bool runEvent(const ScheduleEvent &e);
   // Runs every event due in this minute, once per minute: call it with the local time whenever
@@ -260,7 +277,10 @@ class Playback {
   void keepPlaces();
   uint16_t scene_ = 0;  // the last look recalled by goScene, and when its fade ends
   uint32_t sceneAt_ = 0;
-  void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c);
+  void fadeTo(uint8_t lightId, const FixtureValues &v, uint32_t ms, FadeCurve c, uint16_t owner = 0);
+  // The lights `owner` holds fade to dark over ms and are let go (see releaseScene)
+  void releaseOwned(uint16_t owner, uint32_t ms);
+  uint16_t owner_[256] = {0};  // who holds each light (see owner()): 512 bytes
   void progTo(uint8_t lightId, const FixtureValues &v, uint32_t ms);
   void progRelease(uint8_t lightId, uint32_t ms);
   const std::vector<Cue> *cues(uint8_t list) const;

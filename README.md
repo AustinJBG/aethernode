@@ -5,8 +5,8 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.29.0 Alpha. A standalone wireless node with a control page (Live with a console-style
-programmer, looks, cue lists, schedule, Show mode, a list of the other nodes and one-click updates
+**Status:** 0.30.0 Alpha. A standalone wireless node with a control page (a console-style
+programmer, scenes, cuelists, schedule, Show mode, a list of the other nodes and one-click updates
 for all of them, fetched by the page from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
 their lights and show, with one node (the leader) running the show for all of them. InDev means

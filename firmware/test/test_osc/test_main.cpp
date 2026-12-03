@@ -182,8 +182,31 @@ void test_actions() {
   TEST_ASSERT_TRUE(refused(Msg("/master", "s").s("nan")));
 }
 
+// 0.30.0: Release from OSC: /look/<n>/release [fade], /cue/release and /list/<n>/release
+void test_osc_release() {
+  OscAction a;
+  std::string err;
+  OscMsg m;
+  m.address = "/look/3/release";
+  TEST_ASSERT_TRUE(oscToAction(m, a, err));
+  TEST_ASSERT_TRUE(a.kind == OscAction::Kind::LookRelease);
+  TEST_ASSERT_EQUAL(3, a.n);
+  TEST_ASSERT_EQUAL(-1, a.fadeMs);
+  m.address = "/cue/release";
+  TEST_ASSERT_TRUE(oscToAction(m, a, err));
+  TEST_ASSERT_TRUE(a.kind == OscAction::Kind::ListRelease);
+  TEST_ASSERT_EQUAL(1, a.list);
+  m.address = "/list/2/release";
+  TEST_ASSERT_TRUE(oscToAction(m, a, err));
+  TEST_ASSERT_TRUE(a.kind == OscAction::Kind::ListRelease);
+  TEST_ASSERT_EQUAL(2, a.list);
+  m.address = "/scene/70000/release";
+  TEST_ASSERT_FALSE(oscToAction(m, a, err));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_osc_release);
   RUN_TEST(test_parse_message_args);
   RUN_TEST(test_parse_bundle_and_rejects);
   RUN_TEST(test_actions);
