@@ -178,11 +178,11 @@ uint8_t g_settleChannel = 0;
 // leads next (and the members' pages); and each light's output
 cluster::Carry g_carry;
 ByLight<FixtureValues> g_live;  // by light ID, for the lights heard about (256 entries each before)
-bool g_hasLive[256] = {false};
+LightBits g_hasLive;
 uint32_t g_leaderOutAt = 0;
 // Leader: what went to the members last
 ByLight<FixtureValues> g_sent;
-bool g_sentValid[256] = {false};
+LightBits g_sentValid;
 uint32_t g_lastOutMs = 0, g_lastSnapMs = 0;
 uint16_t g_maxSlot = 0;  // highest DMX slot the patch uses
 
@@ -342,7 +342,7 @@ void showLoop(uint32_t now) {
     last = r;
   }
   if (r != Role::Leader) {
-    for (bool &v : g_sentValid) v = false;
+    g_sentValid.clear();
     if (g_in.capacity()) std::vector<InSource>().swap(g_in);  // (its memory back: only a leader uses it)
   }
   if (r != Role::Member && g_fwd.capacity()) std::vector<FwdSource>().swap(g_fwd);

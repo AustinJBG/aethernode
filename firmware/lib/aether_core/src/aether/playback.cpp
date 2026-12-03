@@ -1,5 +1,6 @@
 #include "playback.h"
 
+#include "capacity.h"
 #include "json_alloc.h"
 
 #include <ArduinoJson.h>
@@ -467,11 +468,26 @@ bool Playback::editScene(uint16_t id, uint32_t fadeMs) {
 }
 
 bool Playback::updateScene(uint16_t id) {
+  refusal_.clear();
   if (!id) id = editing_;
   Scene *s = nullptr;
   for (Scene &x : show_.scenes)
     if (x.id == id) s = &x;
   if (!s) return false;
+  {
+    // what it grows by: the lights it hasn't got, and the ones that gain white or an effect
+    const size_t was = capacity::showBytes(show_);
+    size_t now = was;
+    for (int lid = 1; lid < 256; lid++) {
+      if (!inProgrammer(static_cast<uint8_t>(lid))) continue;
+      const SceneLight next{static_cast<uint8_t>(lid), prog_[lid].to};
+      size_t had = 0;
+      for (const SceneLight &l : s->lights)
+        if (l.lightId == lid) had = capacity::sceneLightBytes(l);
+      now = now - had + capacity::sceneLightBytes(next);
+    }
+    if (!grows(was, now)) return false;
+  }
   for (int lid = 1; lid < 256; lid++) {
     if (!inProgrammer(static_cast<uint8_t>(lid))) continue;
     const FixtureValues &v = prog_[lid].to;
@@ -558,19 +574,32 @@ void Playback::resume(const CueTiming &t) {
   if (t.follow) st->followArmed = true, st->fadeEnd = now + t.followLeftMs;
 }
 
-ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err) {
+ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err,
+                       const std::function<bool(size_t was, size_t now, std::string &why)> &mayGrow) {
   if (hasBase && base != rev) {
     err = "the show was changed somewhere else since this page loaded it";
     return ShowEdit::Stale;
   }
   Show next;
   if (!showFromJson(json, n, next, err)) return ShowEdit::Bad;
+  const size_t was = capacity::showBytes(show), now = capacity::showBytes(next);
+  if (now > was && !(mayGrow ? mayGrow(was, now, err)
+                             : capacity::mayGrow("show", was, now, capacity::kShowMax, capacity::Memory(), err)))
+    return ShowEdit::TooBig;
   show = std::move(next);
   if (!++rev) rev = 1;
   return ShowEdit::Applied;
 }
 
+bool Playback::grows(size_t was, size_t now) {
+  refusal_.clear();
+  if (now <= was) return true;
+  if (mayGrow) return mayGrow(was, now, refusal_);
+  return capacity::mayGrow("show", was, now, capacity::kShowMax, capacity::Memory(), refusal_);
+}
+
 uint16_t Playback::record(const std::string &nameIn, uint32_t fadeMs, uint16_t id, bool mustBeNew) {
+  refusal_.clear();
   if (id > 999) return 0;  // ids are 1-999: a show holding another couldn't be loaded again
   if (mustBeNew && id && findScene(show_, id)) return 0;
   std::string name = nameIn;
@@ -583,17 +612,24 @@ uint16_t Playback::record(const std::string &nameIn, uint32_t fadeMs, uint16_t i
     s.lights.push_back(l);
   }
   s.fadeMs = fadeMs;
+  const size_t was = capacity::showBytes(show_);
   for (Scene &existing : show_.scenes)
     if (id && existing.id == id) {
+      s.name = name.empty() ? existing.name : name;
+      if (!grows(was, was - capacity::sceneBytes(existing) + capacity::sceneBytes(s))) return 0;
       existing.lights = s.lights;
       existing.fadeMs = fadeMs;
       if (!name.empty()) existing.name = name;
       return id;
     }
-  if (show_.scenes.size() >= kMaxScenes) return 0;
+  if (show_.scenes.size() >= kMaxScenes) {
+    refusal_ = "The show is full: it holds " + std::to_string(kMaxScenes) + " looks at most. Delete looks you no longer need.";
+    return 0;
+  }
   s.id = id ? id : nextSceneId(show_);
   if (!s.id) return 0;
   s.name = name.empty() ? "Scene " + std::to_string(s.id) : name;
+  if (!grows(was, was + capacity::sceneBytes(s))) return 0;
   show_.scenes.push_back(s);
   return s.id;
 }
@@ -614,11 +650,16 @@ bool Playback::deleteScene(uint16_t id) {
 }
 
 bool Playback::setScene(uint16_t id, const std::string &nameIn, int32_t fadeMs) {
+  refusal_.clear();
   for (Scene &s : show_.scenes) {
     if (s.id != id) continue;
     std::string name = nameIn;
     clipUtf8(name);
-    if (!name.empty()) s.name = name;
+    if (!name.empty()) {
+      const size_t was = capacity::showBytes(show_);
+      if (!grows(was, was - capacity::jsonString(s.name) + capacity::jsonString(name))) return false;
+      s.name = name;
+    }
     if (fadeMs >= 0) s.fadeMs = static_cast<uint32_t>(fadeMs > 600000 ? 600000 : fadeMs);
     return true;
   }

@@ -427,6 +427,20 @@ its page, and **Locate** turns its blue LED on solid for 2 minutes so you can fi
 at a time, each restarting and passing its health check (a minute, on the network) before the next, with the node
 you're on last. A node built for another board (WT32-ETH01 against the USB DevKit) is skipped, and
 the run stops at the first node that fails. If the nodes have an admin password it asks for it.
+With no file to hand, **Bring every node up to this one's version** (0.31.0) does the same from the
+node you're on: every node on the list with older firmware for the same board fetches this node's
+own firmware from it over the network, one at a time, each passing its health check before the
+next, and a cluster's leader last. It says first which nodes it will update and which it leaves
+(another board, up to date, newer). A node on 0.30.2 or older can't fetch yet: the page sends it the
+firmware instead, so the first round may take a little longer. Like any firmware change over the
+network it needs an admin password: on a node with none, join that node's own Wi-Fi and set one on
+Setup > Security first (set it on a cluster's leader and every member takes it).
+
+**How much a node holds.** The status list's **Room** line shows how full the settings and the
+show are (each can be up to 32 KB of text, and less on a node short of memory). When one is nearly
+full the line turns amber, then red, and a change that would go past it is refused with a message
+before anything is changed: delete looks, cues or schedule events you don't use, or remove lights
+you no longer need. Pairing mode won't start, and won't add a light, without room for it.
 In a cluster, the leader's **Setup > System > Updates** offers **Install on every member** once a
 newer firmware is out: each member downloads it from the feed itself (the right one for its
 board), one at a time with the same health check, and the leader goes last.

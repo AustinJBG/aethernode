@@ -11,6 +11,8 @@
 #include <time.h>
 
 #include <cstring>
+#include <memory>
+#include <new>
 #include <string>
 
 #include "board.h"
@@ -18,6 +20,7 @@
 #include "aether/battery_poll.h"
 #include "aether/brmesh_driver.h"
 #include "aether/button.h"
+#include "aether/capacity.h"
 #include "aether/config.h"
 #include "aether/console.h"
 #include "aether/node_core.h"
@@ -98,7 +101,9 @@ static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the
 
 static std::string g_line;
 // Adopted over ESP-NOW: the settings to store, then restart onto the network
-static NodeConfig g_adoptedCfg;
+// The settings an adoption hands over, until they are put in place (only made when a node is adopted:
+// a whole second copy of the settings used to be held for good, 0.31.0)
+static std::unique_ptr<NodeConfig> g_adoptedCfg;
 static bool g_adoptedJoin = false;
 static uint32_t g_adoptedAt = 0;
 static uint32_t g_lastAsyncErrors = 0;
@@ -233,12 +238,40 @@ static void syncKeyFromConsole() {
   g_log.write("Mesh key saved to the board's settings\n");
 }
 
+// The memory free now, for the limits on the settings and show (aether/capacity.h)
+static capacity::Memory memoryNow() { return capacity::Memory{ESP.getFreeHeap(), diag::largestBlock()}; }
+// In a cluster every member takes the settings and the show in as one version
+static size_t showHeldWithSettings() { return g_cfg.clusterName.empty() ? 0 : capacity::showBytes(g_show); }
+static bool showMayGrow(size_t was, size_t now, std::string &why) {
+  const size_t also = g_cfg.clusterName.empty() ? 0 : capacity::settingsBytes(g_cfg);
+  return capacity::mayGrow("show", was, now, capacity::kShowMax, memoryNow(), why, also);
+}
+// Room for one more light: why not, or nullptr (0.31.0: asked before pairing starts, so a light is
+// never paired that the node then can't keep)
+static const char *noRoomForLight() {
+  static std::string why;
+  if (!freeLightId(g_cfg) || !nextFreeAddress(g_cfg)) return "no room for another light: every light ID or DMX address is taken";
+  if (!capacity::roomForLight(g_cfg, memoryNow(), why, showHeldWithSettings())) return why.c_str();
+  return nullptr;
+}
+
+static const char *setPairingMode(bool on);
+
 // Newly paired bulbs become lights at the next free DMX address
 static void syncPairedLights() {
   const std::vector<uint8_t> &paired = g_pairing.pairedIds();
   bool changed = false;
   for (; g_pairedSeen < paired.size(); g_pairedSeen++) {
     const uint8_t id = paired[g_pairedSeen];
+    bool known = false;
+    for (const FixtureConfig &f : g_cfg.fixtures) known = known || f.lightId == id;
+    if (!known) {
+      if (const char *why = noRoomForLight()) {
+        g_log.printf("WARN light %u paired but not kept: %s\n", id, why);
+        if (g_pairingMode) setPairingMode(false);  // (no more of them)
+        continue;
+      }
+    }
     if (addLight(g_cfg, id)) {
       for (FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id) {
@@ -316,6 +349,12 @@ static const char *setPairingMode(bool on) {
     g_log.write("ERR pairing mode needs a mesh key ('newkey' on the console)\n");
     return "no mesh key on this node yet";
   }
+  if (on) {
+    if (const char *why = noRoomForLight()) {
+      g_log.printf("ERR pairing mode: %s\n", why);
+      return why;
+    }
+  }
   if (on && sidus_mesh::busy()) {  // A-81: its job has the radio's scan, and ending would stop ours
     g_log.write("ERR pairing mode: an Aputure job has the radio, try again in a moment\n");
     return "an Aputure light is being paired or read: try again in a moment";
@@ -390,10 +429,13 @@ static void printNet() {
 }
 
 // sACN's longest packet is 638 bytes and Art-Net's 530: one that fills the buffer was longer
+// One receive buffer for every UDP input: sACN, Art-Net, OSC and the other nodes' heartbeats are read
+// one after another in the loop, and each packet is dealt with before the next read (there were
+// three buffers, 1.7 KB held for good, 0.31.0)
+static uint8_t g_rx[700];
 static void pollUdp(UdpIn &u, uint16_t port) {
-  static uint8_t buf[700];
   static uint8_t reply[artnet::kPollReplySize];
-  g_node.pollUdp(u, port, buf, sizeof(buf), reply, sizeof(reply));
+  g_node.pollUdp(u, port, g_rx, sizeof(g_rx), reply, sizeof(reply));
 }
 
 // ---- status LED -----------------------------------------------------------------------------
@@ -514,7 +556,7 @@ static void takeFreshSidusAddr(const char *why) {
 
 // Starts pairing the next Aputure light; returns what's wrong, or "" once it's started
 static std::string startAputurePairing() {
-  if (!freeLightId(g_cfg) || !nextFreeAddress(g_cfg)) return "no room for another light";
+  if (const char *why = noRoomForLight()) return why;
   if (!g_cfg.hasSidusKeys) {  // the node's own Sidus network, made once
     esp_fill_random(g_cfg.sidusNetKey, 16);
     esp_fill_random(g_cfg.sidusAppKey, 16);
@@ -633,10 +675,10 @@ static void peersLoop(uint32_t now) {
     if (const uint32_t ms = watch.beat(now, sent, linkUp)) diag::netStuck(ms / 1000);
     g_peers.expire(now);
   }
-  static char buf[513];
+  char *const buf = reinterpret_cast<char *>(g_rx);  // (512 bytes of it, as before)
   for (int k = 0; k < 4; k++) {
     IPAddress from;
-    const int len = g_peerUdp.read(reinterpret_cast<uint8_t *>(buf), sizeof(buf) - 1, from);
+    const int len = g_peerUdp.read(g_rx, 512, from);
     if (len <= 0) break;
     g_peers.onPacket(buf, static_cast<size_t>(len), from.toString().c_str(), now, selfId);
   }
@@ -704,6 +746,7 @@ void setup() {
     g_node.effects().stopAll();
     g_node.releaseParks();
   };
+  g_playback.mayGrow = showMayGrow;
   ctx.drv = &g_driver;
   ctx.bluetoothUp = &g_bleUp;  // (read live: a later try can start it)
   ctx.sidus = &g_sidus;
@@ -804,7 +847,11 @@ void setup() {
       g_log.printf("WARN adopt: %s\n", err.c_str());
       return false;
     }
-    g_adoptedCfg = next;
+    g_adoptedCfg.reset(new (std::nothrow) NodeConfig(next));
+    if (!g_adoptedCfg) {
+      g_log.printf("WARN adopt: no memory for the new settings\n");
+      return false;
+    }
     g_adoptedJoin = !c.cluster.empty();
     g_adoptedAt = millis() ? millis() : 1;
     return true;
@@ -956,7 +1003,8 @@ void loop() {
     static bool stored = false;
     if (!stored) {
       stored = true;
-      g_cfg = g_adoptedCfg;
+      g_cfg = *g_adoptedCfg;
+      g_adoptedCfg.reset();
       configChanged();
       if (g_adoptedJoin) cluster_link::joined();  // the cluster's settings and show replace ours
       g_store.acceptLoss();
@@ -969,12 +1017,11 @@ void loop() {
   if (g_sacnOpen) pollUdp(g_sacnUdp, sacn::kPort);
   if (g_artOpen) pollUdp(g_artUdp, artnet::kPort);
   if (g_oscOpen) {
-    static uint8_t obuf[512];
     for (int i = 0; i < 8; i++) {
       IPAddress from;
-      const int len = g_oscUdp.read(obuf, sizeof(obuf), from);
+      const int len = g_oscUdp.read(g_rx, 512, from);  // (512, as before)
       if (len <= 0) break;
-      g_web.onOsc(obuf, static_cast<size_t>(len));
+      g_web.onOsc(g_rx, static_cast<size_t>(len));
     }
   }
 

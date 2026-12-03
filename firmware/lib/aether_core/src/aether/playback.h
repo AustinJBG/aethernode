@@ -109,8 +109,11 @@ const Scene *findScene(const Show &show, uint16_t id);
 // sender that doesn't say, as before 0.19.19; taken as it is). Stale: the show has changed since
 // (another page, Companion, the cluster) and none of it is taken, or that work would be undone.
 // Applied: the show is replaced and the revision goes up.
-enum class ShowEdit : uint8_t { Applied, Stale, Bad };
-ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err);
+// TooBig: it would make the show bigger than mayGrow allows (as Playback::mayGrow; unset, the
+// show is held to capacity::kShowMax), and none of it is taken (0.31.0).
+enum class ShowEdit : uint8_t { Applied, Stale, Bad, TooBig };
+ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err,
+                       const std::function<bool(size_t was, size_t now, std::string &why)> &mayGrow = nullptr);
 uint16_t nextSceneId(const Show &show);
 const CueList *findList(const Show &show, uint8_t id);
 size_t cueCount(const Show &show);  // across every list
@@ -228,6 +231,12 @@ class Playback {
   // Clear all from the schedule: what goes with release() on the page, OSC and the console (the
   // effects and the parks: NodeCore). A-143: the schedule's Clear all left them running.
   std::function<void()> onReleaseAll;
+  // Asked before recording a look, adding lights to one or renaming one makes the show bigger,
+  // with its size before and after (capacity::showBytes): false refuses the change, saying why
+  // (0.31.0). Unset: the show is held to capacity::kShowMax.
+  std::function<bool(size_t was, size_t now, std::string &why)> mayGrow;
+  // Why the last record, update or rename was refused ("" if it wasn't)
+  const std::string &refusal() const { return refusal_; }
 
   bool controls(uint8_t lightId) const { return st_[lightId].active || prog_[lightId].active; }
   // What a light was last set to locally (the end of its fade): the programmer's value, else the
@@ -301,6 +310,8 @@ class Playback {
 
   ListState lists_[kMaxLists];  // by list id - 1
   int32_t lastScheduleKey_ = -1;
+  std::string refusal_;
+  bool grows(size_t was, size_t now);  // asks mayGrow; false (refusal_ set) to refuse
 };
 
 }  // namespace aether

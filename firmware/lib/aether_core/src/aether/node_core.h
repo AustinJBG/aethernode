@@ -122,7 +122,7 @@ class NodeCore {
   }
   // 0 = never fired; 1-127 counts, bit 7 set when the last was a sleep. A sleep waits for the
   // light to reach 0 (it steps down at its speed); raising it first cancels it.
-  uint8_t fireCount(uint8_t lightId) const { return fireCount_[lightId]; }
+  uint8_t fireCount(uint8_t lightId) const { return per_[lightId].fireCount; }
   // Member: the leader's fire count for a light (0 = it never fired it). The first one heard is
   // only noted, so joining doesn't fire an old one; a change fires the light (if this node sends
   // to it). The leader's first fire (0, then 1) fires. forgetFires: a new leader, whose counts are its own.
@@ -135,7 +135,7 @@ class NodeCore {
   // The fastest a light moves, % a second in 1% steps (0 = as set): a fader or fade faster than
   // that is followed at this speed, intensity and colour together (the channel that moves most
   // steps 1% at a time). From its config, or its type's default.
-  uint8_t speed(uint8_t lightId) const { return speed_[lightId]; }
+  uint8_t speed(uint8_t lightId) const { return per_[lightId].speed; }
 
   // Receiving any network data for our universe within the last `withinMs`
   bool receiving(uint32_t withinMs = 3000) const;
@@ -186,17 +186,20 @@ class NodeCore {
 
   bool remote_ = false;
   ByLight<FixtureValues> remoteV_;  // by light ID, for the lights a leader has sent values for
-  bool hasRemote_[256] = {false};
-  bool noSend_[256] = {false};
-  uint8_t fireCount_[256] = {0};  // this node's (leader or alone)
-  uint8_t fireSeen_[256] = {0};   // member: the leader's, last heard
+  LightBits hasRemote_;
+  LightBits noSend_;
+  // By light ID, for the lights in use (these were four tables of 256 bytes each)
+  struct PerLight {
+    uint8_t fireCount = 0;  // this node's (leader or alone)
+    uint8_t fireSeen = 0;   // member: the leader's, last heard
+    uint8_t speed = 0;      // what's sent glides from where it was toward the value, in 1% steps
+    uint8_t shown = 0;      // the intensity sent, % (a sleep waits for 0)
+  };
+  ByLight<PerLight> per_;
   uint32_t fireAsked_[8] = {0}, fireDue_[8] = {0}, fireSeenSet_[8] = {0};  // one bit per light
   uint32_t sleepAsked_[8] = {0}, sleepDue_[8] = {0};  // that one is a sleep
   uint32_t remoteSleep_[8] = {0};  // a member: the leader's last fire for the light was a sleep
   uint32_t sleepWait_[8] = {0};  // to sleep once it's at 0
-  // Speed: what's sent glides from where it was toward the value, in 1% steps (per patch entry)
-  uint8_t speed_[256] = {0};
-  uint8_t shown_[256] = {0};  // the intensity sent, % (a sleep waits for 0)
   struct Pace {
     FixtureValues from, to, mixTo, out;  // the glide's ends (mixTo: to, with from's colour when dark)
     uint8_t k = 0, steps = 0;            // steps done, of

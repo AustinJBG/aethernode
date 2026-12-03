@@ -251,6 +251,8 @@ marked `?` are only present when they apply.
 | `configVersion`, `showVersion` | Change counters for the settings and the show. `showVersion` is the `base` for `POST /api/show` |
 | `storage?` | Text, when the stored settings or show can't be read or saved |
 | `updateTrial?`, `rolledBack?` | A new firmware is on trial, or the node went back to the previous one |
+| `pullError?` | Why the last fetch of another node's firmware (`POST /api/update/pull`) failed; the node kept its firmware (0.31.0) |
+| `room` | How much room the settings and the show take (0.31.0): `settings` and `show`, the most each one's text can be in bytes, and `max`, the limit for each (32768). See [How big the settings and show can grow](#how-big-the-settings-and-show-can-grow) |
 | `noPassword?`, `apDefault?`, `meshKeySet` | Security state |
 | `receiving`, `sacnPackets`, `artnetPackets`, `otherUniverse`, `sources[]` | Console input. Each source: `name`, `kind` (`sacn`, `artnet`, `usb`, `local`, `park`, `identify`), `priority`, `lights` |
 | `btSends`, `btQueue`, `sendMs`, `localPriority` | Bluetooth output and two settings |
@@ -487,6 +489,10 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | Method | Path | Parameters | Who | To leader |
 | --- | --- | --- | --- | --- |
 | POST | `/api/update` | A form upload (`multipart/form-data`) with the firmware file | Risky; x-node | No |
+| GET | `/api/firmware/plan` | | Open | No |
+| POST | `/api/firmware/ticket` | | Risky | No |
+| GET | `/api/firmware/self` | Header `X-AetherNode-Ticket`, or the login | Risky; x-node; or a ticket | No |
+| POST | `/api/update/pull` | `from`, `ticket`, `fw`, `board` | Risky; x-node | No |
 
 - **`POST /api/update`** takes the `-ota.bin` file for the node's board as a form upload, and
   nothing else (`415` otherwise). The page and the docs name the field `firmware`; the handler
@@ -505,6 +511,36 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   by itself; `otaAutoCheck` makes the page look when it opens and every 6 hours while it stays
   open. `GET /api/ota`, `POST /api/ota/check` and `POST /api/ota/install` are gone: the node's
   HTTPS download needed a TLS connection's memory and about 210 KB of the firmware's space.
+- **Nodes bring each other up to date** (0.31.0). A node gives out its own firmware, and a node on
+  older firmware for the same board fetches it over the local network and installs it like an
+  upload: the same board check, trial, health check and rollback. The page's **Bring every node
+  up to this one's version** button does this for every node on the Nodes list, one at a time.
+  - **`GET /api/firmware/plan`** answers `{"name","ip","fw","board","steps":[{"name","ip","fw"}],
+    "skipped":[{"name","why"}]}`: the nodes to bring up, in order, and the ones left as they are,
+    and why (another board, up to date, newer, a version that can't be read, no address, still on
+    trial from its last update, two devices answering as it). Only nodes on this node's board with
+    older firmware are steps, never the other board. A cluster's leader goes last; the rest by name.
+  - **`POST /api/firmware/ticket`** gives `{"ticket","expiresS","fw","board"}`: 32 hex characters
+    that let other nodes fetch this node's firmware for 20 minutes without its login. Each ticket
+    replaces the last; a restart forgets it.
+  - **`GET /api/firmware/self`** is this node's running firmware: the image in its app slot, the
+    same bytes as the board's `-ota.bin`. Headers `X-AetherNode-Version`, `X-AetherNode-Board` and
+    `X-AetherNode-MD5`. It needs the ticket in `X-AetherNode-Ticket` or the admin login. The first
+    time after a restart the node checks its image before it answers (a second or two). While it
+    sends (about 20-40 s on Wi-Fi) the node does nothing else, as for an upload.
+  - **`POST /api/update/pull`** asks this node to fetch the firmware of the node at `from` (a
+    private IPv4 address, not its own) with `ticket`. `fw` and `board` are what that node said it
+    has. `409` with the reason if this node won't take it: another board, not newer than its own,
+    or an update already running. Otherwise it answers `{"ok":true,"pulling":true}`, fetches it,
+    checks the board again from the header and the image, checks the MD5, and restarts onto it on
+    trial. If the fetch fails it keeps its firmware and shows why in status `pullError`.
+  - A node from before 0.31.0 has no `/api/update/pull` (`404`). The page then reads
+    `/api/firmware/self` and uploads it to that node with `POST /api/update`, as Update all does.
+  - **It needs an admin password**, on this node and on each node it brings up, like any firmware
+    change: on a node with none, the ticket, the pull and an upload are `423` except over that
+    node's own access point. The cluster key does not stand in for it (a cluster's members take
+    their leader's password with the settings, so setting one on the leader covers them). The page
+    says so, and what to do, before it changes anything.
 
 ### Pairing and Aputure
 
@@ -549,7 +585,8 @@ held light but left the other tests sending).
 ### OPTIONS
 
 `OPTIONS` (the browser's preflight, answered `204` with the CORS headers) is registered on
-`/api/auth`, `/api/status`, `/api/update`, `/api/locate`, `/api/cluster/join` and `/api/wifi/try`.
+`/api/auth`, `/api/status`, `/api/update`, `/api/update/pull`, `/api/firmware/self`, `/api/locate`,
+`/api/cluster/join` and `/api/wifi/try`.
 
 ## WebSocket: live status, port 81
 
@@ -677,8 +714,41 @@ effect, colour temperature, tint, built-in effects, clearing the programmer, or 
 | Wi-Fi scan | One every 30 s; 20 networks listed | `kScanEveryMs`, `handleScan` |
 | Update feed | `https://` address up to 255 characters (the page reads up to 16 KB of it) | `ota_feed::validUrl`, `ota.js` |
 
-The show and settings size limits are for the request. Whether a show near 128 KB fits the node's
-memory and storage: not checked.
+The show and settings size limits above are for the request. What a node keeps is held to less:
+see the next section.
+
+### How big the settings and show can grow
+
+From 0.31.0 a node refuses a change that would make its settings or show bigger than it can keep,
+before it changes anything, with a `409` that says why and what to do: recording or updating a
+look, renaming one, `POST /api/show`, `POST /api/config`, adding a light from pairing (pairing mode
+is turned off, and the light is left out, with a line in the console), and starting pairing. The
+page shows how full each is under Room on the status list. Nothing that makes them smaller is
+refused, so a node that is over a limit already (a show from older firmware, a restored backup)
+still loads, runs and can be trimmed.
+
+| Limit | What | Why |
+| --- | --- | --- |
+| 32 KB of settings, 32 KB of show | The JSON text of each (`room.settings`, `room.show`) | The 128 KB filesystem holds both, and a save writes a new copy beside the old one first |
+| Free memory | A change that grows either is taken only if the node could still read it back: about 4 times the text, plus 6 KB, free now, and a block as big as the text plus 1 KB. In a cluster, for the settings and show together | Reading a file back holds the text, the parsed document and what is built from it at once |
+| 64 KB in a cluster | The settings and show together | A cluster passes both on as one version (`cluster::kMaxBlob`) |
+
+What each thing adds to the text, at most (a 32-character name counts 34):
+
+| Item | Bytes |
+| --- | --- |
+| A light in the settings | 96 + name; + 8 + its bulb code; + 28 in a cluster; + 12 with a speed of its own; + 123 for an Aputure light. 335 at most |
+| A group | 32 + name, + 4 for each light in it |
+| A look (scene) | 72 + name, + 26 for each light in it (42 with white and an effect) |
+| A cue list | 40 + name |
+| A cue | 112 + name |
+| A schedule event | 128 + name |
+
+So 64 looks of 102 lights with every value set, and long names, need about 280 KB: more than any
+node keeps. Memory is usually the tighter limit: with about 90 KB free a node takes settings and
+show of about 20 KB together in a cluster, or each on its own alone. With 100 lights a node keeps about 7-12 looks that hold every light, or many more
+that hold a few. In memory at run time each light also takes about 0.5-1 KB, so a node adds a light
+from pairing only if 1 KB more is free than the settings need.
 
 ## Worked examples
 

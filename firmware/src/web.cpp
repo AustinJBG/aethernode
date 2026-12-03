@@ -5,6 +5,7 @@
 #include <base64.h>
 #include <WiFi.h>
 #include <Update.h>
+#include <esp_ota_ops.h>
 #include <esp_task_wdt.h>
 #include <sys/time.h>
 #include <time.h>
@@ -16,6 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <new>
 #include <string>
 
 #include "aether/access.h"
@@ -23,6 +26,8 @@
 #include "aether/version.h"
 #include "aether/api_args.h"
 #include "aether/board_marker.h"
+#include "aether/capacity.h"
+#include "aether/fw_share.h"
 #include "aether/light_tests.h"
 #include "aether/live_key.h"
 #include "aether/web_guard.h"
@@ -215,6 +220,9 @@ class GatedServer : public WebServer {
 GatedServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
+// Why the last fetch of another node's firmware failed ("" = none since): in the status, for the
+// page bringing the nodes up to date (0.31.0)
+std::string g_pullError;
 float g_master = 1.0f;
 bool g_blackout = false;
 
@@ -604,6 +612,14 @@ void buildStatus(JsonDocument &d) {
       s += std::string(s.empty() ? "" : " ") + "The show is not being saved (tried " + std::to_string(g_ctx.showStore->saveFailures()) + " times). A restart would lose the latest changes.";
     if (!s.empty()) d["storage"] = s;
   }
+  {
+    // How much of their room the settings and show take (0.31.0, aether/capacity.h): the page
+    // shows it, and a change that would go past it is refused before it's made
+    JsonObject r = d["room"].to<JsonObject>();
+    r["settings"] = capacity::settingsBytes(*g_ctx.cfg);
+    r["show"] = capacity::showBytes(*g_ctx.show);
+    r["max"] = capacity::kShowMax;  // (each: capacity::kSettingsMax is the same)
+  }
   if (diag::allocFails()) d["allocFails"] = diag::allocFails();
   d["restart"] = diag::restart();
   {
@@ -621,6 +637,7 @@ void buildStatus(JsonDocument &d) {
   if (!diag::lastCrash().empty()) d["crashReport"] = true;  // the report itself: GET /api/events (A-41)
   if (diag::crashCount()) d["crashes"] = diag::crashCount();
   if (ota_guard::onTrial()) d["updateTrial"] = true;
+  if (!g_pullError.empty()) d["pullError"] = g_pullError;
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
   if (c.adminPass.empty()) d["noPassword"] = true;  // the page says so until one is set
@@ -1021,6 +1038,16 @@ void handlePostConfig() {
   NodeConfig next = *g_ctx.cfg;
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
+  {
+    // Bigger settings are taken only while they fit (0.31.0, aether/capacity.h): in a cluster they
+    // go out with the show as one version
+    const size_t was = capacity::settingsBytes(*g_ctx.cfg), now = capacity::settingsBytes(next);
+    const size_t also = next.clusterName.empty() ? 0 : capacity::showBytes(*g_ctx.show);
+    const size_t added = next.fixtures.size() > g_ctx.cfg->fixtures.size() ? next.fixtures.size() - g_ctx.cfg->fixtures.size() : 0;
+    if (!capacity::mayGrow("settings", was, now, capacity::kSettingsMax, capacity::Memory{ESP.getFreeHeap(), diag::largestBlock()},
+                           err, also, added * capacity::kLightRam))
+      return sendError(409, err);
+  }
   if (!access::adminPassOk(g_ctx.cfg->adminPass, next.adminPass))
     return sendError(400, "admin password: at least 8 characters");
   if (handsOverNode(*g_ctx.cfg, next)) {
@@ -1352,7 +1379,8 @@ void handleSceneEdit() {
 void handleSceneUpdate(uint16_t id) {
   if (!authorised()) return;
   if (!id && !g_ctx.playback->editing()) return sendError(409, "no look is being edited");
-  if (!g_ctx.playback->updateScene(id)) return sendError(404, "no such look");
+  if (!g_ctx.playback->updateScene(id))
+    return g_ctx.playback->refusal().empty() ? sendError(404, "no such look") : sendError(409, g_ctx.playback->refusal());
   showChanged();
   sendOk();
 }
@@ -2013,6 +2041,235 @@ void handleUpdateDone() {
   sendOk(true);
 }
 
+// ---- nodes bringing each other up to date (0.31.0, aether/fw_share.h) --------------------------
+// A node serves its own firmware, and a node on older firmware for the same board fetches it and
+// installs it as if it had been uploaded: the same board check, trial and rollback.
+
+fw_share::Ticket g_ticket;  // lets other nodes fetch this one's firmware (given to a logged-in page)
+
+// GET /api/firmware/plan: the nodes to bring up to this one's version, in order, and the ones left
+// as they are (and why). Read-only, like /api/nodes.
+void handleFirmwarePlan() {
+  addCors();
+  std::string leaderName;
+  if (!g_ctx.cfg->clusterName.empty()) {
+    const cluster::Core &c = cluster_link::core();
+    if (const cluster::Member *m = c.member(c.leader())) leaderName = m->name;
+  }
+  std::vector<fw_share::Node> nodes;
+  for (const peers::Info &n : g_ctx.peers->nodes()) {
+    fw_share::Node x;
+    x.name = n.name, x.ip = n.ip, x.fw = n.fw, x.board = n.board, x.trial = n.trial, x.clash = n.clash;
+    x.leader = !leaderName.empty() && n.name == leaderName && n.cluster == g_ctx.cfg->clusterName;
+    nodes.push_back(x);
+  }
+  const fw_share::Plan p = fw_share::plan(AETHER_FW_LABEL, AETHER_BOARD_NAME, nodes);
+  const peers::Info self = g_ctx.selfInfo();
+  JsonDocument d;
+  d["name"] = self.name;
+  d["ip"] = self.ip;
+  d["fw"] = AETHER_FW_LABEL;
+  d["board"] = AETHER_BOARD_NAME;
+  JsonArray s = d["steps"].to<JsonArray>();
+  for (const fw_share::Node &n : p.steps) {
+    JsonObject o = s.add<JsonObject>();
+    o["name"] = n.name, o["ip"] = n.ip, o["fw"] = n.fw;
+  }
+  JsonArray k = d["skipped"].to<JsonArray>();
+  for (const fw_share::Skip &x : p.skipped) {
+    JsonObject o = k.add<JsonObject>();
+    o["name"] = x.name, o["why"] = x.why;
+  }
+  sendJson(200, d);
+}
+
+// POST /api/firmware/ticket: for 20 minutes, other nodes may fetch this node's firmware with it
+// (they have no login of their own here). Each one replaces the last.
+void handleFirmwareTicket() {
+  if (!risky()) return;
+  uint8_t r[16];
+  esp_fill_random(r, sizeof(r));
+  JsonDocument d;
+  d["ticket"] = g_ticket.issue(r, millis());
+  d["expiresS"] = fw_share::Ticket::kTicketMs / 1000;
+  d["fw"] = AETHER_FW_LABEL;
+  d["board"] = AETHER_BOARD_NAME;
+  sendJson(200, d);
+}
+
+// GET /api/firmware/self: this node's own firmware (the running image), for another node or a page
+// to install. The admin login as for /api/update (from this node's page or another node's), or a
+// ticket in X-AetherNode-Ticket. The loop waits while it's sent, as it does for an upload.
+void handleFirmwareSelf() {
+  addCors();
+  const String t = g_server.header("X-AetherNode-Ticket");
+  if (!(t.length() && g_ticket.check(t.c_str(), millis())) && !risky(true)) return;
+  esp_task_wdt_reset(), diag::beat();
+  const esp_partition_t *part = esp_ota_get_running_partition();
+  const uint32_t size = ESP.getSketchSize();  // the image, from its header to its hash
+  const String md5 = ESP.getSketchMD5();      // (worked out once, then kept)
+  esp_task_wdt_reset(), diag::beat();
+  if (!part || !size || size > part->size || md5.length() != 32) return sendError(500, "this node couldn't read its own firmware");
+  constexpr size_t kChunk = 4096;
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kChunk]);
+  if (!buf) return sendError(503, "no memory free to send the firmware just now: try again in a moment");
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.sendHeader("X-AetherNode-Version", AETHER_FW_LABEL);
+  g_server.sendHeader("X-AetherNode-Board", AETHER_BOARD_NAME);
+  g_server.sendHeader("X-AetherNode-MD5", md5);
+  g_server.sendHeader("Access-Control-Expose-Headers", "X-AetherNode-Version, X-AetherNode-Board, X-AetherNode-MD5");
+  g_server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"aethernode-" AETHER_FW_VERSION "-" AETHER_BOARD_NAME ".bin\"");
+  g_server.setContentLength(size);
+  g_server.send(200, "application/octet-stream", "");
+  WiFiClient cl = g_server.client();
+  Serial.printf("UPDATE sending this node's firmware (%u KB) to %s\n", (unsigned)(size / 1024), cl.remoteIP().toString().c_str());
+  uint32_t off = 0, beat = millis();
+  const uint32_t start = millis();
+  while (off < size) {
+    const size_t n = size - off < kChunk ? size - off : kChunk;
+    if (esp_partition_read(part, off, buf.get(), n) != ESP_OK) break;
+    size_t done = 0;
+    while (done < n && cl.connected() && millis() - beat < kUploadSilentMs) {
+      esp_task_wdt_reset(), diag::beat();
+      const size_t w = cl.write(buf.get() + done, n - done);
+      if (w) done += w, beat = millis();
+      else delay(2);
+    }
+    if (done < n || millis() - start > kMaxUploadMs) break;
+    off += n;
+  }
+  Serial.printf("UPDATE %s after %u KB of %u\n", off == size ? "sent" : "stopped sending", (unsigned)(off / 1024),
+                (unsigned)(size / 1024));
+}
+
+// A fetch asked for, run from the loop once the answer has gone out
+struct PullJob {
+  bool due = false;
+  uint32_t at = 0;
+  std::string ip, ticket;
+};
+PullJob g_pull;
+
+// POST /api/update/pull {"from": its address, "ticket", "fw", "board"}: fetch that node's firmware
+// and install it. Called from the other node's page, so the same login as /api/update.
+void handleUpdatePull() {
+  addCors();
+  if (!risky(true)) return;
+  Params p;
+  if (badBody(p)) return;
+  const std::string from = p.str("from"), ticket = p.str("ticket");
+  if (!fw_share::privateIpv4(from)) return sendError(400, "from: the other node's address on this network");
+  if (from == g_ctx.selfInfo().ip) return sendError(400, "from: that is this node");
+  if (ticket.size() != 32) return sendError(400, "ticket: the 32 characters the other node gave");
+  const std::string why = fw_share::refuse(AETHER_FW_LABEL, AETHER_BOARD_NAME, p.str("fw"), p.str("board"));
+  if (!why.empty()) return sendError(409, why);
+  if (g_pull.due || g_updatePaused) return sendError(409, "an update is in progress already");
+  g_pull.due = true, g_pull.at = millis(), g_pull.ip = from, g_pull.ticket = ticket;
+  g_pullError.clear();
+  JsonDocument d;
+  d["ok"] = true;
+  d["pulling"] = true;
+  sendJson(200, d);
+}
+
+// Fetches and installs the firmware g_pull names: "" when it's in (the node then restarts onto it
+// on trial), else what went wrong (the node keeps its firmware). The loop waits meanwhile, as for an
+// upload, and Bluetooth and the inputs pause.
+std::string pullFirmware() {
+  IPAddress addr;
+  if (!addr.fromString(g_pull.ip.c_str())) return "bad address";
+  WiFiClient c;
+  esp_task_wdt_reset(), diag::beat();
+  if (!c.connect(addr, 80, 4000)) return "couldn't reach " + g_pull.ip;
+  const std::string req = "GET /api/firmware/self HTTP/1.1\r\nHost: " + g_pull.ip +
+                          "\r\nX-AetherNode: 1\r\nX-AetherNode-Ticket: " + g_pull.ticket + "\r\nConnection: close\r\n\r\n";
+  c.write(reinterpret_cast<const uint8_t *>(req.data()), req.size());
+  std::string head;
+  uint32_t beat = millis();
+  while (head.size() < 4 || head.compare(head.size() - 4, 4, "\r\n\r\n") != 0) {
+    esp_task_wdt_reset(), diag::beat();
+    if (head.size() > 4096) return "the other node's answer wasn't understood";
+    const int ch = c.read();
+    if (ch >= 0) {
+      head += static_cast<char>(ch), beat = millis();
+      continue;
+    }
+    // (the other node works out its firmware's checksum before it answers the first time: a few s)
+    if (!c.connected() || millis() - beat > kUploadSilentMs) return "the other node didn't answer";
+    delay(2);
+  }
+  fw_share::Head h;
+  if (!fw_share::parseHead(head, h)) return "the other node's answer wasn't understood";
+  if (h.status == 401 || h.status == 403 || h.status == 423)
+    return "the other node refused (" + std::to_string(h.status) + "): its ticket has run out, start again from its page";
+  if (h.status != 200) return "the other node answered " + std::to_string(h.status);
+  if (const std::string why = fw_share::refuse(AETHER_FW_LABEL, AETHER_BOARD_NAME, h.fw, h.board); !why.empty()) return why;
+  if (h.length <= 0 || static_cast<size_t>(h.length) > kMaxUploadBytes) return "the other node's firmware has no size, or is too big";
+  constexpr size_t kChunk = 1460;
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kChunk]);
+  if (!buf) return "no memory free for the download";
+  Serial.printf("UPDATE fetching %s from %s (%ld KB, free memory %u KB)\n", h.fw.c_str(), g_pull.ip.c_str(), h.length / 1024,
+                (unsigned)(ESP.getFreeHeap() / 1024));
+  g_ctx.updating(true), liveUpdating(true), g_updatePaused = true;
+  std::string err;
+  if (!Update.begin(static_cast<size_t>(h.length))) err = Update.errorString();
+  if (err.empty() && !h.md5.empty()) Update.setMD5(h.md5.c_str());
+  board_marker::Finder board;
+  size_t got = 0, logged = 0;
+  const size_t total = static_cast<size_t>(h.length);
+  const uint32_t start = millis();
+  beat = millis();
+  while (err.empty() && got < total) {
+    esp_task_wdt_reset(), diag::beat();
+    const int avail = c.available();
+    if (avail <= 0) {
+      if (!c.connected()) err = "the other node stopped sending";
+      else if (millis() - beat > kUploadSilentMs) err = "the download stalled";
+      else delay(1);
+      continue;
+    }
+    size_t want = static_cast<size_t>(avail) < kChunk ? static_cast<size_t>(avail) : kChunk;
+    if (want > total - got) want = total - got;
+    const int n = c.read(buf.get(), want);
+    if (n <= 0) continue;
+    beat = millis();
+    board.feed(buf.get(), static_cast<size_t>(n));
+    if (board.otherBoard(AETHER_BOARD_NAME)) err = "that firmware is for the " + board.board() + " board, and this node is a " AETHER_BOARD_NAME;
+    else if (Update.write(buf.get(), static_cast<size_t>(n)) != static_cast<size_t>(n)) err = Update.errorString();
+    got += static_cast<size_t>(n);
+    if (millis() - start > kMaxUploadMs) err = "the download took too long";
+    if (got - logged >= 256 * 1024) logged = got, Serial.printf("UPDATE %u KB\n", (unsigned)(got / 1024));
+  }
+  c.stop();
+  if (err.empty()) {
+    // The trial first, as for an upload: Update.end() makes it the boot image
+    ota_guard::startTrial();
+    if (!Update.end()) err = Update.errorString(), ota_guard::clearTrial();
+  } else {
+    Update.abort();
+  }
+  if (!err.empty()) g_ctx.updating(false), liveUpdating(false);
+  g_updatePaused = false;
+  return err;
+}
+
+void pullLoop() {
+  if (!g_pull.due || millis() - g_pull.at < 500) return;  // the answer to the request goes out first
+  g_pull.due = false;
+  const std::string err = pullFirmware();
+  g_pull.ticket.clear();
+  if (!err.empty()) {
+    g_pullError = err;
+    Serial.printf("UPDATE from %s failed: %s (keeping the current firmware)\n", g_pull.ip.c_str(), err.c_str());
+    return;
+  }
+  Serial.println("UPDATE fetched and installed: restarting onto it");
+  if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
+  if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
+  g_restartAt = armDeadline(millis(), 800);
+}
+
 void handleBackup() {
   if (!risky()) return;
   Params p;
@@ -2096,8 +2353,8 @@ void handlePostShow() {
   std::string err;
   uint32_t rev = *g_ctx.showVersion;
   const ShowEdit r = applyShowEdit(body.c_str(), body.length(), hasBase, strtoul(g_server.arg("base").c_str(), nullptr, 10), rev,
-                                   *g_ctx.show, err);
-  if (r == ShowEdit::Stale) return sendError(409, err);
+                                   *g_ctx.show, err, g_ctx.playback->mayGrow);
+  if (r == ShowEdit::Stale || r == ShowEdit::TooBig) return sendError(409, err);
   if (r == ShowEdit::Bad) return sendError(400, err);
   showChanged();
   JsonDocument d;
@@ -2119,7 +2376,7 @@ void handleRecord() {
     return sendError(409, "look " + std::to_string(static_cast<int>(want)) + " already exists");
   const uint16_t id = g_ctx.playback->record(p.str("name"), fade < 0 ? 2000 : static_cast<uint32_t>(fade),
                                              static_cast<uint16_t>(want), isNew);
-  if (!id) return sendError(409, "the show is full");
+  if (!id) return sendError(409, g_ctx.playback->refusal().empty() ? "the show is full" : g_ctx.playback->refusal());
   showChanged();
   JsonDocument d;
   d["ok"] = true;
@@ -2164,7 +2421,8 @@ void handleSceneSet() {
   }
   const std::string name = p.str("name");
   if (fadeMs < 0 && name.empty()) return sendError(400, "give a name, a fade or a number");
-  if (!g_ctx.playback->setScene(id, name, fadeMs)) return sendError(404, "no such scene");
+  if (!g_ctx.playback->setScene(id, name, fadeMs))
+    return g_ctx.playback->refusal().empty() ? sendError(404, "no such scene") : sendError(409, g_ctx.playback->refusal());
   showChanged();
   sendOk();
 }
@@ -2354,8 +2612,8 @@ const char *pageTag() {
 
 void Web::begin(const WebContext &ctx) {
   g_ctx = ctx;
-  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode", "If-None-Match"};
-  g_server.collectHeaders(headers, 5);
+  static const char *headers[] = {"Authorization", "Origin", "Content-Type", "X-AetherNode", "If-None-Match", "X-AetherNode-Ticket"};
+  g_server.collectHeaders(headers, 6);
   diag::everySecond(uploadWatch);
 
   g_server.on("/", HTTP_GET, [] {
@@ -2423,6 +2681,12 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/show", HTTP_GET, handleGetShow);
   g_server.on("/api/show", HTTP_POST, handlePostShow);
   g_server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateChunk);
+  g_server.on("/api/firmware/plan", HTTP_GET, handleFirmwarePlan);
+  g_server.on("/api/firmware/ticket", HTTP_POST, handleFirmwareTicket);
+  g_server.on("/api/firmware/self", HTTP_GET, handleFirmwareSelf);
+  g_server.on("/api/firmware/self", HTTP_OPTIONS, handleOptions);
+  g_server.on("/api/update/pull", HTTP_POST, handleUpdatePull);
+  g_server.on("/api/update/pull", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/backup", HTTP_POST, handleBackup);
   g_server.on("/api/restore", HTTP_POST, handleRestore);
   g_server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
@@ -2437,6 +2701,7 @@ void Web::loop() {
   checkRemovals();
   testsLoop();
   wifiJoinLoop();
+  pullLoop();
   if (deadlinePassed(g_restartAt, millis())) ESP.restart();
 }
 

@@ -80,9 +80,9 @@ void NodeCore::applyConfig(const NodeConfig &cfg) {
     for (size_t i = 0; i < patch_.size(); i++)
       if (from[i] >= 0 && static_cast<size_t>(from[i]) == blinkFixture_) blinkFixture_ = i, blinkUntil_ = oldBlink;
   }
-  for (uint8_t &s : speed_) s = 0;
+  for (PerLight &p : per_) p.speed = 0;
   for (const FixtureConfig &f : cfg.fixtures)
-    speed_[f.lightId] = f.speed <= 100 ? f.speed : f.aputure ? cfg.aputureSpeed : cfg.bulbSpeed;
+    per_[f.lightId].speed = f.speed <= 100 ? f.speed : f.aputure ? cfg.aputureSpeed : cfg.bulbSpeed;
   info_.portAddress = static_cast<uint16_t>(universe_ > 0 ? universe_ - 1 : 0);
   groups_ = cfg.groups;
   // Forget levels of groups that are gone
@@ -243,7 +243,7 @@ void NodeCore::setRemote(bool on) {
   for (uint32_t &w : remoteSleep_) w = 0;
   remote_ = on;
   forgetFires();
-  for (bool &h : hasRemote_) h = false;
+  hasRemote_.clear();
   for (size_t i = 0; i < everPushed_.size(); i++) everPushed_[i] = false;  // resend from the new source
 }
 
@@ -314,16 +314,16 @@ void NodeCore::holdAsleep(uint8_t lightId) {
 void NodeCore::setRemoteFire(uint8_t lightId, uint8_t count) {
   setBit(remoteSleep_, lightId, (count & 0x80) != 0);
   if (!count) {  // the leader never fired it: heard as such, so its first fire fires
-    if (!bitOf(fireSeenSet_, lightId)) setBit(fireSeenSet_, lightId, true), fireSeen_[lightId] = 0;
+    if (!bitOf(fireSeenSet_, lightId)) setBit(fireSeenSet_, lightId, true), per_[lightId].fireSeen = 0;
     return;
   }
   if (!bitOf(fireSeenSet_, lightId)) {
     setBit(fireSeenSet_, lightId, true);
-    fireSeen_[lightId] = count;
+    per_[lightId].fireSeen = count;
     return;
   }
-  if (count == fireSeen_[lightId]) return;
-  fireSeen_[lightId] = count;
+  if (count == per_[lightId].fireSeen) return;
+  per_[lightId].fireSeen = count;
   setBit(fireDue_, lightId, true);
   setBit(sleepDue_, lightId, (count & 0x80) != 0);
   fireAny_ = true;
@@ -464,10 +464,10 @@ void NodeCore::tick() {
     const uint8_t lid = patch_[i].lightId;
     if (remote_) {  // the leader's values, already glided
       if (noSend_[lid] || !hasRemote_[lid]) continue;
-      const uint8_t was = shown_[lid];
-      shown_[lid] = dark(remoteV_[lid]) ? 0 : static_cast<uint8_t>((remoteV_[lid].dim * 100u + 254u) / 255u);
+      const uint8_t was = per_[lid].shown;
+      per_[lid].shown = dark(remoteV_[lid]) ? 0 : static_cast<uint8_t>((remoteV_[lid].dim * 100u + 254u) / 255u);
       // A sleep glides down: a level going up again means the leader called it off (A-70)
-      if (shown_[lid] > was) setBit(sleepWait_, lid, false);
+      if (per_[lid].shown > was) setBit(sleepWait_, lid, false);
       push(lid, i, remoteV_[lid], now);
       continue;
     }
@@ -487,7 +487,7 @@ void NodeCore::tick() {
     if (pc.hold) look.dim = 0;
     out_[i] = merger_.finish(i, paced(lid, i, look, now), now);
     // What the light shows, masters and all (a sleep waits for 0)
-    shown_[lid] = dark(out_[i]) ? 0 : static_cast<uint8_t>((out_[i].dim * 100u + 254u) / 255u);
+    per_[lid].shown = dark(out_[i]) ? 0 : static_cast<uint8_t>((out_[i].dim * 100u + 254u) / 255u);
     if (noSend_[lid]) continue;  // another node of the cluster sends to it
     const FixtureValues &v = out_[i];
     const bool controlled = merger_.controlled(i);
@@ -509,7 +509,7 @@ void NodeCore::tick() {
       setBit(fireAsked_, lid, false);
       const bool sl = bitOf(sleepAsked_, lid);
       // 1-127 (0 stays "never"), and whether it's a sleep
-      fireCount_[lid] = static_cast<uint8_t>(((fireCount_[lid] & 0x7F) % 127 + 1) | (sl ? 0x80 : 0));
+      per_[lid].fireCount = static_cast<uint8_t>(((per_[lid].fireCount & 0x7F) % 127 + 1) | (sl ? 0x80 : 0));
       // (a sleep was armed when it was asked for, in sleep())
       if (!remote_ && !noSend_[lid] && !sl) drv_.fire(lid);
     }
@@ -526,7 +526,7 @@ void NodeCore::tick() {
   for (int w = 0; w < 8; w++)
     for (int b = 0; sleepWait_[w] && b < 32; b++) {
       const uint8_t lid = static_cast<uint8_t>(w * 32 + b);
-      if (!bitOf(sleepWait_, lid) || shown_[lid]) continue;
+      if (!bitOf(sleepWait_, lid) || per_[lid].shown) continue;
       setBit(sleepWait_, lid, false);
       drv_.sleep(lid);
     }
@@ -542,11 +542,11 @@ void NodeCore::push(uint8_t lightId, size_t i, const FixtureValues &o, uint32_t 
 
 FixtureValues NodeCore::paced(uint8_t lightId, size_t i, const FixtureValues &v, uint32_t now) {
   Pace &p = pace_[i];
-  const uint8_t sp = speed_[lightId];
+  const uint8_t sp = per_[lightId].speed;
   auto settle = [&]() {
     p.from = p.to = p.mixTo = p.out = v;
     p.moving = false;
-    shown_[lightId] = dark(v) ? 0 : static_cast<uint8_t>((v.dim * 100u + 254u) / 255u);
+    per_[lightId].shown = dark(v) ? 0 : static_cast<uint8_t>((v.dim * 100u + 254u) / 255u);
     return v;
   };
   // As set: no speed, an effect (sent again it starts over), a flash to find the light.
@@ -592,7 +592,7 @@ FixtureValues NodeCore::paced(uint8_t lightId, size_t i, const FixtureValues &v,
   o.w = mixOf(a.w, b.w, p.k, p.steps);
   o.ct = mixOf(a.ct, b.ct, p.k, p.steps), o.gm = mixOf(a.gm, b.gm, p.k, p.steps);
   p.out = o;
-  shown_[lightId] = static_cast<uint8_t>((o.dim * 100u + 254u) / 255u);
+  per_[lightId].shown = static_cast<uint8_t>((o.dim * 100u + 254u) / 255u);
   return o;
 }
 
