@@ -26,6 +26,7 @@ static NodeConfig everyField() {
   c.wifiPass = "wifi-test-value-1";
   c.apPass = "ap-test-value-22";
   c.forceAp = true;
+  c.lockPage = true;
   c.apFallbackS = 90;
   c.staticIp = "10.0.20.50";
   c.staticMask = "255.255.255.0";
@@ -117,7 +118,7 @@ static NodeConfig everyField() {
 
 // Every field, one by one (a field the stored form leaves out shows here, named)
 static void expectSame(const NodeConfig &a, const NodeConfig &b) {
-  SAME(name); SAME(wifiSsid); SAME(wifiPass); SAME(apPass); SAME(forceAp); SAME(apFallbackS);
+  SAME(name); SAME(wifiSsid); SAME(wifiPass); SAME(apPass); SAME(forceAp); SAME(lockPage); SAME(apFallbackS);
   SAME(staticIp); SAME(staticMask); SAME(staticGateway); SAME(staticDns);
   SAME(universe); SAME(startAddress); SAME(sacn); SAME(artnet); SAME(multicast); SAME(osc); SAME(oscPort);
   SAME(tz); SAME(ntp); SAME(localPriority); SAME(sendMs); SAME(bulbBusyMs); SAME(bulbGapMs); SAME(aputureSpeed); SAME(bulbSpeed);

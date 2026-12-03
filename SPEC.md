@@ -227,7 +227,7 @@ The node runs on the production network when there is one, and on a single cable
 **Security**
 
 - Admin password on the web app and API, with an optional read-only status view without login. An API token for Companion.
-- OTA updates need the admin password (the API token isn't enough), and on a node with no password are only taken over its own access point; the same goes for backup, restore, factory reset, cluster changes, the token, and the first admin password itself (with the access-point password and the update feed). A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
+- With an admin password set, the show runs for anyone who reaches the node, and settings, OTA updates, backup, restore, factory reset, cluster changes and the token need the password (the API token isn't enough). The page asks for it in its own login box, once per browser. A "Lock the page" switch makes running the show need the login (or the API token) too. A node with no password takes everything, its first password included, from any network, and says so. A cluster has one admin password and one token. The mesh key is write-only in the UI and never shown again after saving. AetherNode generates the site's own mesh key and includes it, encrypted, in config backups, because losing it means re-pairing every light.
 - The own-AP network uses WPA2 with a configurable password.
 - sACN and Art-Net have no authentication, which is why they stay on the production VLAN.
 
@@ -320,7 +320,7 @@ A node can run a small event on its own. Scenes and fades are stored on the boar
 addresses have no `/aethernode` prefix, and several HTTP paths differ. The real routes, their
 parameters and who may call them are in `docs/api.md`.
 
-- HTTP calls that change something carry the API token or the admin login. OSC listens on a
+- HTTP calls that change settings carry the admin login; on a locked node, running the show carries the API token or the login. OSC listens on a
   configurable UDP port; it has no password and no list of allowed senders *(not built)*.
 - The page's live state comes over a WebSocket on port 81, not `/ws`, for up to 3 pages at once.
 - Companion uses its generic HTTP and OSC modules at first. A dedicated Companion module, with live feedback on button colours, comes later.

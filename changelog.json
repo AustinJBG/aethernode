@@ -1,6 +1,33 @@
 {
   "releases": [
     {
+      "version": "0.31.0",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Lock the page",
+          "detail": "A switch under Setup > Security: with it on, the page asks for the admin password before anything, running the show included, and Companion needs the API token. It is the cluster's, like the password."
+        },
+        {
+          "type": "added",
+          "title": "The page has its own login",
+          "detail": "Settings, firmware, backups and the cluster ask for the admin password in the page's own box, once per browser, instead of the browser's pop-up (which closed itself while you typed). Log out under Setup > Security forgets it. Setting the password logs you in with it, and the login works on every member of a cluster."
+        },
+        {
+          "type": "changed",
+          "title": "Running the show needs no login",
+          "detail": "With an admin password set, anyone who reaches the node can run lights, scenes, cues and masters without logging in, as before a password was set; changing the node still needs it. Touching a light used to ask for the password."
+        },
+        {
+          "type": "fixed",
+          "title": "The first admin password can be set from anywhere",
+          "detail": "A node with no admin password refused its first password, firmware, backups and cluster changes except over its own access point, so a node already on your Wi-Fi couldn't be given one without walking over to it. It now takes them from the network it is on, and says No admin password until one is set."
+        }
+      ]
+    },
+    {
       "version": "0.30.2",
       "stage": "Alpha",
       "date": "2026-12-03",

@@ -106,6 +106,9 @@ struct NodeConfig {
   // this says someone meant it. (After an update from before 0.19.15, where each node had its
   // own, whichever node published last blanked everyone's.)
   bool adminPassCleared = false;
+  // With an admin password: running the show needs the login (or the API token) too, and the page
+  // opens on its login (Setup > Security > Lock the page). Shared by the cluster.
+  bool lockPage = false;
   std::string apiToken;   // for Companion and scripts: ?token= or "Authorization: Bearer"
   // The password of the cluster's access point, chosen by the user (8-63 characters). "" = the one
   // made from the cluster key. Shared by every member, like the admin password.

@@ -123,6 +123,13 @@ g.fetch = async (u, o = {}) => {
   if (node.down) throw new Error('down');
   const post = o.method === 'POST', b = o.body ? JSON.parse(o.body) : null;
   if (post) node.posts.push(u);
+  // 0.31.0: a node with a password (node.pass) answers its login, and refuses a change without it
+  if (node.pass && u === '/api/login') return b.password === node.pass ? res(200, { ok: true, session: node.session }) : res(401, { error: 'wrong password' });
+  if (node.pass && post) {
+    const a = (o.headers || {}).Authorization;
+    node.authSeen.push(u + ' ' + (a || '-'));
+    if (a !== 'Bearer ' + node.session) return res(401, { error: 'log in with the admin password' });
+  }
   if (u.startsWith('/api/show')) {
     if (!post) return res(200, JSON.parse(JSON.stringify(node.show)), { 'X-Show-Version': String(node.rev) });
     const m = /base=(\d+)/.exec(u);
@@ -746,6 +753,34 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   el('bulbBusyMs').value = '20', el('bulbGapMs').value = '3';
   run('rushShow()');
   check('the pass time shown is bulbs x (send + gap)', +el('rushMs').textContent === +el('rushN').textContent * 23, el('rushN').textContent + ' ' + el('rushMs').textContent);
+}
+
+// 0.31.0: the page asks for the admin password itself, once, and sends the session it gets back
+{
+  node.pass = 'letmein1', node.session = 'S1', node.authSeen = [];
+  run('var __ab=askBox,__pw="letmein1";askBox=async(t,x,o)=>o.input?__pw:true;keepSess("")');
+  node.posts.length = 0;
+  await run('api("/api/master",{value:0.5}).catch(()=>{})');
+  await wait(20);
+  check('a change refused for the login asks for it, logs in and is sent again', node.posts.join(' ') === '/api/master /api/login /api/master' && run('sess') === 'S1', node.authSeen.join(' | '));
+  node.posts.length = 0;
+  await run('api("/api/master",{value:0.4})');
+  check('and the next one carries it without asking', node.posts.join(' ') === '/api/master', node.posts.join(' '));
+  node.posts.length = 0;
+  run('__pw=null');
+  node.session = 'S2';  // the password changed somewhere else
+  await run('api("/api/master",{value:0.3},true).catch(()=>{})');
+  check('an old login is dropped, and with no password typed nothing more is sent', node.posts.join(' ') === '/api/master' && run('sess') === '', node.posts.join(' '));
+  node.posts.length = 0;
+  await run('fetch("/api/status")');
+  check("the page's own reading never asks for it", !node.posts.length);
+  await paint({ ...clone(leader), locked: true });
+  check('a locked node opens on its login', g.document.getElementById('lockBox').style.display === 'flex');
+  run('keepSess("S2")');
+  check('and not once logged in', g.document.getElementById('lockBox').style.display === 'none');
+  run('askBox=__ab;keepSess("")');
+  node.pass = '';
+  await paint(clone(leader));
 }
 
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');
