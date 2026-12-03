@@ -95,7 +95,8 @@ input[type=range]:disabled{opacity:.35;cursor:default}
 .enc input::-webkit-inner-spin-button{display:none}.enc .pm{display:flex;gap:3px}.enc .pm .btn{width:28px;padding:0}
 .enc.dim input[type=range]{--t:linear-gradient(90deg,#111,#fff)}.enc.r input[type=range]{--t:linear-gradient(90deg,#1a0a0a,#ff3b3b)}
 .enc.g input[type=range]{--t:linear-gradient(90deg,#08160d,#2fe06a)}.enc.b input[type=range]{--t:linear-gradient(90deg,#0a0d1c,#3d6bff)}.enc.w input[type=range]{--t:linear-gradient(90deg,#16130d,#fff1d6)}.enc.ct input[type=range]{--t:linear-gradient(90deg,#3a2a1a,#ff9a3c 12%,#fff1d6 45%,#cfe2ff)}.enc.gm input[type=range]{--t:linear-gradient(90deg,#c23bd4,#555 50%,#3fd46a)}
-.enc.gm input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
+/* (mst, not gm: gm is the Aputure green/magenta encoder, and sharing it hid the grand master) */
+.enc.mst input[type=range]{--t:linear-gradient(90deg,var(--p3),var(--acc))}
 .live{display:grid;grid-template-columns:minmax(330px,410px) 1fr;gap:16px;align-items:start}.live>*{min-width:0}
 .rail,.run-side{position:sticky;top:calc(var(--hdr,60px) + 16px);max-height:calc(100vh - var(--hdr,60px) - 32px);max-height:calc(100dvh - var(--hdr,60px) - 32px);overflow-y:auto;scrollbar-width:thin}
 @media(max-width:900px){.live{grid-template-columns:1fr}.rail,.run-side{position:static;max-height:none;overflow:visible}}
@@ -137,9 +138,9 @@ body.run nav button{visibility:hidden}body.run nav .navrun{display:flex}body.run
 .fx-c{height:6px;border-radius:3px;margin:8px 0;background:var(--p3)}
 .fx-f{display:flex;align-items:center;justify-content:space-between;gap:6px;font:500 11px var(--mono);color:var(--faint)}
 /* ---- scenes and cues ---- */
-.go{display:grid;grid-template-columns:1fr 1fr 2fr;gap:12px}.go .btn{height:88px;font:700 26px system-ui;letter-spacing:.08em;border-radius:14px}.go .rel{font-size:15px;letter-spacing:.04em}
+.go{display:grid;grid-template-columns:1fr 1fr 2fr;gap:12px}.go .btn{height:88px;font:700 26px system-ui;letter-spacing:.08em;border-radius:14px}.go .gorel{font-size:15px;letter-spacing:.04em}.chip:empty{display:none}
 .sct{all:unset;cursor:pointer;display:flex;gap:8px;align-items:center;min-width:0;flex:1}.sct:hover b{text-decoration:underline}.sct:focus-visible{outline:2px solid var(--acc)}
-.rlk{display:grid;gap:4px}.run-looks .rlk .sm{height:30px;font-size:13px;font-weight:500}
+.rlk{display:grid;gap:4px}.scgo{display:grid;grid-template-columns:1fr 2fr;gap:8px}.scgo .btn{font-weight:700;letter-spacing:.06em}.run-looks .rlk .sm{height:32px;font-size:12px;font-weight:700;letter-spacing:.06em}
 .go .btn.pri{box-shadow:0 10px 30px -14px var(--acc)}
 .cuenow{display:flex;gap:28px;flex-wrap:wrap;margin-top:14px}.cuenow div{display:flex;flex-direction:column;min-width:0}.cuenow small{font:600 10px system-ui;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}.cuenow b{font:600 16px var(--mono)}
 tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
@@ -149,7 +150,7 @@ tr.cur td{background:var(--acc2)!important}tr.cur td:first-child{box-shadow:inse
 .sc{background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}.sc .t{display:flex;align-items:center;gap:8px}.sc .t b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sc input[type=number]{width:72px;height:30px}
 .rec{display:grid;grid-template-columns:1fr 110px auto;gap:10px;align-items:end}.rec label.f{margin-top:0}.rec input{width:100%}
-@media(max-width:520px){.enc{grid-template-columns:58px 1fr 54px auto}.fxg{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.go .btn{height:70px}.rec{grid-template-columns:1fr 90px}.rec .btn{grid-column:1/-1}.prog-a{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){header{position:static}#lights,#lights tr,#lights td{display:block}#t-lights .tw thead{display:none}#lights tr{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center;padding:12px 8px;border-bottom:1px solid var(--line)}#lights td{padding:0;border:0;grid-column:1/-1}#lights td:nth-child(-n+2){grid-column:auto}#lights td:nth-child(2) input{width:100%}#lights td:nth-child(n+3)::before{display:block;font:600 10px system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:3px}#lights td:nth-child(3)::before{content:"DMX"}#lights td:nth-child(4)::before{content:"White from"}#lights td:nth-child(5)::before{content:"Speed %/s"}#lights td:nth-child(6)::before{content:"Light"}nav{flex:1 1 100%}nav button{flex:1;padding:6px 2px;font-size:13px}#flags{margin-left:0}.enc{grid-template-columns:58px 1fr 54px auto}.fxg{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}.go .btn{height:70px}.rec{grid-template-columns:1fr 90px}.rec .btn{grid-column:1/-1}.prog-a{grid-template-columns:1fr 1fr}}
 /* ---- setup ---- */
 .kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}.kv b{font-weight:500;color:var(--faint);font-size:13px}.kv span{font-family:var(--mono);font-size:13px}
 .prog{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:10px;display:none}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
@@ -175,6 +176,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </style>
 <script>document.documentElement.dataset.base=localStorage.base||'dark';document.documentElement.dataset.accent=localStorage.accent||'blue'</script></head><body>
 <div id="lostBar" role="alert" hidden></div>
+<div id="apTip" class="box" role="status" style="display:none;margin:10px 12px 0"></div>
 <header><div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 12.5L49 42L15 42Z" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" opacity=".4"/><path d="M32 32V12.5M32 32L49 42M32 32L15 42" stroke="var(--acc)" stroke-width="3.5" stroke-linecap="round"/><circle cx="32" cy="12.5" r="5.5" fill="var(--acc)"/><circle cx="49" cy="42" r="5.5" fill="var(--acc)"/><circle cx="15" cy="42" r="5.5" fill="var(--acc)"/><circle cx="32" cy="32" r="7.5" fill="var(--ink)"/><circle cx="32" cy="32" r="3" fill="var(--acc)"/></svg><div class="brand"><small>AETHERNODE</small><b id="title">...</b></div></div>
 <nav><button data-t="live" class="on">Programmer</button><button data-t="cues">Cuelists</button><button data-t="scenes">Scenes</button><button data-t="lights">Fixtures</button><button data-t="setup">Setup</button><span class="navrun">Show</span></nav>
 <div id="flags"></div><button id="runBtn" title="Show mode: just GO, scenes, grand master and blackout, nothing to edit">Show mode</button><button id="ver" title="What's new">v-</button></header>
@@ -183,11 +185,11 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="tab" id="t-run"><div class="runbox"><div class="run-side" id="runSide"></div>
 <div class="run-main"><div class="run-lists" id="runLists"></div>
 <div class="pn" id="runLooksPn"><div class="ph"><h2>Scenes</h2><span class="sp"></span><span class="faint small">tap to recall with its fade</span></div><div class="run-looks" id="runLooks"></div></div>
-<p class="tips">Show mode: GO and BACK for every cuelist, the scenes, grand master and blackout. Space is GO for the first list. Nothing can be edited or recorded here; leave show mode to program.</p></div></div></div>
+<p class="tips">Show mode: GO, BACK and RELEASE for every cuelist, the scenes, grand master and blackout. Space is GO for the first list. Nothing can be edited or recorded here; leave show mode to program.</p></div></div></div>
 <div class="tab on" id="t-live"><div class="live">
 <div class="rail">
 <div class="pn"><div class="ph"><h2>Output</h2><div class="gm"><b id="masterV" class="num">100</b><span class="faint">%</span></div></div>
-<div class="enc gm" style="grid-template-columns:100px 1fr"><span class="l">Grand Master</span><input type="range" id="master" min="0" max="100"></div>
+<div class="enc mst" style="grid-template-columns:100px 1fr"><span class="l">Grand Master</span><input type="range" id="master" min="0" max="100"></div>
 <div class="acts"><button id="bo" class="btn bad grow" onclick="blackout()">Blackout</button>
 <button class="btn grow" onclick="clearLocal()" title="Clears the programmer, the scenes and cuelists, effects and parks. Lights go back to the console if it's sending, or hold their look.">Release All</button></div>
 <div id="control" class="tips"></div></div>
@@ -226,7 +228,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 </div>
 
 <div class="tab" id="t-cues">
-<div class="pn"><div class="ph" id="lists"></div><div class="go"><button class="btn rel" onclick="cueRel()" title="Fade out the lights this cuelist holds and go back to before cue 1">RELEASE</button><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
+<div class="pn"><div class="ph" id="lists"></div><div class="go"><button class="btn gorel" onclick="cueRel()" title="Fade out the lights this cuelist holds and go back to before cue 1">RELEASE</button><button class="btn" onclick="cueBack()">BACK</button><button class="btn pri" onclick="cueGo()">GO</button></div>
 <div class="cuenow"><div><small>Current</small><b id="cueCur">-</b></div><div><small>Next</small><b id="cueNext">-</b></div><div><small>State</small><b id="cueState">-</b></div></div>
 <p class="tips">Space bar = GO while this tab is open. Each cuelist keeps its own place, so several can run at once (the last one to set a light wins).</p></div>
 <div class="pn"><div class="ph"><h2 id="listName">Cuelist</h2><span class="sp"></span><span id="dirty" class="chip warn" style="display:none">Unsaved</span><button class="btn sm pri" onclick="recordCue()" title="Record what is lit now as a new scene and add a cue that recalls it">Record cue</button><button class="btn sm" onclick="addCue()" title="Add a cue that recalls an existing scene">Add cue</button><button class="btn sm" id="saveCues" onclick="saveShow()">Save</button></div>
@@ -667,10 +669,10 @@ async function waitScene(id,name){for(let i=0;i<24;i++){await sleep(500);let f;t
  throw new Error('The new scene has not reached this node yet. Check the Scenes tab in a moment before recording it again.')}
 // ---- scenes ----
 const sceneName=id=>{const s=show.scenes.find(x=>x.id==id);return s?s.name:'(missing)'};
-function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><button class="sct" onclick="editScene('+s.id+')" title="Change its number or name"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b></button>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'</div>'+
+function renderScenes(){$('scenes').innerHTML=show.scenes.length?show.scenes.map(s=>'<div class="sc"><div class="t"><button class="sct" onclick="editScene('+s.id+')" title="Change its number or name"><span class="fx-id">'+s.id+'</span><b>'+esc(s.name)+'</b></button>'+(show.powerUpScene==s.id?'<span class="chip ok">power-up</span>':'')+'<button class="btn sm ghost bad" onclick="delScene('+s.id+')">Delete</button></div>'+
  '<div class="row"><span class="dots grow">'+s.lights.map(l=>'<i title="Light '+l[0]+'" style="background:'+lookColour(l.slice(1))+'"></i>').join('')+'</span><span class="faint small">Fade</span><input type="number" min="0" max="600" step="0.1" style="width:70px" value="'+s.fade+'" onchange="sceneFade('+s.id+',this.value)" title="Fade time when this scene is recalled"><span class="faint small">s</span></div>'+
- '<div class="row"><button class="btn sm pri" onclick="api(\'/api/scene/'+s.id+'/go\')">Go</button><button class="btn sm" onclick="api(\'/api/scene/'+s.id+'/release\')" title="Fade out the lights this scene holds and let them go">Release</button><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button>'+
- '<button class="btn sm" onclick="powerUp('+s.id+')" title="The scene the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button><span class="grow"></span><button class="btn sm bad" onclick="delScene('+s.id+')">Delete</button></div></div>').join('')
+ '<div class="row"><button class="btn sm" onclick="editLook('+s.id+')" title="Put it in the programmer, live, to change and update">Edit</button><button class="btn sm" onclick="rerecord('+s.id+')" title="Replace with everything lit now">Re-record</button>'+
+ '<button class="btn sm" onclick="powerUp('+s.id+')" title="The scene the node starts with after a power cut">'+(show.powerUpScene==s.id?'Unset power-up':'Power-up')+'</button></div><div class="scgo"><button class="btn gorel" onclick="api(\'/api/scene/'+s.id+'/release\')" title="Fade out the lights this scene holds and let them go">RELEASE</button><button class="btn pri" onclick="api(\'/api/scene/'+s.id+'/go\')">GO</button></div></div>').join('')
  :'<div class="empty" style="grid-column:1/-1">No scenes yet. Set the lights in the Programmer (or from the console) and record one.</div>'}
 function record(){recNew({name:$('recName').value.trim(),fade:+$('recFade').value}).then(id=>{$('recName').value='';note('Recorded scene '+id);loadShow()}).catch(e=>{if(e.message)note(e.message)})}
 async function rerecord(id){if(await ask('Re-record "'+sceneName(id)+'"?','Replaces it with everything lit now.',{ok:'Re-record'}))api('/api/scene/record',{id,fade:show.scenes.find(x=>x.id==id).fade}).then(loadShow)}
@@ -1069,10 +1071,10 @@ function renderRun(){if(!document.body.classList.contains('run')||!show||!st)ret
  if(k!=runKey){runKey=k;
   $('runLists').innerHTML=lists.length?lists.map(l=>'<div class="pn" data-l="'+l.id+'"><div class="ph"><h2>'+esc(l.name)+'</h2><span class="sp"></span><span class="chip" data-s></span></div>'+
    '<div class="rl-n"><span class="faint small">NOW</span><b data-n>-</b><span class="faint small">NEXT</span><span data-x>-</span></div>'+
-   '<div class="go"><button class="btn rel" onclick="api(\'/api/list/'+l.id+'/release\').then(tick)">RELEASE</button><button class="btn" onclick="runBack('+l.id+')">BACK</button><button class="btn pri" onclick="runGo('+l.id+')">GO</button></div></div>').join('')
-   :'<div class="pn"><p class="empty">No cues yet. Leave show mode and record some on the Cues tab.</p></div>';
+   '<div class="go"><button class="btn gorel" onclick="api(\'/api/list/'+l.id+'/release\').then(tick)">RELEASE</button><button class="btn" onclick="runBack('+l.id+')">BACK</button><button class="btn pri" onclick="runGo('+l.id+')">GO</button></div></div>').join('')
+   :'<div class="pn"><p class="empty">No cues yet. Leave show mode and record some on the Cuelists tab.</p></div>';
   $('runLooksPn').style.display=show.scenes.length?'':'none';
-  $('runLooks').innerHTML=show.scenes.map(x=>'<div class="rlk"><button class="btn" onclick="api(\'/api/scene/'+x.id+'/go\').then(tick)">'+x.id+' · '+esc(x.name||'Scene '+x.id)+'</button><button class="btn sm ghost" onclick="api(\'/api/scene/'+x.id+'/release\').then(tick)">Release</button></div>').join('')}
+  $('runLooks').innerHTML=show.scenes.map(x=>'<div class="rlk"><button class="btn" onclick="api(\'/api/scene/'+x.id+'/go\').then(tick)">'+x.id+' · '+esc(x.name||'Scene '+x.id)+'</button><button class="btn sm gorel" onclick="api(\'/api/scene/'+x.id+'/release\').then(tick)">RELEASE</button></div>').join('')}
  const pb=st.playback.lists||[];
  Q('#runLists [data-l]').forEach(e=>{const id=+e.dataset.l,l=show.lists.find(x=>x.id==id),p=pb.find(x=>x.id==id)||{cue:0,cues:l.cues.length},c=p.cue,n=l.cues.length,
   lab=i=>{const x=l.cues[i-1];return x?i+' · '+(x.name||sceneName(x.scene)):'-'};
@@ -1111,7 +1113,7 @@ async function followJoin(j){const say=t=>{restartText=t;lostHold=0;$('lostBar')
  for(;;){const [a,b]=await Promise.all([reach(j.host),reach(j.ip)]);
   if(a){location.href='http://'+j.host+'/';return}
   if(b){if(!ipAt)ipAt=Date.now();else if(Date.now()-ipAt>=6000){location.href='http://'+j.ip+'/';return}}  // (.local given a few tries first)
-  if(!told&&Date.now()-t0>45000){told=true;say('Not found yet. Once your phone is on '+j.ssid+', open '+j.host+' (or '+j.ip+'): this page keeps looking meanwhile.')}
+  if(!told&&Date.now()-t0>45000){told=true;say('Not found yet. Once your phone is on '+j.ssid+', open http://'+j.host+' (or http://'+j.ip+') in your browser: this page keeps looking meanwhile.')}
   await sleep(2000)}}
 window.joinable=joinable;window.reach=reach;  // (for the page checks)
 // After something that restarts the node: say so, and reload when it answers again
@@ -1129,7 +1131,11 @@ let painting=false,fw0=null;
 // moves, not carried in every status (A-41)
 let evts=[],evtAt=0,evtSeen=null,crashText='';
 async function loadEvents(){try{const j=await (await fetch('/api/events',{cache:'no-store'})).json();evts=j.events||[];crashText=j.lastCrash||'';evtAt=Date.now();if(netOpen)renderNet()}catch(e){evtSeen=null}}
-async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);if(st.wifiJoin)joinSeen(st.wifiJoin);
+// On the node's own Wi-Fi: where to find it once it is on another network, said before it goes
+// (a phone's sign-in window closes, or stops, when the node leaves; it can't follow the node)
+function apTip(){const on=st.mode=='access-point'&&location.hostname=='192.168.4.1',t=$('apTip'),k=on?st.name:'';if(t.dataset.k===k)return;t.dataset.k=k;t.style.display=on?'':'none';
+ if(on)t.innerHTML='On <b>'+esc(st.name)+'</b>&#39;s own Wi-Fi. Once it joins your network (Setup, Network), open <b>http://'+esc(st.name)+'.local</b> in your browser: a phone&#39;s sign-in window closes when the node leaves this Wi-Fi.'}
+async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;apTip();if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);if(st.wifiJoin)joinSeen(st.wifiJoin);
  // the node runs other firmware than the one this page came from: the page is reloaded (its script is the old one)
  if(fw0==null)fw0=st.firmware;else if(st.firmware!=fw0&&!restartText){location.reload();return}
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;

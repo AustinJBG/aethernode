@@ -2,6 +2,6 @@
 // checks this).
 #pragma once
 
-#define AETHER_FW_VERSION "0.30.1"
+#define AETHER_FW_VERSION "0.30.2"
 #define AETHER_FW_STAGE "Alpha"
 #define AETHER_FW_LABEL AETHER_FW_VERSION " " AETHER_FW_STAGE

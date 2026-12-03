@@ -436,7 +436,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   point** off and the access point not opened with the button. A blank `pass` for the network it
   already has keeps that network's password. Status `wifiJoin` (`state` `joining`, `joined` or
   `failed`, `ssid`, and `why` when it failed): once joined the network is saved, `ip`, `host`
-  (`<name>.local`) and `closeInS` say where the node is and when the access point closes (12 s
+  (`<name>.local`) and `closeInS` say where the node is and when the access point closes (30 s
   after joining). Not joined in 25 s: nothing is saved, the node stays on its access point.
 - **`GET /api/token`** returns the API token and the access point's password. Treat the answer as
   a secret. **`POST /api/token/new`** makes a new token and returns it; the old one stops working.

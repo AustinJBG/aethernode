@@ -77,10 +77,11 @@ A new node has no Wi-Fi settings, so it starts its own Wi-Fi network straight aw
    to **http://192.168.4.1**: on the node's own Wi-Fi that address never changes.
 4. Set an admin password (Setup > Security) before the show. Anyone who knows the default Wi-Fi
    password can join the node's own Wi-Fi; with an admin password set they can't change anything.
-5. To put it on your network, pick the Wi-Fi under Setup > Network. Once it joins, the page shows its
-   new address and opens it. On a phone, note that address: a phone's sign-in page closes when the
-   phone leaves the node's Wi-Fi, and Android doesn't open **.local** names, so open the address in
-   the browser.
+5. To put it on your network, pick the Wi-Fi under Setup > Network. In a browser the page then
+   follows the node to its new address. A phone's sign-in window can't: it closes (or stops) when the
+   node leaves its own Wi-Fi, 30 s after joining. So the page tells you beforehand where to go: open
+   **http://aethernode-xxxx.local** in the phone's browser (or the address the page shows, on an older
+   phone that can't open .local names).
 
 **Already have a node running?** Skip the access point: power the new node up near it, and on the
 running node's page open **Setup > Nodes > New nodes nearby**. The new node shows up within a few
