@@ -102,7 +102,7 @@ static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the
 static std::string g_line;
 // Adopted over ESP-NOW: the settings to store, then restart onto the network
 // The settings an adoption hands over, until they are put in place (only made when a node is adopted:
-// a whole second copy of the settings used to be held for good, 0.31.0)
+// a whole second copy of the settings used to be held for good, 0.32.0)
 static std::unique_ptr<NodeConfig> g_adoptedCfg;
 static bool g_adoptedJoin = false;
 static uint32_t g_adoptedAt = 0;
@@ -246,7 +246,7 @@ static bool showMayGrow(size_t was, size_t now, std::string &why) {
   const size_t also = g_cfg.clusterName.empty() ? 0 : capacity::settingsBytes(g_cfg);
   return capacity::mayGrow("show", was, now, capacity::kShowMax, memoryNow(), why, also);
 }
-// Room for one more light: why not, or nullptr (0.31.0: asked before pairing starts, so a light is
+// Room for one more light: why not, or nullptr (0.32.0: asked before pairing starts, so a light is
 // never paired that the node then can't keep)
 static const char *noRoomForLight() {
   static std::string why;
@@ -431,7 +431,7 @@ static void printNet() {
 // sACN's longest packet is 638 bytes and Art-Net's 530: one that fills the buffer was longer
 // One receive buffer for every UDP input: sACN, Art-Net, OSC and the other nodes' heartbeats are read
 // one after another in the loop, and each packet is dealt with before the next read (there were
-// three buffers, 1.7 KB held for good, 0.31.0)
+// three buffers, 1.7 KB held for good, 0.32.0)
 static uint8_t g_rx[700];
 static void pollUdp(UdpIn &u, uint16_t port) {
   static uint8_t reply[artnet::kPollReplySize];

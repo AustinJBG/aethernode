@@ -13,6 +13,7 @@
 #include <lwip/sockets.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
+#include <mbedtls/sha256.h>
 #include <uri/UriBraces.h>
 
 #include <algorithm>
@@ -199,9 +200,8 @@ class GatedServer : public WebServer {
     }
     char out[420];
     const int len = snprintf(out, sizeof(out),
-                             "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%sContent-Length: %u\r\nConnection: close\r\n\r\n{\"error\":\"%s\"}",
-                             status, reason, status == 401 ? "WWW-Authenticate: Basic realm=\"AetherNode\"\r\n" : "",
-                             static_cast<unsigned>(strlen(msg) + 12), msg);
+                             "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n{\"error\":\"%s\"}",
+                             status, reason, static_cast<unsigned>(strlen(msg) + 12), msg);
     if (len > 0) _currentClient.write(reinterpret_cast<const uint8_t *>(out), static_cast<size_t>(len) < sizeof(out) ? len : sizeof(out) - 1);
     // What has arrived is taken off the socket (without waiting for more): closing with it unread
     // resets the connection, and the sender then often never sees the answer
@@ -221,7 +221,7 @@ GatedServer g_server(80);
 WebContext g_ctx;
 uint32_t g_restartAt = 0;
 // Why the last fetch of another node's firmware failed ("" = none since): in the status, for the
-// page bringing the nodes up to date (0.31.0)
+// page bringing the nodes up to date (0.32.0)
 std::string g_pullError;
 float g_master = 1.0f;
 bool g_blackout = false;
@@ -358,6 +358,30 @@ bool tokenOk() {
          g_server.header("Authorization").equalsConstantTime(String("Bearer ") + c.apiToken.c_str());
 }
 
+// The page's login (0.31.0): the admin password once (POST /api/login), then this, kept by the
+// browser and sent as "Authorization: Bearer". Made from the password and the cluster key, so it
+// works on every member of a cluster and stops working when the password changes. (The browser's
+// own login pop-up came up for every light touched, and closed itself while the page polled.)
+String sessionToken() {
+  const NodeConfig &c = *g_ctx.cfg;
+  static const char kTag[] = "aethernode session";
+  uint8_t h[32];
+  mbedtls_sha256_context x;
+  mbedtls_sha256_init(&x);
+  mbedtls_sha256_starts_ret(&x, 0);
+  mbedtls_sha256_update_ret(&x, reinterpret_cast<const uint8_t *>(kTag), sizeof(kTag));
+  mbedtls_sha256_update_ret(&x, reinterpret_cast<const uint8_t *>(c.adminPass.data()), c.adminPass.size());
+  mbedtls_sha256_update_ret(&x, c.clusterKey, sizeof(c.clusterKey));
+  mbedtls_sha256_finish_ret(&x, h);
+  mbedtls_sha256_free(&x);
+  char hex[33];
+  for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+  return String(hex);
+}
+bool sessionOk(const String &auth) {
+  return !g_ctx.cfg->adminPass.empty() && auth.startsWith("Bearer ") && auth.substring(7).equalsConstantTime(sessionToken());
+}
+
 // The verdict on this request, without answering it. badOrigin: it came from another site's page.
 // wrongLogin: it carried an admin login or a token, and neither was right.
 access::Verdict verdict(Level need, bool crossNode, bool &badOrigin, bool *wrongLogin = nullptr) {
@@ -369,8 +393,9 @@ access::Verdict verdict(Level need, bool crossNode, bool &badOrigin, bool *wrong
   badOrigin = !access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), crossNode, how);
   access::Who w;
   w.passwordSet = !c.adminPass.empty();
-  w.adminOk = w.passwordSet && g_server.authenticate("admin", c.adminPass.c_str());
+  w.adminOk = w.passwordSet && (g_server.authenticate("admin", c.adminPass.c_str()) || sessionOk(g_server.header("Authorization")));
   w.tokenOk = tokenOk();
+  w.lockControl = c.lockPage;
   if (wrongLogin) {
     const String auth = g_server.header("Authorization");
     const bool basic = w.passwordSet && auth.startsWith("Basic ");
@@ -400,12 +425,16 @@ bool allow(Level need, bool crossNode = false) {
   if (g_logins.held(from, millis())) return sendError(429, kHeldMsg), false;
   bool badOrigin = false, wrong = false;
   const access::Verdict v = verdict(need, crossNode, badOrigin, &wrong);
-  if (wrong) g_logins.failed(from, millis());
+  // (a wrong login counts as a guess only where it was needed: a page still sending the session
+  // of a changed password isn't guessing, and running the show didn't need it)
+  if (wrong && v != access::Verdict::Allow) g_logins.failed(from, millis());
   else if (g_server.hasHeader("Authorization") || g_server.hasArg("token")) g_logins.passed(from);
   if (badOrigin) return sendError(403, "refused: this request came from a page on another site"), false;
   if (v == access::Verdict::Allow) return true;
   if (v == access::Verdict::Locked) return sendError(423, kLockedMsg), false;
-  g_server.requestAuthentication(BASIC_AUTH, "AetherNode");
+  // (no WWW-Authenticate: the page asks for the password itself, and a browser's own pop-up for
+  // it closed itself while the page polled)
+  sendError(401, "log in with the admin password");
   return false;
 }
 
@@ -438,8 +467,9 @@ web_guard::Limits limitsFor(const web_guard::Head &h, WiFiClient &client) {
     const NodeConfig &c = *g_ctx.cfg;
     access::Who w;
     w.passwordSet = !c.adminPass.empty();
-    w.adminOk = w.passwordSet && h.authorization.size() > 6 && h.authorization.compare(0, 6, "Basic ") == 0 &&
-                String(h.authorization.c_str() + 6).equalsConstantTime(base64::encode(String("admin:") + c.adminPass.c_str()));
+    w.adminOk = w.passwordSet && ((h.authorization.size() > 6 && h.authorization.compare(0, 6, "Basic ") == 0 &&
+                                   String(h.authorization.c_str() + 6).equalsConstantTime(base64::encode(String("admin:") + c.adminPass.c_str()))) ||
+                                  sessionOk(String(h.authorization.c_str())));
     w.ownAp = g_ctx.net->apOn() && client.localIP() == WiFi.softAPIP();
     const access::Verdict v = access::decide(b.need, w);
     access::How how;
@@ -613,7 +643,7 @@ void buildStatus(JsonDocument &d) {
     if (!s.empty()) d["storage"] = s;
   }
   {
-    // How much of their room the settings and show take (0.31.0, aether/capacity.h): the page
+    // How much of their room the settings and show take (0.32.0, aether/capacity.h): the page
     // shows it, and a change that would go past it is refused before it's made
     JsonObject r = d["room"].to<JsonObject>();
     r["settings"] = capacity::settingsBytes(*g_ctx.cfg);
@@ -641,6 +671,7 @@ void buildStatus(JsonDocument &d) {
   if (ota_guard::rolledBack()) d["rolledBack"] = true;
   d["meshKeySet"] = c.hasMeshKey;
   if (c.adminPass.empty()) d["noPassword"] = true;  // the page says so until one is set
+  else if (c.lockPage) d["locked"] = true;          // the page opens on its login
   // the access point is on the default password (see access::kDefaultApPass)
   if ((c.clusterName.empty() ? c.apPass : Net::clusterApPass(c)) == access::kDefaultApPass) d["apDefault"] = true;
   const InputStats &in = g_ctx.node->stats();
@@ -1039,7 +1070,7 @@ void handlePostConfig() {
   std::string err;
   if (!applyConfigJson(reqArg("plain").c_str(), next, err)) return sendError(400, err);
   {
-    // Bigger settings are taken only while they fit (0.31.0, aether/capacity.h): in a cluster they
+    // Bigger settings are taken only while they fit (0.32.0, aether/capacity.h): in a cluster they
     // go out with the show as one version
     const size_t was = capacity::settingsBytes(*g_ctx.cfg), now = capacity::settingsBytes(next);
     const size_t also = next.clusterName.empty() ? 0 : capacity::showBytes(*g_ctx.show);
@@ -1050,16 +1081,6 @@ void handlePostConfig() {
   }
   if (!access::adminPassOk(g_ctx.cfg->adminPass, next.adminPass))
     return sendError(400, "admin password: at least 8 characters");
-  if (handsOverNode(*g_ctx.cfg, next)) {
-    // The lock on a node with no password covers these too: it used to be that anyone on the
-    // network could set the first password (and so take the firmware, the keys and the cluster),
-    // or put the node in a cluster of their own, through this one request
-    bool badOrigin = false;
-    if (verdict(Level::Risky, false, badOrigin) == access::Verdict::Locked)
-      return sendError(423, "This node has no admin password yet. Its first password, the API token, the access-point password, the "
-                            "cluster and the update feed are only taken over the node's own access point (or come with its cluster). "
-                            "Join the node's access point and set them there.");
-  }
   const bool restart = networkChanged(*g_ctx.cfg, next);
   *g_ctx.cfg = next;
   g_ctx.store->acceptLoss();  // settings saved from the page replace stored ones that couldn't be read
@@ -1127,6 +1148,31 @@ void handleScan() {
 // ones)? A page asks before it sends something large: the gate refuses a large request from
 // someone not logged in without reading it, and a refusal sent that way doesn't always reach the
 // browser's login prompt.
+// POST /api/login {password}: the admin password, once; answers the session the page sends from
+// then on (sessionToken). A wrong one counts as a guess, held off like any wrong login.
+void handleLogin() {
+  const uint32_t from = g_server.client().remoteIP();
+  if (g_logins.held(from, millis())) return sendError(429, kHeldMsg);
+  access::How how;
+  how.json = g_server.header("Content-Type").startsWith("application/json");
+  how.mark = g_server.hasHeader("X-AetherNode");
+  if (!access::originAllowed(g_server.header("Origin").c_str(), g_server.hostHeader().c_str(), false, how))
+    return sendError(403, "refused: this request came from a page on another site");
+  Params p;
+  if (p.bodyBad) return sendError(400, "the body is not valid JSON");
+  const NodeConfig &c = *g_ctx.cfg;
+  if (c.adminPass.empty()) return sendError(409, "this node has no admin password: there is nothing to log in to");
+  if (!String(p.str("password").c_str()).equalsConstantTime(c.adminPass.c_str())) {
+    g_logins.failed(from, millis());
+    return sendError(401, "wrong password");
+  }
+  g_logins.passed(from);
+  JsonDocument d;
+  d["ok"] = true;
+  d["session"] = sessionToken();
+  sendJson(200, d);
+}
+
 void handleAuth() {
   addCors();
   if (reqArg("level") == "admin" ? !allow(Level::Admin, true) : !risky(true)) return;
@@ -2041,7 +2087,7 @@ void handleUpdateDone() {
   sendOk(true);
 }
 
-// ---- nodes bringing each other up to date (0.31.0, aether/fw_share.h) --------------------------
+// ---- nodes bringing each other up to date (0.32.0, aether/fw_share.h) --------------------------
 // A node serves its own firmware, and a node on older firmware for the same board fetches it and
 // installs it as if it had been uploaded: the same board check, trial and rollback.
 
@@ -2642,6 +2688,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/wifi/scan", HTTP_GET, handleScan);
   g_server.on("/api/wifi/scan", HTTP_POST, handleScanStart);
   g_server.on("/api/auth", HTTP_GET, handleAuth);
+  g_server.on("/api/login", HTTP_POST, handleLogin);
   g_server.on("/api/auth", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/token", HTTP_GET, handleGetToken);
   g_server.on("/api/token/new", HTTP_POST, handleNewToken);

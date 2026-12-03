@@ -1,4 +1,4 @@
-// Nodes bringing each other up to date (aether/fw_share.h, 0.31.0): versions are compared by their
+// Nodes bringing each other up to date (aether/fw_share.h, 0.32.0): versions are compared by their
 // numbers, a node takes only newer firmware for its own board, the plan skips what it must (and
 // says why) and puts a cluster's leader last, a node fetches only from a private address, the
 // ticket runs out, and the other node's answer is read right.

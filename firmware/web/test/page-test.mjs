@@ -57,7 +57,7 @@ pageBlocks.forEach((b, i) => check('web/index.html script ' + (i + 1) + ' parses
 check('web/ota.js parses', parses('ota.js', ota));
 blocks(path.join(repo, 'installer', 'index.html')).forEach((b, i) => check('installer/index.html script ' + (i + 1) + ' parses', parses('installer#' + (i + 1), b)));
 // The node serves the scripts without their whole-line // comments (scripts/web_page.py's
-// drop_comment_lines, 0.31.0). That is safe while no string or template runs over a line end, so
+// drop_comment_lines, 0.32.0). That is safe while no string or template runs over a line end, so
 // a line starting with // is always a comment: no backtick, no line ending in a backslash, and the
 // scripts as served parse. The rest of this test runs them as served.
 const dropCommentLines = code => code.split('\n').filter(l => !l.trimStart().startsWith('//')).join('\n');
@@ -134,6 +134,13 @@ g.fetch = async (u, o = {}) => {
   if (node.down) throw new Error('down');
   const post = o.method === 'POST', b = o.body ? JSON.parse(o.body) : null;
   if (post) node.posts.push(u);
+  // 0.31.0: a node with a password (node.pass) answers its login, and refuses a change without it
+  if (node.pass && u === '/api/login') return b.password === node.pass ? res(200, { ok: true, session: node.session }) : res(401, { error: 'wrong password' });
+  if (node.pass && post) {
+    const a = (o.headers || {}).Authorization;
+    node.authSeen.push(u + ' ' + (a || '-'));
+    if (a !== 'Bearer ' + node.session) return res(401, { error: 'log in with the admin password' });
+  }
   if (u.startsWith('/api/show')) {
     if (!post) return res(200, JSON.parse(JSON.stringify(node.show)), { 'X-Show-Version': String(node.rev) });
     const m = /base=(\d+)/.exec(u);
@@ -759,9 +766,9 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   check('the pass time shown is bulbs x (send + gap)', +el('rushMs').textContent === +el('rushN').textContent * 23, el('rushN').textContent + ' ' + el('rushMs').textContent);
 }
 
-// 0.31.0: Bring every node up to this one's version. The node plans it; each node on the plan is
+// 0.32.0: Bring every node up to this one's version. The node plans it; each node on the plan is
 // asked to fetch the firmware from this one with its ticket, one at a time, and waited for. A node
-// from before 0.31.0 (404) is sent this node's own firmware by the page instead.
+// from before 0.32.0 (404) is sent this node's own firmware by the page instead.
 {
   const f0 = g.fetch, x0 = g.XMLHttpRequest, self = new Uint8Array(crypto.randomBytes(2000));
   const up = { pulls: [], uploads: [], fw: {}, pullError: {} };
@@ -775,7 +782,7 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
     if (u === '/api/firmware/self') return new Response(self);
     let m = /^http:\/\/(192\.0\.2\.\d)\/api\/update\/pull$/.exec(u);
     if (m) {
-      if (m[1] === '192.0.2.3') return res(404, { error: 'not found' });  // firmware from before 0.31.0
+      if (m[1] === '192.0.2.3') return res(404, { error: 'not found' });  // firmware from before 0.32.0
       up.pulls.push({ ip: m[1], body: JSON.parse(o.body) });
       if (!up.pullError[m[1]]) up.fw[m[1]] = plan.fw;
       return res(200, { ok: true, pulling: true });
@@ -801,26 +808,13 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   up.pulls = [], up.uploads = [], up.fw = {}, up.pullError = { '192.0.2.2': "couldn't reach 192.0.2.1" };
   await run('__ask.push(true);bringUp()');
   check('a node that couldn\'t fetch stops it, saying why, and the rest are left', /^Stopped: b couldn't fetch it: couldn't reach 192\.0\.2\.1/.test(msg()) && up.uploads.length === 0, msg());
-  // a node with no admin password: this one can't give out its firmware, and a member can't take it
-  // over the network. The page says what to do instead of asking first
-  const auth0 = g.fetch;
-  let locked = 'self';
-  g.fetch = async (u, o = {}) => (u === '/api/auth' && locked === 'self') ? res(423, { error: 'Locked' })
-    : (/192\.0\.2\.2\/api\/update\/pull$/.test(u) && locked === 'member') ? res(423, { error: 'Locked' })
-    : (u === 'http://192.0.2.3/api/auth' && locked === 'old') ? res(423, { error: 'Locked' }) : auth0(u, o);
+  // a node from before 0.31.0 with no admin password takes firmware only over its own Wi-Fi (423)
+  const f1 = g.fetch;
+  g.fetch = async (u, o = {}) => u === 'http://192.0.2.3/api/auth' ? res(423, { error: 'Locked' }) : f1(u, o);
   up.pulls = [], up.uploads = [], up.fw = {}, up.pullError = {};
-  g.__ask.length = 0;
-  clearNotes();
-  await run('bringUp()');
-  check('this node with no admin password says how to set one, and asks nothing', /^This node has no admin password, so it can't give its firmware/.test(msg()) && up.pulls.length === 0 && !/ASK/.test(notes()), msg());
-  locked = 'member';
   await run('__ask.push(true);bringUp()');
-  check('a member with no admin password stops it there, saying what to do', /^Stopped: b has no admin password, so it takes new firmware only over its own Wi-Fi/.test(msg()) && up.uploads.length === 0, msg());
-  // and one from before 0.31.0 (as 0.28.0 members are), which the page sends the firmware to
-  locked = 'old', up.pulls = [], up.uploads = [], up.fw = {};
-  await run('__ask.push(true);bringUp()');
-  check('an older member with no admin password stops it the same way, nothing sent', /^Stopped: c has no admin password/.test(msg()) && up.uploads.length === 0 && up.pulls.length === 1, msg());
-  g.fetch = auth0;
+  check('an older node with no admin password stops it, saying to set one here', /^Stopped: c \(from before 0\.31\.0\) has no admin password/.test(msg()) && up.uploads.length === 0, msg());
+  g.fetch = f1;
   // nothing to do
   const steps = plan.steps;
   plan.steps = [];
@@ -829,6 +823,34 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   plan.steps = steps;
   g.fetch = f0;
   g.XMLHttpRequest = x0;
+}
+
+// 0.31.0: the page asks for the admin password itself, once, and sends the session it gets back
+{
+  node.pass = 'letmein1', node.session = 'S1', node.authSeen = [];
+  run('var __ab=askBox,__pw="letmein1";askBox=async(t,x,o)=>o.input?__pw:true;keepSess("")');
+  node.posts.length = 0;
+  await run('api("/api/master",{value:0.5}).catch(()=>{})');
+  await wait(20);
+  check('a change refused for the login asks for it, logs in and is sent again', node.posts.join(' ') === '/api/master /api/login /api/master' && run('sess') === 'S1', node.authSeen.join(' | '));
+  node.posts.length = 0;
+  await run('api("/api/master",{value:0.4})');
+  check('and the next one carries it without asking', node.posts.join(' ') === '/api/master', node.posts.join(' '));
+  node.posts.length = 0;
+  run('__pw=null');
+  node.session = 'S2';  // the password changed somewhere else
+  await run('api("/api/master",{value:0.3},true).catch(()=>{})');
+  check('an old login is dropped, and with no password typed nothing more is sent', node.posts.join(' ') === '/api/master' && run('sess') === '', node.posts.join(' '));
+  node.posts.length = 0;
+  await run('fetch("/api/status")');
+  check("the page's own reading never asks for it", !node.posts.length);
+  await paint({ ...clone(leader), locked: true });
+  check('a locked node opens on its login', g.document.getElementById('lockBox').style.display === 'flex');
+  run('keepSess("S2")');
+  check('and not once logged in', g.document.getElementById('lockBox').style.display === 'none');
+  run('askBox=__ab;keepSess("")');
+  node.pass = '';
+  await paint(clone(leader));
 }
 
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');

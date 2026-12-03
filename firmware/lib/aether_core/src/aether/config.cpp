@@ -155,6 +155,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["name"] = c.name;
   d["wifiSsid"] = c.wifiSsid;
   d["forceAp"] = c.forceAp;
+  d["lockPage"] = c.lockPage;
   d["apFallbackS"] = c.apFallbackS;
   d["staticIp"] = c.staticIp;
   d["staticMask"] = c.staticMask;
@@ -380,6 +381,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   const std::string oldSsid = n.wifiSsid;
   if (!readField<const char *>(o, "wifiSsid", n.wifiSsid, err)) return false;
   if (!readField<bool>(o, "forceAp", n.forceAp, err)) return false;
+  if (!readField<bool>(o, "lockPage", n.lockPage, err)) return false;
   if (!readUint(o, "apFallbackS", n.apFallbackS, 5, 600, err)) return false;
   if (!readField<const char *>(o, "staticIp", n.staticIp, err) || !readField<const char *>(o, "staticMask", n.staticMask, err) ||
       !readField<const char *>(o, "staticGateway", n.staticGateway, err) || !readField<const char *>(o, "staticDns", n.staticDns, err))
@@ -761,6 +763,7 @@ void resetNetwork(NodeConfig &cfg) {
   cfg.wifiPass = d.wifiPass;
   cfg.apPass = d.apPass;
   cfg.adminPass = d.adminPass;
+  cfg.lockPage = d.lockPage;  // (a lock with no password to open it)
   cfg.forceAp = d.forceAp;
   cfg.apFallbackS = d.apFallbackS;
   cfg.staticIp.clear(), cfg.staticMask.clear(), cfg.staticGateway.clear(), cfg.staticDns.clear();  // (a wrong one is how a node gets lost)

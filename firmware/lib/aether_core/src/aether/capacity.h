@@ -1,4 +1,4 @@
-// How big the settings and the show may grow, and what each light, look and cue adds (0.31.0).
+// How big the settings and the show may grow, and what each light, look and cue adds (0.32.0).
 // Pure C++.
 //
 // Everything a node keeps is its settings (/config.json) and its show (/show.json), and each is

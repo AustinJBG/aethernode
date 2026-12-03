@@ -5,7 +5,7 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.31.0 Alpha. A standalone wireless node with a control page (a console-style
+**Status:** 0.32.0 Alpha. A standalone wireless node with a control page (a console-style
 programmer, scenes, cuelists, schedule, Show mode, a list of the other nodes and one-click updates
 for all of them, fetched by the page from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
@@ -31,7 +31,7 @@ No PlatformIO needed to put AetherNode on a board:
   on every member** on the leader does them all). Or upload
   `aethernode-<version>-<board>-ota.bin` on its **Setup > System > Firmware** page, or
   `curl -u admin:<admin-password> -F firmware=@aethernode-<version>-esp32dev-ota.bin http://<node-ip>/api/update`
-  (the node needs an admin password for this; with none it only takes firmware over its own access point).
+  (with the admin password once one is set).
 
 To update every node of a cluster from a Windows PC in one go, members first and the leader last:
 `scripts\flash-cluster.ps1 <node-ip> <node-ip> ...` (it asks for the admin password, checks each

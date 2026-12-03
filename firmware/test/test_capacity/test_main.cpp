@@ -1,4 +1,4 @@
-// The limits on how big the settings and the show may grow (aether/capacity.h, 0.31.0): the sizes
+// The limits on how big the settings and the show may grow (aether/capacity.h, 0.32.0): the sizes
 // worked out for them are never under the real JSON, the largest settings and show that can be
 // made (the most lights, looks, cues and events, every name at its longest) fit the flash, a
 // cluster version and the request limits, and anything past them is refused before it's changed,

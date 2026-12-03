@@ -16,7 +16,7 @@ EXTRA_SCRIPTS = ["ota.js"]
 
 
 def drop_comment_lines(js):
-    """The script without its whole-line // comments (0.31.0: about 13 KB of the page, 5 KB gzipped).
+    """The script without its whole-line // comments (0.32.0: about 13 KB of the page, 5 KB gzipped).
     Only lines that are nothing but a comment go: the page has no template literals and no string
     that runs over a line end, and web/test/page-test.mjs checks that what is left parses."""
     return b"\n".join(l for l in js.split(b"\n") if not l.lstrip().startswith(b"//"))

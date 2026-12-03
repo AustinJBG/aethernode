@@ -163,7 +163,7 @@ body.lost main{opacity:.4;filter:grayscale(.6);pointer-events:none}
 dialog{border:1px solid var(--line2);border-radius:16px;background:var(--p1);color:var(--ink);width:min(780px,94vw);max-height:86vh;padding:0;box-shadow:var(--shadow)}
 dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}dialog[open]{animation:pop .16s ease-out}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.98)}}
 dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
-dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6px;font-size:17px;color:var(--ink)}.ask p{margin:0 0 16px;color:var(--mute);line-height:1.45}
+#lockBox{position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);text-align:center;padding:24px}#lockBox h2{margin:0;font-size:20px}#lockBox p{margin:0;color:var(--mute);max-width:360px}dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6px;font-size:17px;color:var(--ink)}.ask p{margin:0 0 16px;color:var(--mute);line-height:1.45}
 .ask input{width:100%;margin:0 0 18px;font-size:15px}.ask .row{justify-content:flex-end;gap:8px}
 /* ---- changelog ---- */
 .rel{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:12px 0;background:var(--p2)}.rel.first{border-color:var(--acc3)}
@@ -314,9 +314,10 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <div class="acts"><button class="btn pri" onclick="saveNet()">Save and restart</button><button class="btn" id="clWifiBtn" style="display:none" onclick="clusterWifi()" title="Move every member of the cluster to this Wi-Fi network">Use on every member</button></div><div class="box" id="wifiTrial" style="display:none"></div><div class="box" id="wifiJoin" role="status" style="display:none"></div><p class="tips">On the node's own access point, choosing a Wi-Fi network joins it without a restart: once joined, the access point closes, your phone goes back to its own Wi-Fi and this page opens the node there (at its name.local, or its address where that doesn't work). Otherwise saving network settings restarts the node. In a cluster every member must be on the same Wi-Fi: <b>Use on every member</b> moves them all to the network chosen here, and any that can't join it within 90 s goes back to its old network by itself. A fixed address is for a network with no DHCP: it applies to the cable on a wired node and to the Wi-Fi otherwise. If the node can't be reached on it afterwards, hold BOOT for 10 s to clear the network settings, or on a wired node switch it off and on: its own access point then stays up for 3 minutes.</p></div>
 <div class="pn" data-sec="security"><div class="ph"><h2>Security</h2></div>
 <label class="f">Admin password <span id="adminSet" class="faint"></span></label><input id="adminPass" type="password" minlength="8" placeholder="leave blank to keep (8 characters or more)">
-<div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button></div>
+<div class="acts"><button class="btn pri" onclick="saveAdmin()">Save</button><button class="btn" onclick="clearAdmin()">Remove password</button><button class="btn" id="outBtn" onclick="logout()">Log out</button></div>
+<label class="ck" style="margin-top:12px"><input type="checkbox" id="lockPage" onchange="setLock(this)"> Lock the page: running the show needs the login too</label>
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
-<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed once an admin password is set; it runs the show (scenes, cues, lights) and can't change settings or firmware. Mesh key: <span id="keySet"></span>, never shown here. In a cluster the admin password and token are the same on every member. With no admin password, firmware, backups, resets, the cluster and this token can only be changed over the node's own access point.</p><p class="tips num" id="apShow"></p></div>
+<p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed only while the page is locked; it runs the show (scenes, cues, lights) and can't change settings or firmware. Mesh key: <span id="keySet"></span>, never shown here.</p><p class="tips">With an admin password, anyone who reaches the node can run the show, and settings, firmware, backups and the cluster ask for the password once per browser (<b>Log out</b> forgets it). <b>Lock the page</b> asks for it before anything at all. With no password, anyone on the node's network can change everything. In a cluster the password, the lock and the token are the same on every member.</p><p class="tips num" id="apShow"></p></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
 <input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="acts"><button class="btn" onclick="bringUp()" title="Every node on the Nodes list with older firmware for this board fetches this node's own firmware from it, one at a time. No file needed.">Bring every node up to this one's version</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
 <p class="tips">Upload a firmware.bin built for this board. The node restarts into it on trial: it keeps it once it has run a minute on the network. If it doesn't get there three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
@@ -330,7 +331,7 @@ dialog.ask{width:min(440px,92vw)}.ask .in{padding:20px 22px}.ask h2{margin:0 0 6
 <p class="tips">Factory reset erases everything on the node: network, lights, scenes, cues and the mesh key. Bulbs paired to that key would have to be reset and paired again. Download a backup first.</p>
 <p class="tips">AetherNode is MIT licensed and includes third-party software: the notices are in <b>THIRD_PARTY.md</b> at github.com/AustinJBG/aethernode and beside every release.</p></div>
 </div></div>
-</main><div id="msg" role="status" aria-live="polite" title="Tap to dismiss" onclick="this.style.display='none'"></div>
+</main><div id="lockBox"><h2>This node is locked</h2><p>Log in with the admin password to use it.</p><button class="btn pri" onclick="login()">Log in</button></div><div id="msg" role="status" aria-live="polite" title="Tap to dismiss" onclick="this.style.display='none'"></div>
 <dialog id="ask" class="ask"><form method="dialog" class="in"><h2 id="askT"></h2><p id="askX"></p><input id="askN" type="number" min="1" max="999" style="width:100px;margin-bottom:8px" aria-label="Number"><input id="askI" type="text" autocomplete="off">
 <div class="row"><button type="button" class="btn" onclick="$('ask').close()">Cancel</button><button value="ok" id="askOk" class="btn pri">OK</button></div></form></dialog>
 <dialog id="log"><div class="in"><div class="row"><h2 style="margin:0;font-size:18px" class="grow">What's new</h2><button class="btn sm" id="clAll">Expand all</button><button class="btn sm" onclick="$('log').close()">Close</button></div>
@@ -345,6 +346,26 @@ let sel=new Set(JSON.parse(localStorage.sel||'[]'));
 // bad: something that didn't happen. It reads as an error, is announced at once and stays longer.
 function note(t,bad){const m=$('msg');m.setAttribute('role',bad?'alert':'status');m.className=bad?'bad':'';m.textContent=t;m.style.display='block';clearTimeout(note.t);note.t=setTimeout(()=>m.style.display='none',bad?9000:3500)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+// ---- the admin login (0.31.0): asked for in the page, once per browser, instead of the browser's
+// own pop-up (which came up with every light touched, and closed itself while the page polled).
+// The node answers a session that is sent with every request to it from then on.
+let sess='';try{sess=localStorage.sess||''}catch(e){}
+function keepSess(v){sess=v||'';try{v?localStorage.sess=v:localStorage.removeItem('sess')}catch(e){}if(st)paintLock()}
+let logging=null;
+function login(why){return logging||(logging=(async()=>{try{for(;;){
+ const pw=await askText(why||'Log in','',{text:'The admin password for this node (Setup > Security).',password:true,max:64,ok:'Log in'});if(pw==null)return false;
+ const r=await rawFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-AetherNode':'1'},body:JSON.stringify({password:pw})}).catch(()=>null),j=r?await r.json().catch(()=>({})):{};
+ if(r&&r.ok&&j.session){keepSess(j.session);note('Logged in');return true}
+ why=!r?'No answer from the node: try again':j.error?j.error[0].toUpperCase()+j.error.slice(1):'Error '+r.status;if(r&&r.status==429)return note(why,true),false}}finally{logging=null}})())}
+function logout(){keepSess('');note('Logged out on this browser')}
+const rawFetch=window.fetch.bind(window);
+// Requests to this node carry the login; one refused for want of it (a change, not the page's own
+// reading) asks for the password and is sent again
+window.fetch=async(u,o={})=>{const mine=typeof u=='string'&&u[0]=='/'&&!u.startsWith('/api/login');
+ const go=()=>rawFetch(u,mine&&sess?{...o,headers:{...(o.headers||{}),Authorization:'Bearer '+sess}}:o);let r=await go();
+ if(mine&&r.status==401){if(sess)keepSess('');if(((o.method||'GET')!='GET'||/^\/api\/(token|auth)/.test(u))&&await login())r=await go()}return r};
+function paintLock(){$('lockBox').style.display=st.locked&&!sess?'flex':'none';const b=$('outBtn');if(b)b.style.display=sess?'':'none'}
+async function setLock(c){try{await api('/api/config',{lockPage:c.checked});note(c.checked?'Locked: the page asks for the admin password before anything':'Unlocked: anyone who reaches the node can run the show')}catch(e){c.checked=!c.checked}}
 // A large request is only read by the node from a browser that is logged in, so the login is checked (and asked for) first
 async function loginFor(u){const r=await fetch('/api/auth'+(u.startsWith('/api/restore')?'':'?level=admin'),{cache:'no-store'}).catch(()=>null);if(!r||r.ok||r.status==404)return;
  const j=await r.json().catch(()=>({})),e=new Error(j.error||'Log in as admin first');e.status=r.status;throw e}
@@ -597,7 +618,7 @@ function flags(){const f=[],n=st.lights.filter(l=>l.parked).length;
  if(st.master<1)f.push('<span class="chip acc">GM '+Math.round(st.master*100)+'%</span>');if(n)f.push('<span class="chip warn">'+n+' parked</span>');
  if(st.pairing.on)f.push('<span class="chip acc dot">Pairing</span>');
  if(st.bluetoothOff)f.push('<span class="chip bad" title="Bluetooth did not start this time, so no light gets anything from this node. Restart it.">Bluetooth off</span>');
- if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network can change this node'+(st.apDefault?', and anyone who joins its access point with the default password can update or reset it':'')+'. Until one is set, firmware, backups, resets, the cluster and the token only work over the node\'s own access point, and so does setting the password itself: join the node\'s access point, then Setup, Security.">No admin password</span>');
+ if(st.noPassword)f.push('<span class="chip warn" title="Anyone on this network'+(st.apDefault?', or on its access point (default password)':'')+' can change this node\'s settings and firmware. Set one in Setup, Security: from then on the show still runs without it, and changes ask for it once.">No admin password</span>');
  const c=st.cluster;if(c&&c.up){if(c.role=='leader')f.push('<span class="chip ok" title="This node runs the show for cluster '+esc(c.name)+'">Leader</span>');
   else if(c.role=='member')f.push('<span class="chip acc" title="Control here goes to the leader over the cluster link">Show on '+esc(c.leaderName||'leader')+'</span>');
   else if(c.role=='starting')f.push('<span class="chip warn">Joining cluster</span>');
@@ -852,7 +873,7 @@ async function loadCfg(){const r=await fetch('/api/config',{cache:'no-store'});i
  $('multicast').checked=cfg.multicast;$('osc').checked=cfg.osc;$('oscPort').value=cfg.oscPort;$('tz').value=cfg.tz||'UTC0';$('ntp').value=cfg.ntp||'pool.ntp.org';$('tz').oninput();$('name').value=cfg.name;$('mdns').textContent=cfg.name+'.local';$('forceAp').checked=cfg.forceAp;
 [['stIp','staticIp'],['stMask','staticMask'],['stGw','staticGateway'],['stDns','staticDns']].forEach(p=>{if(document.activeElement!==$(p[0]))$(p[0]).value=cfg[p[1]]||''});
  $('localPriority').value=cfg.localPriority;$('sendMs').value=cfg.sendMs;sendMsShow();if(document.activeElement!==$('bulbBusyMs'))$('bulbBusyMs').value=cfg.bulbBusyMs??20;if(document.activeElement!==$('bulbGapMs'))$('bulbGapMs').value=cfg.bulbGapMs??3;rushShow();Q('.nm').forEach(e=>e.textContent=cfg.name);
- $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
+ $('passSet').textContent=cfg.wifiPassSet?'(set)':'';$('adminSet').textContent=cfg.adminPassSet?'(set)':'(none)';$('lockPage').checked=!!cfg.lockPage;$('lockPage').disabled=!cfg.adminPassSet;$('keySet').textContent=cfg.meshKeySet?'set':'NOT SET';
  const s=$('ssid');if(!s.options.length){s.innerHTML='<option value="">(none: access point only)</option>';if(cfg.wifiSsid)s.add(new Option(cfg.wifiSsid,cfg.wifiSsid,true,true))}}
 function rushShow(){const b=+$('bulbBusyMs').value||(cfg?cfg.sendMs:50),g=+$('bulbGapMs').value||3,n=cfg?Math.max(1,cfg.fixtures.filter(f=>!f.aputure&&!f.type).length):8;$('rushN').textContent=n;$('rushMs').textContent=n*(b+g)}
 function saveBulbRush(){const b=+$('bulbBusyMs').value,g=+$('bulbGapMs').value;if(b&&(b<10||b>100))return note('Send time: 0, or 10-100 ms');if(!(g>=1&&g<=20))return note('Gap: 1-20 ms');saveCfg({bulbBusyMs:b,bulbGapMs:g})}
@@ -882,7 +903,7 @@ function saveInput(){saveCfg({universe:+$('universe').value,startAddress:+$('sta
 async function clusterWifi(){const c=st.cluster,ssid=$('ssid').value,pass=$('wifiPass').value;if(!c)return;if(!ssid)return note('Choose a Wi-Fi network');
  const ms=(c.members||[]).filter(m=>m.id!=c.self&&m.ip);  // addresses from the cluster link, not from the node list (which anyone can add to)
  if(!await ask('Move all '+(ms.length+1)+' members of '+c.name+' to '+ssid+'?','Each node restarts onto '+ssid+(pass?'':' (no password: an open network)')+'. One that can\'t join it within 90 s goes back to its current network by itself, so a wrong password can\'t strand it. This node goes last; reconnect to it on the new network afterwards.',{ok:'Move all'}))return;
- const body=JSON.stringify({ssid,pass});let auth=null,moved=[],failed=[];
+ const body=JSON.stringify({ssid,pass});let auth=sess?'Bearer '+sess:null,moved=[],failed=[];
  for(let i=0;i<ms.length;i++){const n=ms[i];let r,j={};
   try{r=await fetch('http://'+n.ip+'/api/wifi/try',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},auth?{Authorization:auth}:{}),body});j=await r.json().catch(()=>({}))}catch(e){failed.push(n.name+" (didn't answer)");continue}
   if(r.status==401||r.status==403){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this change only.',password:true,max:64});if(pw==null){failed.push(n.name+' (skipped)');continue}auth='Basic '+btoa('admin:'+pw);i--;continue}
@@ -896,9 +917,11 @@ async function saveNet(){if(cfg&&cfg.wifiSsid&&!$('ssid').value&&!await ask('Rem
  // On its own access point, only the Wi-Fi changed: joined with the access point still up, no restart, and this page follows the node to it
  if(joinable(b))return api('/api/wifi/join',{ssid:b.wifiSsid,pass:$('wifiPass').value}).then(()=>{jn={ssid:b.wifiSsid};renderSetup()}).catch(()=>{});
  api('/api/config',b).then(j=>note(j.restart?'Saved. Restarting: reconnect to '+b.name+'.local':'Saved'))}
-function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');if($('adminPass').value.length<8)return note('The admin password needs at least 8 characters');api('/api/config',{adminPass:$('adminPass').value}).then(()=>{$('adminPass').value='';note('Password set: log in as "admin"');loadCfg()})}
-async function clearAdmin(){if(!await ask('Remove the admin password?','Anyone who can reach this node on the network can then control it without logging in. In a cluster the password is removed from every node.',{ok:'Remove password',danger:true}))return;
- api('/api/config',{clearAdminPass:true}).then(()=>{note('Password removed');loadCfg()})}
+function saveAdmin(){if(!$('adminPass').value)return note('Type a password first');if($('adminPass').value.length<8)return note('The admin password needs at least 8 characters');const pw=$('adminPass').value;api('/api/config',{adminPass:pw}).then(async()=>{$('adminPass').value='';
+ const r=await rawFetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json','X-AetherNode':'1'},body:JSON.stringify({password:pw})}).catch(()=>null),j=r?await r.json().catch(()=>({})):{};
+ if(j.session)keepSess(j.session);note('Password set. This browser is logged in with it');loadCfg()})}
+async function clearAdmin(){if(!await ask('Remove the admin password?','Anyone who can reach this node on the network can then change its settings and firmware without logging in, and the page lock goes with it. In a cluster the password is removed from every node.',{ok:'Remove password',danger:true}))return;
+ api('/api/config',{clearAdminPass:true}).then(()=>{keepSess('');note('Password removed');loadCfg()})}
 async function showToken(){const r=await fetch('/api/token'),j=await r.json().catch(()=>({}));if(!r.ok)return note(j.error||'Log in as admin to see it');
  $('token').value=j.token;$('apShow').textContent=j.apPass?'Access-point password: '+j.apPass:''}
 async function newToken(){if(await ask('Make a new API token?','Companion buttons using the old one stop working.',{ok:'Make new token',danger:true}))api('/api/token/new').then(j=>$('token').value=j.token)}
@@ -907,7 +930,7 @@ async function uploadFw(){const f=$('fwFile').files[0];if(!f)return note('Choose
  const x=new XMLHttpRequest(),fd=new FormData(),bar=$('fwBar');fd.append('firmware',f,f.name);bar.style.display='block';
  x.upload.onprogress=e=>{lostHold=Date.now()+20000;bar.firstChild.style.width=(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}if(x.status==200){note('Updated. Restarting...');reloadWhenBack('Firmware installed. The node is restarting: this page reloads when it is back.')}else{note(j.error||'Update failed');bar.style.display='none'}};
- x.onerror=()=>note('Upload failed');x.open('POST','/api/update');x.send(fd)}
+ x.onerror=()=>note('Upload failed');x.open('POST','/api/update');if(sess)x.setRequestHeader('Authorization','Bearer '+sess);x.send(fd)}
 // ---- Nodes ----
 function nodeSig(n){if(n.mode=='ethernet')return '<span class="chip ok">wired</span>';if(n.mode!='wifi')return '<span class="faint small">'+esc(n.mode)+'</span>';
  const r=n.rssi;return '<span class="chip '+(r>=-60?'ok':r>=-72?'warn':'bad')+'">'+r+' dBm</span>'}
@@ -961,7 +984,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function fwAllMsg(t,bad){const b=$('fwAll');b.style.display='block';b.textContent=t;b.style.borderColor=bad?'var(--bad)':''}
 async function sendFw(base,f,onp){
  // The login is checked first: a node cuts off an upload it will refuse (nodes before 0.19.12 answer 404 here and are sent it as before)
- const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&(a.status==401||a.status==423))return{status:a.status,j:await a.json().catch(()=>({}))};
+ const a=await fetch(base+'/api/auth',{headers:fwAuth?{Authorization:fwAuth}:{}}).catch(()=>null);if(a&&(a.status==401||a.status==423))return{status:a.status,j:await a.json().catch(()=>({}))};if(!base&&!fwAuth&&sess)fwAuth='Bearer '+sess;
  // To another node the upload carries a header of its own: a form on some other page can send a file with your stored login, but not a header (a node before 0.19.23 refuses the header, so that one is sent again without it)
  const up=mark=>new Promise((res,rej)=>{const x=new XMLHttpRequest(),fd=new FormData();fd.append('firmware',f,f.name);let sent=false;
  x.upload.onprogress=e=>{sent=true;if(!base)lostHold=Date.now()+20000;onp(e.loaded/e.total)};x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res({status:x.status,j})};x.onerror=()=>rej(Object.assign(new Error('no answer'),{sent}));
@@ -974,7 +997,7 @@ async function waitHealthy(base,name){await sleep(8000);const until=Date.now()+2
    if(s.rolledBack)return 'went back to its old firmware';if(s.uptimeS<240){back=true;if(!s.updateTrial)return ''}}catch(e){}
   fwAllMsg(name+': '+(back?'restarted, checking it runs properly...':'restarting...'));await sleep(3000)}
  return "didn't come back within 4 minutes"}
-async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');
+async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choose a firmware .bin first');fwAuth=sess?'Bearer '+sess:null;
  let d;try{d=await (await fetch('/api/nodes',{cache:'no-store'})).json()}catch(e){return note("Couldn't list the nodes")}
  const me=d.self,same=d.nodes.filter(n=>n.board==me.board),skip=d.nodes.filter(n=>n.board!=me.board),total=same.length+1;
  if(!await ask('Update all '+total+' node'+(total==1?'':'s')+'?','One at a time, each installs '+f.name+', restarts and must pass its health check (a minute, on the network) before the next one starts (about 1.5 minutes a node). This node goes last. Lights hold their look while their node restarts.'+
@@ -988,10 +1011,10 @@ async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choos
  let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
  if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
  fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');reloadWhenBack('Firmware installed. The node is restarting: this page reloads when it is back.')}
-// ---- Bring every node up to this node's version: each fetches it from here, one at a time (0.31.0) ----
+// ---- Bring every node up to this node's version: each fetches it from here, one at a time (0.32.0) ----
 // The node works out who and in what order (GET /api/firmware/plan) and gives a ticket that lets the
 // others fetch its firmware; each node is asked to fetch it (POST /api/update/pull) and must pass its
-// health check before the next. A node from before 0.31.0 can't fetch: this page sends it the firmware.
+// health check before the next. A node from before 0.32.0 can't fetch: this page sends it the firmware.
 async function askPw(n){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});if(pw==null)return false;fwAuth='Basic '+btoa('admin:'+pw);return true}
 async function waitUp(base,name,fw){await sleep(4000);const until=Date.now()+300000;let back=false;
  while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();
@@ -1002,7 +1025,8 @@ async function waitUp(base,name,fw){await sleep(4000);const until=Date.now()+300
 async function bringUp(){let p;try{const r=await fetch('/api/firmware/plan',{cache:'no-store'});if(!r.ok)throw 0;p=await r.json()}catch(e){return note("Couldn't list the nodes")}
  const left=p.skipped.length?' Left as they are: '+p.skipped.map(s=>s.name+' ('+s.why+')').join(', ')+'.':'';
  if(!p.steps.length)return fwAllMsg('No node needs '+p.fw+'.'+left);
- {const a=await fetch('/api/auth').catch(()=>null);if(!a||!a.ok){if(a&&a.status==423)return fwAllMsg("This node has no admin password, so it can't give its firmware to the others over the network. Join this node's own Wi-Fi (its access point), set a password on Setup > Security (in a cluster every member takes it too), then come back to this page on your network and try again.",true);const j=a?await a.json().catch(()=>({})):{};return note(j.error||'Log in as admin to update the nodes')}}
+ {const a=await fetch('/api/auth').catch(()=>null);if(!a||!a.ok){const j=a?await a.json().catch(()=>({})):{};return note(j.error||'Log in as admin to update the nodes')}}
+ fwAuth=sess?'Bearer '+sess:null;
  if(!await ask('Bring '+p.steps.length+' node'+(p.steps.length==1?'':'s')+' up to '+p.fw+'?','One at a time: '+p.steps.map(n=>n.name+' ('+n.fw+')').join(', ')+'. Each fetches this node\'s firmware, installs it, restarts and must pass its health check before the next one starts (about 2 minutes a node). While a node fetches it, that node and this one hold their lights for up to half a minute.'+left,{ok:'Bring them up'}))return;
  let t;try{t=await api('/api/firmware/ticket')}catch(e){return}
  let file=null;
@@ -1015,7 +1039,7 @@ async function bringUp(){let p;try{const r=await fetch('/api/firmware/plan',{cac
    try{r=await sendFw(base,file,x=>fwAllMsg('Sending to '+n.name+step+': '+Math.round(x*100)+'%'))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
    if(r.status==401||r.status==403){if(!await askPw(n))return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);i--;continue}
    j=r.j}
-  if(r.status==423)return fwAllMsg('Stopped: '+n.name+" has no admin password, so it takes new firmware only over its own Wi-Fi. Set one on its Setup > Security, joined to its access point (a cluster member takes its leader's), then try again. It and the rest are unchanged.",true);
+  if(r.status==423)return fwAllMsg('Stopped: '+n.name+' (from before 0.31.0) has no admin password, so it takes firmware only over its own Wi-Fi. Set a password on this node (Setup > Security): its cluster\'s members take it. It and the rest are unchanged.',true);
   if(r.status!=200)return fwAllMsg('Stopped: '+n.name+': '+(j.error||'error '+r.status)+'. It and the rest are unchanged.',true);
   const bad=await waitUp(base,n.name+step,p.fw);if(bad)return fwAllMsg('Stopped: '+n.name+' '+bad+'. The rest are unchanged.',true)}
  fwAllMsg('Done: '+p.steps.map(n=>n.name).join(', ')+(p.steps.length==1?' is':' are')+' on '+p.fw+'.'+left)}
@@ -1169,7 +1193,7 @@ async function loadEvents(){try{const j=await (await fetch('/api/events',{cache:
 // (a phone's sign-in window closes, or stops, when the node leaves; it can't follow the node)
 function apTip(){const on=st.mode=='access-point'&&location.hostname=='192.168.4.1',t=$('apTip'),k=on?st.name:'';if(t.dataset.k===k)return;t.dataset.k=k;t.style.display=on?'':'none';
  if(on)t.innerHTML='On <b>'+esc(st.name)+'</b>&#39;s own Wi-Fi. Once it joins your network (Setup, Network), open <b>http://'+esc(st.name)+'.local</b> in your browser: a phone&#39;s sign-in window closes when the node leaves this Wi-Fi.'}
-async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;apTip();if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);if(st.wifiJoin)joinSeen(st.wifiJoin);
+async function paint(s){lastFrame=Date.now();setLost(false);if(painting)return;painting=true;try{st=s;apTip();paintLock();if(st.eventCount!==evtSeen){evtSeen=st.eventCount;loadEvents()}if(passed.size)checkPassed(st.cluster);if(st.wifiJoin)joinSeen(st.wifiJoin);
  // the node runs other firmware than the one this page came from: the page is reloaded (its script is the old one)
  if(fw0==null)fw0=st.firmware;else if(st.firmware!=fw0&&!restartText){location.reload();return}
  $('title').textContent=st.name;document.title=st.name+' · AetherNode';$('ver').textContent='v'+st.firmware;

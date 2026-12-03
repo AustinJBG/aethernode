@@ -35,6 +35,19 @@ const ALLOW = {
       return faults;
     },
   },
+  'POST /api/login': {
+    reason: 'The login itself (0.31.0): it takes the admin password and answers the session. Gated ' +
+      'by what a login needs instead: held off after wrong passwords (g_logins), refused from another ' +
+      "site's page (originAllowed), the password compared in constant time and a wrong one counted.",
+    check(src, fn) {
+      const f = fn('handleLogin'), faults = [];
+      if (!f || !/if\s*\(\s*g_logins\.held\(/.test(f)) faults.push('handleLogin no longer checks g_logins.held first');
+      if (!f || !/access::originAllowed\(/.test(f)) faults.push("handleLogin no longer refuses other sites' pages (originAllowed)");
+      if (!f || !/equalsConstantTime\(/.test(f)) faults.push('handleLogin no longer compares the password in constant time');
+      if (!f || !/g_logins\.failed\(/.test(f)) faults.push('handleLogin no longer counts a wrong password');
+      return faults;
+    },
+  },
 };
 
 // ---- a small C++ reader: comments blanked (newlines kept), strings and chars left as they are ----

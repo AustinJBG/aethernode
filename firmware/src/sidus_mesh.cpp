@@ -788,7 +788,7 @@ bool configure(uint16_t addr, const uint8_t devKey[16]) {
   if (!request(addr, devKey, getComp, 3, compStatus, 1, "Composition Data Get")) return false;
   if (g_msg.len < 2) return say("Composition Data: no data\n"), false;
   // keep the composition (page 0: CID, PID, VID, CRPL, features, then the elements)
-  // (on the heap for the pairing only: it was 384 bytes held for good, 0.31.0)
+  // (on the heap for the pairing only: it was 384 bytes held for good, 0.32.0)
   std::unique_ptr<uint8_t[]> compBuf(new (std::nothrow) uint8_t[sizeof(g_msg.d)]);
   if (!compBuf) return say("Composition Data: no memory to keep it\n"), false;
   uint8_t *const comp = compBuf.get();

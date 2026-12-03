@@ -85,7 +85,7 @@ class ByLight {
   T spill_{};
 };
 
-// One yes/no per light ID (0-255) in 32 bytes, where a bool[256] took 256 (0.31.0: five of those
+// One yes/no per light ID (0-255) in 32 bytes, where a bool[256] took 256 (0.32.0: five of those
 // tables were 1.1 KB of the node's memory). Reads and writes like the array it replaces:
 //   bits[id] = true;  if (bits[id]) ...;  bits.clear();
 class LightBits {

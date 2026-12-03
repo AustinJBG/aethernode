@@ -20,32 +20,45 @@ static Who who(bool passwordSet, bool adminOk, bool tokenOk, bool ownAp) {
   return w;
 }
 
-// A new node has no password. Running the show and setting it up work from anywhere; what takes
-// the node over (firmware, backup, reset, cluster, token) only over its own access point.
+// A new node has no password: everything works, from any network, so its first password can be
+// set from wherever its owner is (0.31.0; before, firmware, backups, the cluster and the first
+// password were taken only over its own access point). The page says so until one is set.
 static void test_no_password() {
   const Who lan = who(false, false, false, false), ap = who(false, false, false, true);
-  TEST_ASSERT_TRUE(decide(Level::Control, lan) == Verdict::Allow);
-  TEST_ASSERT_TRUE(decide(Level::Admin, lan) == Verdict::Allow);  // (or no password could ever be set)
-  TEST_ASSERT_TRUE(decide(Level::Risky, lan) == Verdict::Locked);
-  TEST_ASSERT_TRUE(decide(Level::Risky, ap) == Verdict::Allow);
-  // the API token doesn't open it either
-  TEST_ASSERT_TRUE(decide(Level::Risky, who(false, false, true, false)) == Verdict::Locked);
+  for (Level l : {Level::Control, Level::Admin, Level::Risky}) {
+    TEST_ASSERT_TRUE(decide(l, lan) == Verdict::Allow);
+    TEST_ASSERT_TRUE(decide(l, ap) == Verdict::Allow);
+  }
+  Who locked = lan;
+  locked.lockControl = true;  // (no lock without a password to open it)
+  TEST_ASSERT_TRUE(decide(Level::Control, locked) == Verdict::Allow);
 }
 
-// With a password: the admin login does everything, from anywhere; the API token runs the show
-// and nothing else (it used to flash firmware and clear the admin password)
+// With a password: running the show stays open, and settings, firmware and the rest need the admin
+// login (touching a light used to ask for it). The API token runs the show and nothing else.
 static void test_with_password() {
   const Who nobody = who(true, false, false, false), token = who(true, false, true, false), admin = who(true, true, false, false);
-  for (Level l : {Level::Control, Level::Admin, Level::Risky}) {
-    TEST_ASSERT_TRUE(decide(l, nobody) == Verdict::Login);
-    TEST_ASSERT_TRUE(decide(l, admin) == Verdict::Allow);
-  }
+  TEST_ASSERT_TRUE(decide(Level::Control, nobody) == Verdict::Allow);
+  for (Level l : {Level::Admin, Level::Risky}) TEST_ASSERT_TRUE(decide(l, nobody) == Verdict::Login);
+  for (Level l : {Level::Control, Level::Admin, Level::Risky}) TEST_ASSERT_TRUE(decide(l, admin) == Verdict::Allow);
   TEST_ASSERT_TRUE(decide(Level::Control, token) == Verdict::Allow);
   TEST_ASSERT_TRUE(decide(Level::Admin, token) == Verdict::Login);
   TEST_ASSERT_TRUE(decide(Level::Risky, token) == Verdict::Login);
   // being on the access point is no login once a password exists
   TEST_ASSERT_TRUE(decide(Level::Risky, who(true, false, false, true)) == Verdict::Login);
   TEST_ASSERT_TRUE(decide(Level::Admin, who(true, false, true, true)) == Verdict::Login);
+}
+
+// The page locked (Setup > Security): running the show needs the login or the API token too
+static void test_locked_page() {
+  Who nobody = who(true, false, false, false), token = who(true, false, true, false), admin = who(true, true, false, false);
+  nobody.lockControl = token.lockControl = admin.lockControl = true;
+  for (Level l : {Level::Control, Level::Admin, Level::Risky}) {
+    TEST_ASSERT_TRUE(decide(l, nobody) == Verdict::Login);
+    TEST_ASSERT_TRUE(decide(l, admin) == Verdict::Allow);
+  }
+  TEST_ASSERT_TRUE(decide(Level::Control, token) == Verdict::Allow);  // (Companion keeps working)
+  TEST_ASSERT_TRUE(decide(Level::Admin, token) == Verdict::Login);
 }
 
 static void test_private_origin() {
@@ -197,12 +210,13 @@ static void test_settings_that_hand_the_node_over() {
   TEST_ASSERT_TRUE(handsOverNode(a, b));
   b = a, b.otaFeed = "https://elsewhere.example/latest.json";
   TEST_ASSERT_TRUE(handsOverNode(a, b));
-  // and what that means for a request: locked from the network, allowed on the node's own access point
+  // and what that means for a request: with no password, allowed (0.31.0: so the first password
+  // can be set from the node's network); with one, the admin login
   access::Who lan;
-  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, lan) == access::Verdict::Locked);
-  access::Who ap;
-  ap.ownAp = true;
-  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, ap) == access::Verdict::Allow);
+  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, lan) == access::Verdict::Allow);
+  access::Who guest;
+  guest.passwordSet = true;
+  TEST_ASSERT_TRUE(access::decide(access::Level::Risky, guest) == access::Verdict::Login);
   access::Who admin;
   admin.passwordSet = admin.adminOk = true;
   TEST_ASSERT_TRUE(access::decide(access::Level::Risky, admin) == access::Verdict::Allow);
@@ -255,6 +269,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_no_password);
   RUN_TEST(test_with_password);
+  RUN_TEST(test_locked_page);
   RUN_TEST(test_private_origin);
   RUN_TEST(test_origin_allowed);
   RUN_TEST(test_local_host);

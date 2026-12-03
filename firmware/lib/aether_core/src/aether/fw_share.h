@@ -1,4 +1,4 @@
-// Nodes bringing each other up to date (0.31.0). Pure C++.
+// Nodes bringing each other up to date (0.32.0). Pure C++.
 //
 // A node serves its own firmware (GET /api/firmware/self, with its version and board), and a node
 // on older firmware for the same board fetches it from there and installs it (POST

@@ -110,7 +110,7 @@ const Scene *findScene(const Show &show, uint16_t id);
 // (another page, Companion, the cluster) and none of it is taken, or that work would be undone.
 // Applied: the show is replaced and the revision goes up.
 // TooBig: it would make the show bigger than mayGrow allows (as Playback::mayGrow; unset, the
-// show is held to capacity::kShowMax), and none of it is taken (0.31.0).
+// show is held to capacity::kShowMax), and none of it is taken (0.32.0).
 enum class ShowEdit : uint8_t { Applied, Stale, Bad, TooBig };
 ShowEdit applyShowEdit(const char *json, size_t n, bool hasBase, uint32_t base, uint32_t &rev, Show &show, std::string &err,
                        const std::function<bool(size_t was, size_t now, std::string &why)> &mayGrow = nullptr);
@@ -233,7 +233,7 @@ class Playback {
   std::function<void()> onReleaseAll;
   // Asked before recording a look, adding lights to one or renaming one makes the show bigger,
   // with its size before and after (capacity::showBytes): false refuses the change, saying why
-  // (0.31.0). Unset: the show is held to capacity::kShowMax.
+  // (0.32.0). Unset: the show is held to capacity::kShowMax.
   std::function<bool(size_t was, size_t now, std::string &why)> mayGrow;
   // Why the last record, update or rename was refused ("" if it wasn't)
   const std::string &refusal() const { return refusal_; }

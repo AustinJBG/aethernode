@@ -37,31 +37,43 @@ Every route has one of four levels. They are decided in `access.h` (`decide`) an
 | Level | Routes | Admin password set | No admin password (a new node) |
 | --- | --- | --- | --- |
 | **Open** | Most `GET`s: status, settings, show, node list | Anyone | Anyone |
-| **Control** | Running the show: lights, looks, cues, masters, effects, Locate | API token or admin login | Anyone |
+| **Control** | Running the show: lights, looks, cues, masters, effects, Locate | Anyone; with **Lock the page** on, the API token or admin login | Anyone |
 | **Admin** | Changing the node: settings, the whole show file, pairing, tests, restart | Admin login | Anyone |
-| **Risky** | Firmware, backup, restore, factory reset, cluster membership, the token | Admin login | Only over the node's own access point; from anywhere else `423 Locked` |
+| **Risky** | Firmware, backup, restore, factory reset, cluster membership, the token | Admin login | Anyone |
+
+(Before 0.31.0 a node with no password took Risky requests only over its own access point, so its
+first password couldn't be set from the network it was on; and Control needed the token or the
+login whenever a password was set.)
 
 Things to know:
 
 - **Open reads stay open when a password is set.** `GET /api/status`, `/api/config`, `/api/show`,
   `/api/nodes`, `/api/adopt`, `/api/wifi/scan`, `/api/events`, `/api/sidus` and the WebSocket need no
   login. `/api/config` leaves the secrets out (it only says whether each is set).
-- **Admin login:** HTTP Basic auth, user `admin`, the admin password.
-  `curl -u admin:<admin-password> ...`. A request that needs it and has none gets `401` with
-  `WWW-Authenticate: Basic realm="AetherNode"`.
+- **Admin login:** HTTP Basic auth, user `admin`, the admin password
+  (`curl -u admin:<admin-password> ...`), or the session `POST /api/login` answers, as
+  `Authorization: Bearer <session>`. A request that needs it and has none gets `401` with a JSON
+  error, and since 0.31.0 no `WWW-Authenticate` (the page asks for the password itself; the
+  browser's own pop-up came up for every light touched).
+- **`POST /api/login`** `{"password":"..."}` (0.31.0) answers `{"ok":true,"session":"<32 hex>"}`.
+  The session is made from the admin password and the cluster key: it works on every member of
+  the cluster and stops working when the password changes. A wrong password is `401` and counts
+  as a wrong login; a node with no password answers `409`. The page keeps the session in the
+  browser until **Log out**.
+- **Lock the page** (`lockPage` in `/api/config`, the cluster's): with a password set, Control
+  routes need the token or the login too, and the status says `"locked":true` so the page opens on
+  its login. Open reads stay open.
 - **API token:** either `Authorization: Bearer <api-token>`, or `token=<api-token>` in the query
   string or a form body. Use the header where the sender allows it: a token in a URL ends up in
   logs and browser history. A `token` key inside a JSON body is not read. The token only opens
   Control routes. The node makes a token at first boot; `GET /api/token` shows it and
-  `POST /api/token/new` replaces it (both Risky).
+  `POST /api/token/new` replaces it (both Risky). It is only needed while the page is locked.
 - **The token can change looks.** Recording a look, updating or deleting one and setting the
   power-up look are Control routes, so the token is enough for them. Only `POST /api/show` (the
   whole show file) needs the admin login.
-- **The node's own access point** means the request arrived at the access point's own address
-  while it is up. On a node with no admin password, Risky routes work there with no login.
-- **Hand-over settings on a node with no password.** `POST /api/config` is Admin, but a request
-  that changes the admin password, the API token, the access-point password, the cluster fields
-  or the update feed is treated as Risky: `423` unless it came over the node's own access point.
+- **A node with no admin password** takes everything from anyone who reaches it, its first
+  password included, so set one before the node goes on a network other people use. The page
+  shows **No admin password** until then.
 - **Wrong logins.** An address that gets the admin password or the token wrong 5 times, each within
   30 s of the last, gets `429` on everything that needs a login for 30 s, without it being
   checked. A login that works clears its count. A new admin password needs at least 8 characters
@@ -150,14 +162,14 @@ of these codes:
 | Code | When |
 | --- | --- |
 | `400` | A value is missing or out of range; the text says which. Also a request the node can't read: no request line, a `Content-Length` that isn't a number, or `Content-Length`, `Content-Type` or `Transfer-Encoding` given twice |
-| `401` | Needs the admin login (or, on Control routes, the token). Sent with `WWW-Authenticate: Basic realm="AetherNode"`; the body of this answer is the stock web server's and may not be JSON (not checked) |
+| `401` | Needs the admin login (or, on a locked node's Control routes, the token). JSON, with no `WWW-Authenticate` since 0.31.0 |
 | `403` | Came from a page on another site (see above) |
 | `404` | No such light, group, look, cue, cue list or effect. An unknown path answers `404` as plain text `not found` (in access-point mode an unknown `GET` is redirected to the page instead) |
 | `409` | Can't be done in the present state: no next cue, the show is full, 8 effects running, already in a cluster, no mesh key yet, an update already running. On `POST /api/show`, the show changed since it was loaded (see that route) |
 | `413` | The request is too large. Head plus body over 4096 bytes is only read on `/api/show`, `/api/config` and `/api/restore`, up to each one's limit. On a cluster member: the command is too long to pass to the leader |
 | `415` | A form upload (`multipart/...`) sent anywhere but `/api/update`, or anything that isn't a form upload sent to `/api/update` |
 | `421` | Reached the node by a name that isn't local (see [the `Host` header](#the-name-a-request-uses-the-host-header)) |
-| `423` | Locked: a Risky action on a node with no admin password, not over its own access point |
+| `423` | Not sent since 0.31.0 (before: a Risky action on a node with no admin password, not over its own access point) |
 | `429` | Too many wrong logins from this address: wait 30 seconds (see [Who may call what](#who-may-call-what)) |
 | `431` | The request's header didn't end within 4096 bytes |
 | `503` | Not enough free memory just now (try again), or a cluster member that is still joining or has no leader |
@@ -168,10 +180,11 @@ How large requests are handled (`web_guard.h`), which explains some surprises:
 - A request must arrive whole within **2 seconds** of its first bytes. One that doesn't is closed
   with no answer.
 - A large body (over 4096 bytes with its header) or a firmware upload is judged from its header
-  alone, before any of it is read. If the login is missing or wrong the node answers `401`, `403`
-  or `423` and closes without reading the rest, so a client may report a reset connection instead
-  of the status. For these requests the admin login must be in the request itself as Basic auth
-  (`curl -u` does this), and the header has to fit in the first network packet (1436 bytes).
+  alone, before any of it is read. If the login is missing or wrong the node answers `401` or `403`
+  and closes without reading the rest, so a client may report a reset connection instead
+  of the status. For these requests the admin login must be in the request itself, as Basic auth
+  (`curl -u` does this) or the session, and the header has to fit in the first network packet
+  (1436 bytes).
 - Chunked request bodies and `Expect: 100-continue`: not checked. Send a `Content-Length`.
 
 ## Clusters: what a member passes to the leader
@@ -235,7 +248,7 @@ Columns: **Who** is the level above. **To leader** says whether a cluster member
   each with `id`, `name`, `ip`, `fw`, `board`, `mode`, `rssi`, `uptimeS`, `lights`, and `ageS` for
   the others.
 - `/api/auth` answers `200 {"ok":true}` if this request's login would be accepted for a Risky
-  action (or an Admin one with `level=admin`), else `401`, `403` or `423`. Use it to test a login
+  action (or an Admin one with `level=admin`), else `401` or `403`. Use it to test a login
   before sending something large.
 
 **`GET /api/status`** returns one JSON object. The same text is pushed over the WebSocket. Keys
@@ -251,9 +264,9 @@ marked `?` are only present when they apply.
 | `configVersion`, `showVersion` | Change counters for the settings and the show. `showVersion` is the `base` for `POST /api/show` |
 | `storage?` | Text, when the stored settings or show can't be read or saved |
 | `updateTrial?`, `rolledBack?` | A new firmware is on trial, or the node went back to the previous one |
-| `pullError?` | Why the last fetch of another node's firmware (`POST /api/update/pull`) failed; the node kept its firmware (0.31.0) |
-| `room` | How much room the settings and the show take (0.31.0): `settings` and `show`, the most each one's text can be in bytes, and `max`, the limit for each (32768). See [How big the settings and show can grow](#how-big-the-settings-and-show-can-grow) |
-| `noPassword?`, `apDefault?`, `meshKeySet` | Security state |
+| `pullError?` | Why the last fetch of another node's firmware (`POST /api/update/pull`) failed; the node kept its firmware (0.32.0) |
+| `room` | How much room the settings and the show take (0.32.0): `settings` and `show`, the most each one's text can be in bytes, and `max`, the limit for each (32768). See [How big the settings and show can grow](#how-big-the-settings-and-show-can-grow) |
+| `noPassword?`, `locked?`, `apDefault?`, `meshKeySet` | Security state (`locked`: Lock the page is on, 0.31.0) |
 | `receiving`, `sacnPackets`, `artnetPackets`, `otherUniverse`, `sources[]` | Console input. Each source: `name`, `kind` (`sacn`, `artnet`, `usb`, `local`, `park`, `identify`), `priority`, `lights` |
 | `btSends`, `btQueue`, `sendMs`, `localPriority` | Bluetooth output and two settings |
 | `btStartUs?`, `btStartUsMax?` | How long starting a Bluetooth message takes, in microseconds: the average and the longest so far |
@@ -511,7 +524,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   by itself; `otaAutoCheck` makes the page look when it opens and every 6 hours while it stays
   open. `GET /api/ota`, `POST /api/ota/check` and `POST /api/ota/install` are gone: the node's
   HTTPS download needed a TLS connection's memory and about 210 KB of the firmware's space.
-- **Nodes bring each other up to date** (0.31.0). A node gives out its own firmware, and a node on
+- **Nodes bring each other up to date** (0.32.0). A node gives out its own firmware, and a node on
   older firmware for the same board fetches it over the local network and installs it like an
   upload: the same board check, trial, health check and rollback. The page's **Bring every node
   up to this one's version** button does this for every node on the Nodes list, one at a time.
@@ -534,13 +547,14 @@ when `/api/fixture` sets it, so `dim` alone lights it.
     or an update already running. Otherwise it answers `{"ok":true,"pulling":true}`, fetches it,
     checks the board again from the header and the image, checks the MD5, and restarts onto it on
     trial. If the fetch fails it keeps its firmware and shows why in status `pullError`.
-  - A node from before 0.31.0 has no `/api/update/pull` (`404`). The page then reads
+  - A node from before 0.32.0 has no `/api/update/pull` (`404`). The page then reads
     `/api/firmware/self` and uploads it to that node with `POST /api/update`, as Update all does.
-  - **It needs an admin password**, on this node and on each node it brings up, like any firmware
-    change: on a node with none, the ticket, the pull and an upload are `423` except over that
-    node's own access point. The cluster key does not stand in for it (a cluster's members take
-    their leader's password with the settings, so setting one on the leader covers them). The page
-    says so, and what to do, before it changes anything.
+  - With an admin password set, the ticket, the pull and an upload need the login like any
+    firmware change. The page sends its session, which every member of the cluster takes; a node
+    with another password is asked for once. The member fetches with the ticket alone: it has no
+    login of its own on the node it fetches from.
+  - A node from before 0.31.0 with no admin password takes firmware only over its own access
+    point (`423`): set a password on the node you're on, and its cluster's members take it.
 
 ### Pairing and Aputure
 
@@ -719,7 +733,7 @@ see the next section.
 
 ### How big the settings and show can grow
 
-From 0.31.0 a node refuses a change that would make its settings or show bigger than it can keep,
+From 0.32.0 a node refuses a change that would make its settings or show bigger than it can keep,
 before it changes anything, with a `409` that says why and what to do: recording or updating a
 look, renaming one, `POST /api/show`, `POST /api/config`, adding a light from pairing (pairing mode
 is turned off, and the light is left out, with a line in the console), and starting pairing. The
@@ -766,8 +780,7 @@ curl -f -u admin:<admin-password> \
   http://<node-ip>/api/backup
 ```
 
-The response body is the backup file. On a node with no admin password this only works over the
-node's own access point (leave out `-u`).
+The response body is the backup file. On a node with no admin password leave out `-u`.
 
 ### Restore it
 
