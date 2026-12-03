@@ -1015,6 +1015,9 @@ async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choos
 // The node works out who and in what order (GET /api/firmware/plan) and gives a ticket that lets the
 // others fetch its firmware; each node is asked to fetch it (POST /api/update/pull) and must pass its
 // health check before the next. A node from before 0.32.0 can't fetch: this page sends it the firmware.
+// A node before 0.32.0 can't fetch, and isn't asked: it has no such address, and the browser's check
+// before sending (CORS) got a bare 404 there and stopped the request, so the page said it didn't answer
+const canPull=fw=>{const v=String(fw).split(' ')[0].split('.').map(Number);return v[0]>0||v[1]>=32};
 async function askPw(n){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});if(pw==null)return false;fwAuth='Basic '+btoa('admin:'+pw);return true}
 async function waitUp(base,name,fw){await sleep(4000);const until=Date.now()+300000;let back=false;
  while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();
@@ -1032,7 +1035,7 @@ async function bringUp(){let p;try{const r=await fetch('/api/firmware/plan',{cac
  let file=null;
  for(let i=0;i<p.steps.length;i++){const n=p.steps[i],base='http://'+n.ip,step=' ('+(i+1)+' of '+p.steps.length+')';let r,j={};
   fwAllMsg('Asking '+n.name+step+' to fetch '+p.fw+'...');
-  try{r=await fetch(base+'/api/update/pull',{method:'POST',headers:Object.assign({'Content-Type':'application/json','X-AetherNode':'1'},fwAuth?{Authorization:fwAuth}:{}),body:JSON.stringify({from:p.ip,ticket:t.ticket,fw:p.fw,board:p.board})});j=await r.json().catch(()=>({}))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
+  try{if(!canPull(n.fw))r={status:404};else{r=await fetch(base+'/api/update/pull',{method:'POST',headers:Object.assign({'Content-Type':'application/json','X-AetherNode':'1'},fwAuth?{Authorization:fwAuth}:{}),body:JSON.stringify({from:p.ip,ticket:t.ticket,fw:p.fw,board:p.board})});j=await r.json().catch(()=>({}))}}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
   if(r.status==401||r.status==403){if(!await askPw(n))return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);i--;continue}
   if(r.status==404){
    if(!file){fwAllMsg('Reading this node\'s firmware for '+n.name+step+'...');try{const b=await fetch('/api/firmware/self',{cache:'no-store'});if(!b.ok)throw 0;file=new File([await b.blob()],'aethernode-'+p.fw.split(' ')[0]+'-'+p.board+'.bin')}catch(e){return fwAllMsg("Stopped: couldn't read this node's firmware to send to "+n.name+'.',true)}}
