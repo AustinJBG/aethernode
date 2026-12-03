@@ -15,16 +15,35 @@ out = os.path.join(project_dir, "include", "web_page.gen.h")
 EXTRA_SCRIPTS = ["ota.js"]
 
 
+def drop_comment_lines(js):
+    """The script without its whole-line // comments (0.32.0: about 13 KB of the page, 5 KB gzipped).
+    Only lines that are nothing but a comment go: the page has no template literals and no string
+    that runs over a line end, and web/test/page-test.mjs checks that what is left parses."""
+    return b"\n".join(l for l in js.split(b"\n") if not l.lstrip().startswith(b"//"))
+
+
 def page_html():
     with open(os.path.join(project_dir, "web", "index.html"), "rb") as f:
         html = f.read()
+    # the page's own scripts, without their comment lines
+    parts, pos = [], 0
+    while True:
+        start = html.find(b"<script>", pos)
+        if start < 0:
+            break
+        end = html.find(b"</script>", start)
+        if end < 0:
+            raise RuntimeError("web/index.html: a <script> with no </script>")
+        parts += [html[pos:start + 8], drop_comment_lines(html[start + 8:end])]
+        pos = end
+    html = b"".join(parts) + html[pos:]
     extra = b""
     for name in EXTRA_SCRIPTS:
         with open(os.path.join(project_dir, "web", name), "rb") as f:
             js = f.read()
         if b"</script" in js.lower():
             raise RuntimeError("web/%s must not contain </script" % name)
-        extra += b"<script>\n" + js + b"</script>"
+        extra += b"<script>\n" + drop_comment_lines(js) + b"</script>"
     end = html.rfind(b"</body>")
     if end < 0:
         raise RuntimeError("web/index.html has no </body>")

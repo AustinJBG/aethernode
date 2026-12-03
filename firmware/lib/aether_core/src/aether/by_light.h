@@ -85,4 +85,31 @@ class ByLight {
   T spill_{};
 };
 
+// One yes/no per light ID (0-255) in 32 bytes, where a bool[256] took 256 (0.32.0: five of those
+// tables were 1.1 KB of the node's memory). Reads and writes like the array it replaces:
+//   bits[id] = true;  if (bits[id]) ...;  bits.clear();
+class LightBits {
+ public:
+  class Ref {
+   public:
+    Ref(uint32_t &w, uint32_t m) : w_(w), m_(m) {}
+    operator bool() const { return (w_ & m_) != 0; }
+    Ref &operator=(bool on) {
+      if (on) w_ |= m_;
+      else w_ &= ~m_;
+      return *this;
+    }
+
+   private:
+    uint32_t &w_;
+    uint32_t m_;
+  };
+  bool operator[](size_t id) const { return (w_[(id & 0xFF) >> 5] >> (id & 31)) & 1u; }
+  Ref operator[](size_t id) { return Ref(w_[(id & 0xFF) >> 5], 1u << (id & 31)); }
+  void clear() { memset(w_, 0, sizeof(w_)); }
+
+ private:
+  uint32_t w_[8] = {0};
+};
+
 }  // namespace aether

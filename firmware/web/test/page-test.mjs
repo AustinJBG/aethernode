@@ -56,11 +56,22 @@ pageBlocks.forEach((b, i) => check('web/index.html script ' + (i + 1) + ' parses
 }
 check('web/ota.js parses', parses('ota.js', ota));
 blocks(path.join(repo, 'installer', 'index.html')).forEach((b, i) => check('installer/index.html script ' + (i + 1) + ' parses', parses('installer#' + (i + 1), b)));
+// The node serves the scripts without their whole-line // comments (scripts/web_page.py's
+// drop_comment_lines, 0.32.0). That is safe while no string or template runs over a line end, so
+// a line starting with // is always a comment: no backtick, no line ending in a backslash, and the
+// scripts as served parse. The rest of this test runs them as served.
+const dropCommentLines = code => code.split('\n').filter(l => !l.trimStart().startsWith('//')).join('\n');
+{
+  const all = pageBlocks.concat([ota]);
+  check('no template literals (a // line inside one would be cut out)', all.every(c => !c.includes('`')));
+  check('no line ends in a backslash (a string carried on)', all.every(c => !/\\\r?$/m.test(c)));
+  all.forEach((b, i) => check('script ' + (i + 1) + ' parses without its comment lines', parses('served#' + (i + 1), dropCommentLines(b))));
+}
 if (failed) process.exit(1);
 
 // ---- 2. the page runs ---------------------------------------------------------------------------
-// The page as scripts/web_page.py builds it: its own scripts, then ota.js
-const js = pageBlocks.join('\n;\n') + '\n;\n' + ota;
+// The page as scripts/web_page.py builds it: its own scripts, then ota.js, without their comment lines
+const js = pageBlocks.map(dropCommentLines).join('\n;\n') + '\n;\n' + dropCommentLines(ota);
 const real = { setTimeout };
 
 // A stand-in for any element: remembers what is set on it, and gives another stand-in for
@@ -753,6 +764,65 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   el('bulbBusyMs').value = '20', el('bulbGapMs').value = '3';
   run('rushShow()');
   check('the pass time shown is bulbs x (send + gap)', +el('rushMs').textContent === +el('rushN').textContent * 23, el('rushN').textContent + ' ' + el('rushMs').textContent);
+}
+
+// 0.32.0: Bring every node up to this one's version. The node plans it; each node on the plan is
+// asked to fetch the firmware from this one with its ticket, one at a time, and waited for. A node
+// from before 0.32.0 (404) is sent this node's own firmware by the page instead.
+{
+  const f0 = g.fetch, x0 = g.XMLHttpRequest, self = new Uint8Array(crypto.randomBytes(2000));
+  const up = { pulls: [], uploads: [], fw: {}, pullError: {} };
+  const plan = { name: 'a', ip: '192.0.2.1', fw: '0.31.0 Alpha', board: 'esp32dev',
+    steps: [{ name: 'b', ip: '192.0.2.2', fw: '0.30.2 Alpha' }, { name: 'c', ip: '192.0.2.3', fw: '0.30.0 Alpha' }],
+    skipped: [{ name: 'd', why: 'built for the wt32-eth01 board' }] };
+  g.fetch = async (u, o = {}) => {
+    if (u === '/api/firmware/plan') return res(200, plan);
+    if (u === '/api/auth' || /^http:\/\/192\.0\.2\.\d\/api\/auth$/.test(u)) return res(200, {});
+    if (u === '/api/firmware/ticket') return res(200, { ticket: 'f'.repeat(32), fw: plan.fw, board: plan.board });
+    if (u === '/api/firmware/self') return new Response(self);
+    let m = /^http:\/\/(192\.0\.2\.\d)\/api\/update\/pull$/.exec(u);
+    if (m) {
+      if (m[1] === '192.0.2.3') return res(404, { error: 'not found' });  // firmware from before 0.32.0
+      up.pulls.push({ ip: m[1], body: JSON.parse(o.body) });
+      if (!up.pullError[m[1]]) up.fw[m[1]] = plan.fw;
+      return res(200, { ok: true, pulling: true });
+    }
+    m = /^http:\/\/(192\.0\.2\.\d)\/api\/status$/.exec(u);
+    if (m) return res(200, { firmware: up.fw[m[1]] || '0.30.2 Alpha', pullError: up.pullError[m[1]] || undefined });
+    return f0(u, o);
+  };
+  g.XMLHttpRequest = class {
+    constructor() { this.upload = {}; }
+    open(meth, u) { this.u = u; }
+    setRequestHeader() {}
+    send(fd) { const file = fd.get('firmware'); file.arrayBuffer().then(a => { up.uploads.push({ u: this.u, bytes: new Uint8Array(a) }); up.fw[new URL(this.u).hostname] = plan.fw; this.status = 200; this.responseText = '{"ok":true}'; this.onload(); }); }
+  };
+  const msg = () => String(g.document.getElementById('fwAll').textContent);
+  await run('__ask.push(true);bringUp()');
+  const p0 = up.pulls[0] || { body: {} };
+  check('bring up: the first node is asked to fetch from this one, with the ticket', up.pulls.length === 1 && p0.ip === '192.0.2.2' && p0.body.from === '192.0.2.1' && p0.body.ticket === 'f'.repeat(32) && p0.body.fw === plan.fw && p0.body.board === 'esp32dev', JSON.stringify(up.pulls));
+  const sent = up.uploads[0];
+  check('a node too old to fetch is sent this node\'s own firmware by the page', up.uploads.length === 1 && sent.u === 'http://192.0.2.3/api/update' && Buffer.compare(Buffer.from(sent.bytes), Buffer.from(self)) === 0, JSON.stringify(up.uploads.map(x => x.u)));
+  check('and the page says they are done, and which were left', /^Done: b, c are on 0\.31\.0 Alpha\. Left as they are: d \(built for the wt32-eth01 board\)/.test(msg()), msg());
+  // a fetch that fails stops it there, with the node's reason
+  up.pulls = [], up.uploads = [], up.fw = {}, up.pullError = { '192.0.2.2': "couldn't reach 192.0.2.1" };
+  await run('__ask.push(true);bringUp()');
+  check('a node that couldn\'t fetch stops it, saying why, and the rest are left', /^Stopped: b couldn't fetch it: couldn't reach 192\.0\.2\.1/.test(msg()) && up.uploads.length === 0, msg());
+  // a node from before 0.31.0 with no admin password takes firmware only over its own Wi-Fi (423)
+  const f1 = g.fetch;
+  g.fetch = async (u, o = {}) => u === 'http://192.0.2.3/api/auth' ? res(423, { error: 'Locked' }) : f1(u, o);
+  up.pulls = [], up.uploads = [], up.fw = {}, up.pullError = {};
+  await run('__ask.push(true);bringUp()');
+  check('an older node with no admin password stops it, saying to set one here', /^Stopped: c \(from before 0\.31\.0\) has no admin password/.test(msg()) && up.uploads.length === 0, msg());
+  g.fetch = f1;
+  // nothing to do
+  const steps = plan.steps;
+  plan.steps = [];
+  await run('bringUp()');
+  check('with every node up to date it says so, and asks nothing', /^No node needs 0\.31\.0 Alpha\./.test(msg()), msg());
+  plan.steps = steps;
+  g.fetch = f0;
+  g.XMLHttpRequest = x0;
 }
 
 // 0.31.0: the page asks for the admin password itself, once, and sends the session it gets back

@@ -53,7 +53,7 @@ struct Forward {
 constexpr uint32_t kSnapshotKeepMs = 20000;  // how old it can be
 struct Carry {
   ByLight<FixtureValues> snap;  // each light's look, before the masters
-  bool hasSnap[256] = {false};
+  LightBits hasSnap;
   uint32_t snapAt = 0;  // the leader's last look frame (it sends changes as they happen)
   ShowState state;
   uint32_t stateAt = 0;

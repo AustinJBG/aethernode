@@ -319,7 +319,7 @@ dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
 <label class="f" style="margin-top:16px">API token for Companion</label><div class="row"><input type="text" id="token" readonly class="grow"><button class="btn" onclick="showToken()">Show</button><button class="btn" onclick="newToken()">New</button></div>
 <p class="tips">Companion (Generic HTTP): POST http://<span class="nm"></span>.local/api/cue/go?token=... Needed only while the page is locked; it runs the show (scenes, cues, lights) and can't change settings or firmware. Mesh key: <span id="keySet"></span>, never shown here.</p><p class="tips">With an admin password, anyone who reaches the node can run the show, and settings, firmware, backups and the cluster ask for the password once per browser (<b>Log out</b> forgets it). <b>Lock the page</b> asks for it before anything at all. With no password, anyone on the node's network can change everything. In a cluster the password, the lock and the token are the same on every member.</p><p class="tips num" id="apShow"></p></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>Firmware</h2><span class="sp"></span><span class="chip" id="fwNow"></span></div>
-<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
+<input type="file" id="fwFile" accept=".bin"><div class="acts"><button class="btn pri" onclick="uploadFw()">Update</button><button class="btn" onclick="updateAll()" title="Update every node on the Nodes list built for this board, one at a time">Update all nodes</button></div><div class="acts"><button class="btn" onclick="bringUp()" title="Every node on the Nodes list with older firmware for this board fetches this node's own firmware from it, one at a time. No file needed.">Bring every node up to this one's version</button></div><div class="prog" id="fwBar"><i></i></div><div class="box" id="fwAll" style="display:none"></div>
 <p class="tips">Upload a firmware.bin built for this board. The node restarts into it on trial: it keeps it once it has run a minute on the network. If it doesn't get there three times running, it goes back to the previous firmware by itself. <b>Update all nodes</b> does every node on the Nodes list built for the same board, one at a time: each must restart and pass its 1-minute health check before the next starts, and this node goes last. It stops at the first node that fails, leaving the rest as they were.</p></div>
 <div class="pn" data-sec="system"><div class="ph"><h2>Backup and restore</h2></div>
 <label class="f">Backup password (protects the mesh key inside the file)</label><input type="password" id="bkPass" placeholder="at least 6 characters">
@@ -1011,6 +1011,38 @@ async function updateAll(){const f=$('fwFile').files[0];if(!f)return note('Choos
  let r;try{r=await sendFw('',f,p=>fwAllMsg('Sending to this node ('+total+' of '+total+'): '+Math.round(p*100)+'%'))}catch(e){return fwAllMsg("Stopped: this node didn't take the upload.",true)}
  if(r.status!=200)return fwAllMsg('This node: '+(r.j.error||'update failed')+'. The others are updated.',true);
  fwAllMsg((total>1?'The other nodes are updated. ':'')+'This node is restarting...');reloadWhenBack('Firmware installed. The node is restarting: this page reloads when it is back.')}
+// ---- Bring every node up to this node's version: each fetches it from here, one at a time (0.32.0) ----
+// The node works out who and in what order (GET /api/firmware/plan) and gives a ticket that lets the
+// others fetch its firmware; each node is asked to fetch it (POST /api/update/pull) and must pass its
+// health check before the next. A node from before 0.32.0 can't fetch: this page sends it the firmware.
+async function askPw(n){const pw=await askText(n.name+' needs the admin password','',{text:'Used for this update only.',password:true,max:64});if(pw==null)return false;fwAuth='Basic '+btoa('admin:'+pw);return true}
+async function waitUp(base,name,fw){await sleep(4000);const until=Date.now()+300000;let back=false;
+ while(Date.now()<until){try{const s=await (await fetch(base+'/api/status',{cache:'no-store'})).json();
+   if(s.pullError)return "couldn't fetch it: "+s.pullError+'. It keeps its firmware';if(s.rolledBack)return 'went back to its old firmware';
+   if(s.firmware==fw){back=true;if(!s.updateTrial)return ''}}catch(e){}
+  fwAllMsg(name+': '+(back?'restarted on '+fw+', checking it runs properly...':'fetching and installing...'));await sleep(3000)}
+ return "didn't come back within 5 minutes"}
+async function bringUp(){let p;try{const r=await fetch('/api/firmware/plan',{cache:'no-store'});if(!r.ok)throw 0;p=await r.json()}catch(e){return note("Couldn't list the nodes")}
+ const left=p.skipped.length?' Left as they are: '+p.skipped.map(s=>s.name+' ('+s.why+')').join(', ')+'.':'';
+ if(!p.steps.length)return fwAllMsg('No node needs '+p.fw+'.'+left);
+ {const a=await fetch('/api/auth').catch(()=>null);if(!a||!a.ok){const j=a?await a.json().catch(()=>({})):{};return note(j.error||'Log in as admin to update the nodes')}}
+ fwAuth=sess?'Bearer '+sess:null;
+ if(!await ask('Bring '+p.steps.length+' node'+(p.steps.length==1?'':'s')+' up to '+p.fw+'?','One at a time: '+p.steps.map(n=>n.name+' ('+n.fw+')').join(', ')+'. Each fetches this node\'s firmware, installs it, restarts and must pass its health check before the next one starts (about 2 minutes a node). While a node fetches it, that node and this one hold their lights for up to half a minute.'+left,{ok:'Bring them up'}))return;
+ let t;try{t=await api('/api/firmware/ticket')}catch(e){return}
+ let file=null;
+ for(let i=0;i<p.steps.length;i++){const n=p.steps[i],base='http://'+n.ip,step=' ('+(i+1)+' of '+p.steps.length+')';let r,j={};
+  fwAllMsg('Asking '+n.name+step+' to fetch '+p.fw+'...');
+  try{r=await fetch(base+'/api/update/pull',{method:'POST',headers:Object.assign({'Content-Type':'application/json','X-AetherNode':'1'},fwAuth?{Authorization:fwAuth}:{}),body:JSON.stringify({from:p.ip,ticket:t.ticket,fw:p.fw,board:p.board})});j=await r.json().catch(()=>({}))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
+  if(r.status==401||r.status==403){if(!await askPw(n))return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);i--;continue}
+  if(r.status==404){
+   if(!file){fwAllMsg('Reading this node\'s firmware for '+n.name+step+'...');try{const b=await fetch('/api/firmware/self',{cache:'no-store'});if(!b.ok)throw 0;file=new File([await b.blob()],'aethernode-'+p.fw.split(' ')[0]+'-'+p.board+'.bin')}catch(e){return fwAllMsg("Stopped: couldn't read this node's firmware to send to "+n.name+'.',true)}}
+   try{r=await sendFw(base,file,x=>fwAllMsg('Sending to '+n.name+step+': '+Math.round(x*100)+'%'))}catch(e){return fwAllMsg('Stopped: '+n.name+" didn't answer. It and the rest are unchanged.",true)}
+   if(r.status==401||r.status==403){if(!await askPw(n))return fwAllMsg('Stopped before '+n.name+'. It and the rest are unchanged.',true);i--;continue}
+   j=r.j}
+  if(r.status==423)return fwAllMsg('Stopped: '+n.name+' (from before 0.31.0) has no admin password, so it takes firmware only over its own Wi-Fi. Set a password on this node (Setup > Security): its cluster\'s members take it. It and the rest are unchanged.',true);
+  if(r.status!=200)return fwAllMsg('Stopped: '+n.name+': '+(j.error||'error '+r.status)+'. It and the rest are unchanged.',true);
+  const bad=await waitUp(base,n.name+step,p.fw);if(bad)return fwAllMsg('Stopped: '+n.name+' '+bad+'. The rest are unchanged.',true)}
+ fwAllMsg('Done: '+p.steps.map(n=>n.name).join(', ')+(p.steps.length==1?' is':' are')+' on '+p.fw+'.'+left)}
 // ---- Cluster ----
 let clSig='';
 function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
@@ -1055,6 +1087,9 @@ async function restore(){const f=$('rsFile').files[0];if(!f)return note('Choose 
  api('/api/restore',{backup:b,password:$('bkPass').value}).then(()=>{note('Restored. Restarting...');reloadWhenBack('Backup restored. The node is restarting: this page reloads when it is back.')})}
 async function factoryReset(){const n=await askText('Factory reset','',{text:'Erases everything on this node, the mesh key included. Type RESET to confirm.',ok:'Erase everything',danger:true,placeholder:'RESET',confirmWord:'RESET',max:5});if(n!=='RESET')return;
  api('/api/factory-reset',{confirm:'RESET'}).then(()=>note('Erased. Restarting with its own access point...'))}
+// The settings and show against the room a node has for each (a change past it is refused)
+function roomText(r){if(!r||!r.max)return '';const kb=b=>Math.ceil(b/1024),pc=b=>Math.round(b*100/r.max),full=Math.max(r.settings,r.show)*100/r.max;
+ return '<b>Room</b><span'+(full>=90?' class="bad"':full>=75?' class="warn"':'')+' title="What the node keeps of each, at most. A change that would go past it is refused, before anything is changed.">Settings '+kb(r.settings)+' KB ('+pc(r.settings)+'%) · show '+kb(r.show)+' KB ('+pc(r.show)+'%) of '+kb(r.max)+' KB each</span>'}
 function clockText(){const c=st.clock;return c&&c.set?'Node time '+c.local.slice(0,16):'Clock not set: the schedule waits for it'}
 async function setClock(){try{await api('/api/time',{t:Math.floor(Date.now()/1000)});note('Clock set from this device')}catch(e){}}
 function renderSetup(){renderCluster();{const j=st.wifiJoin,b=$('wifiJoin');b.style.display=j?'block':'none';if(j)b.textContent=j.state=='joining'?'Joining '+j.ssid+'...':j.state=='failed'?"Couldn't join "+j.ssid+': '+(j.why||'')+'. The node is still on its own access point: check the network and password and try again.':'Joined '+j.ssid+': the node is at '+j.host+' ('+j.ip+').'}$('clWifiBtn').style.display=st.cluster?'':'none';{const w=st.wifiTrial,b=$('wifiTrial');b.style.display=w&&w.state!='joined'?'block':'none';if(w)b.textContent=w.state=='trying'?'Trying '+w.ssid+'...':w.state=='reverted'?"Couldn't join "+w.ssid+': back on the previous network.':''}$('builtIn').textContent=st.builtIn||'';$('clockNow').textContent=clockText();$('schNow').textContent=clockText();{const u=!(st.clock&&st.clock.set);$('schNow').classList.toggle('warn',u);$('setClockBtn').style.display=$('schSetClock').style.display=u?'':'none'}const net=st.mode=='access-point'?'Own access point':st.mode=='wifi'?'Wi-Fi '+esc(st.ssid)+' ('+st.rssi+' dBm)':st.mode=='ethernet'?'Ethernet':'Connecting...';
@@ -1063,7 +1098,7 @@ function renderSetup(){renderCluster();{const j=st.wifiJoin,b=$('wifiJoin');b.st
   '<b>Bluetooth</b><span>'+st.btSends+' sent · '+st.btQueue+' waiting</span><b>Uptime</b><span>'+Math.floor(st.uptimeS/3600)+' h '+Math.floor(st.uptimeS%3600/60)+' min</span><b>Memory</b><span'+(st.memoryLow?' class="bad"':'')+'>'+Math.round(st.heap/1024)+' KB free · lowest '+Math.round(st.heapMin/1024)+' KB · biggest block '+Math.round((st.heapBlock||0)/1024)+' KB'+(st.memoryLow?' · low':'')+'</span>'+
   '<b>Last restart</b><span'+(st.crashed?' class="bad"':'')+'>'+esc(st.restart||'')+(st.crashes?' · '+st.crashes+' crash'+(st.crashes==1?'':'es')+' so far':'')+'</span>'+
   (st.adopt?'<b>Adopting</b><span>New node, waiting. Open any node on your network: Setup, New nodes nearby, Adopt. Check code <b class="num">'+esc(st.adopt.code.slice(0,3)+' '+st.adopt.code.slice(3))+'</b>. '+(st.adopt.heard?'Heard '+esc(st.adopt.heard)+' on channel '+st.adopt.channel+'.':'Looking for a node (channel '+st.adopt.channel+')...')+'</span>':'')+
-  (st.storage?'<b>Storage</b><span class="bad">'+esc(st.storage)+'</span>':'')+
+  (st.storage?'<b>Storage</b><span class="bad">'+esc(st.storage)+'</span>':'')+roomText(st.room)+
   (st.apSsid?'<b>Access point</b><span>'+esc(st.apSsid)+' · '+st.apClients+' connected</span>':'')+
   (st.crashReport&&crashText?'<b>Last crash</b><span class="small" style="word-break:break-all">'+esc(crashText)+'</span>':'');
  const K={sacn:'sACN',artnet:'Art-Net',local:'Local (programmer, scenes, cues)',park:'Park',identify:'Identify and tests',usb:'USB'},con=s=>s.kind=='sacn'||s.kind=='artnet';
