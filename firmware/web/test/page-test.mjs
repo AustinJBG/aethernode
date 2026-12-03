@@ -171,7 +171,10 @@ g.fetch = async (u, o = {}) => {
     if (node.holdFixture) await new Promise(r => (node.release = r));  // a slow link: the answer waits
     return res(200, { ok: true });
   }
-  if (u === '/api/config') return res(200, post ? { ok: true } : node.cfg);
+  if (u === '/api/config') {
+    if (post) (node.cfgBodies = node.cfgBodies || []).push(b);
+    return res(200, post ? { ok: true } : node.cfg);
+  }
   if (u === '/api/aputure/remove') {  // (0.24.0: 202 while the light is reset; force: removed now)
     node.removeBodies.push(b);
     return b.force ? res(200, { ok: true }) : res(202, { ok: true, resetting: true });
@@ -689,6 +692,31 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   node.reach = new Set(['192.168.1.57', 'aethernode-ab12.local']);
   await wait(60);
   check('it opens the node at its name.local once that answers', g.location.href === 'http://aethernode-ab12.local/', g.location.href);
+}
+
+// 0.29.0: the bulb timing while several bulbs change (Setup > Output)
+{
+  const el = id => g.document.getElementById(id);
+  node.cfgBodies = [];
+  el('bulbBusyMs').value = '15', el('bulbGapMs').value = '2';
+  run('saveBulbRush()');
+  await wait(20);
+  const last = node.cfgBodies[node.cfgBodies.length - 1] || {};
+  check('bulb timing: Save sends both numbers', last.bulbBusyMs === 15 && last.bulbGapMs === 2, JSON.stringify(node.cfgBodies));
+  node.cfgBodies = [];
+  el('bulbBusyMs').value = '5';
+  run('saveBulbRush()');
+  el('bulbBusyMs').value = '20', el('bulbGapMs').value = '0';
+  run('saveBulbRush()');
+  await wait(20);
+  check('a send time of 1-9 or a gap of 0 is not sent', node.cfgBodies.length === 0, JSON.stringify(node.cfgBodies));
+  el('bulbBusyMs').value = '0', el('bulbGapMs').value = '3';
+  run('saveBulbRush()');
+  await wait(20);
+  check('0 (the normal send time) is', (node.cfgBodies[0] || {}).bulbBusyMs === 0, JSON.stringify(node.cfgBodies));
+  el('bulbBusyMs').value = '20', el('bulbGapMs').value = '3';
+  run('rushShow()');
+  check('the pass time shown is bulbs x (send + gap)', +el('rushMs').textContent === +el('rushN').textContent * 23, el('rushN').textContent + ' ' + el('rushMs').textContent);
 }
 
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');

@@ -171,6 +171,8 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["ntp"] = c.ntp;
   d["localPriority"] = c.localPriority;
   d["sendMs"] = c.sendMs;
+  d["bulbBusyMs"] = c.bulbBusyMs;
+  d["bulbGapMs"] = c.bulbGapMs;
   d["aputureSpeed"] = c.aputureSpeed;
   d["bulbSpeed"] = c.bulbSpeed;
   d["otaFeed"] = c.otaFeed;
@@ -235,6 +237,9 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (!net_policy::validStatic(c.staticIp, c.staticMask, c.staticGateway, c.staticDns, err)) return false;
   if (c.localPriority < 1 || c.localPriority > 200) return err = "local priority must be 1-200", false;
   if (c.sendMs < 20 || c.sendMs > 100) return err = "send time must be 20-100 ms", false;
+  if (c.bulbBusyMs && (c.bulbBusyMs < 10 || c.bulbBusyMs > 100))
+    return err = "send time while several bulbs change must be 0 (the normal one) or 10-100 ms", false;
+  if (c.bulbGapMs < 1 || c.bulbGapMs > 20) return err = "gap while several bulbs change must be 1-20 ms", false;
   if (!c.otaFeed.empty() && !ota_feed::validUrl(c.otaFeed))
     return err = "update feed: an https:// address (at most 255 characters), or empty", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
@@ -391,6 +396,8 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "pairGroup", n.pairGroup, 1, 255, err)) return false;
   if (!readUint(o, "localPriority", n.localPriority, 1, 200, err)) return false;
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
+  if (!readUint(o, "bulbBusyMs", n.bulbBusyMs, 0, 100, err)) return false;
+  if (!readUint(o, "bulbGapMs", n.bulbGapMs, 1, 20, err)) return false;
   if (!readUint(o, "aputureSpeed", n.aputureSpeed, 0, 100, err)) return false;
   if (!readUint(o, "bulbSpeed", n.bulbSpeed, 0, 100, err)) return false;
   if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;

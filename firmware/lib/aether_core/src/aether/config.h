@@ -85,6 +85,12 @@ struct NodeConfig {
   uint8_t localPriority = 50;  // 1-200
   // Output: how long each BR Mesh command is on air. Shorter is faster but more can be missed.
   uint16_t sendMs = 50;  // 20-100
+  // While several bulbs wait for a value (a fader or fade over a group): each one's first send
+  // lasts bulbBusyMs (0 = sendMs), with bulbGapMs between them. Shorter brings the last bulb's
+  // value sooner (less ripple across a group); too short and bulbs miss values, which the resend
+  // 120 ms later repairs. 0.29.0's defaults: 20 ms and 3 ms (before: 20 and 10).
+  uint16_t bulbBusyMs = 20;  // 0, or 10-100
+  uint16_t bulbGapMs = 3;    // 1-20
   // Each type's default speed (see FixtureConfig::speed), % a second, 0 = as set. An Aputure
   // light takes about 15 messages a second; the bulbs share about 16 a second between them.
   uint8_t aputureSpeed = 15, bulbSpeed = 15;

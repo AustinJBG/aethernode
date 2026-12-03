@@ -128,8 +128,10 @@ static void configChanged() {
   // Idle, every value again now and then: a light switched off and on mid-look comes back to it
   // (A-107, O-19)
   g_driver.tunables().keepAliveMs = 12000;
-  // A cue across many bulbs: short first sends while 4 or more wait, refresh1 repairs a miss (O-10)
-  g_driver.tunables().busyDurMs = 20;
+  // A cue or fader across many bulbs: short first sends with short gaps while 4 or more wait,
+  // refresh1 repairs a miss (O-10; set on the Output page since 0.29.0)
+  g_driver.tunables().busyDurMs = g_cfg.bulbBusyMs;
+  g_driver.tunables().busyGapMs = g_cfg.bulbGapMs;
   g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,

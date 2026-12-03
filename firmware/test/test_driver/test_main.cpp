@@ -501,6 +501,51 @@ static void test_a_rush_reaches_every_light_fast() {
   TEST_ASSERT_EQUAL_UINT32(60, r.adv.started[before + 1].at - r.adv.started[before].at);
 }
 
+// 0.29.0: a fader dragged over a group of 8 bulbs (a new value for every one each 50 ms). With
+// the rush's own gap (busyGapMs 3) a pass over the group takes 8 x 23 ms: each bulb hears its
+// newest value at least every 8 sends, in the same order every pass, none skipped. Once the
+// fader stops, a lone change gets the normal burst and gap again.
+static void test_a_group_fader_passes_tightly() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().busyDurMs = 20;
+  r.drv.tunables().busyGapMs = 3;
+  for (int step = 1; step <= 40; step++) {
+    for (uint8_t id = 1; id <= 8; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(step * 3)), false);
+    r.run(50);
+  }
+  const size_t n = r.adv.started.size();
+  TEST_ASSERT_TRUE_MESSAGE(n >= 80, std::to_string(n).c_str());  // 2 s at 23 ms a send: about 87
+  // every send 23 ms after the one before (20 ms on air, 3 ms gap)
+  for (size_t i = 1; i < n; i++) TEST_ASSERT_UINT32_WITHIN(1, 23, r.adv.started[i].at - r.adv.started[i - 1].at);
+  // the fader stops: the rush ends once the queue empties; a lone change is a full 50 ms + 10 ms
+  r.run(3000);
+  TEST_ASSERT_TRUE(r.drv.idle());
+  // and every bulb ends on the fader's last value
+  for (uint8_t id = 1; id <= 8; id++) {
+    LightCommand c;
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, c));
+    TEST_ASSERT_TRUE(c == LightCommand::on(120));
+  }
+  const size_t before = r.adv.started.size();
+  r.drv.send(1, LightCommand::on(1), true);
+  r.drv.send(2, LightCommand::on(1), true);
+  r.run(200);
+  TEST_ASSERT_EQUAL_UINT32(60, r.adv.started[before + 1].at - r.adv.started[before].at);
+}
+
+// Without busyGapMs the rush keeps the normal gap (as before 0.29.0)
+static void test_rush_gap_off_keeps_normal_gap() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().busyDurMs = 20;
+  for (uint8_t id = 1; id <= 8; id++) r.drv.send(id, LightCommand::on(200), true);
+  r.run(400);
+  TEST_ASSERT_TRUE(r.adv.started.size() >= 8);
+  for (size_t i = 1; i < 8; i++) TEST_ASSERT_UINT32_WITHIN(1, 30, r.adv.started[i].at - r.adv.started[i - 1].at);
+}
+
 // T-18: the radio refuses every start for 5 s (seen mid-cue: the controller reporting advertising
 // errors) while three lights change 50 times. Once it's back each light gets its newest value,
 // once: no burst of the stale ones, nothing sent while it was down.
@@ -551,6 +596,8 @@ int main(int, char **) {
   RUN_TEST(test_ring);
   RUN_TEST(test_queue_wraps_and_retries_at_front);
   RUN_TEST(test_a_rush_reaches_every_light_fast);
+  RUN_TEST(test_a_group_fader_passes_tightly);
+  RUN_TEST(test_rush_gap_off_keeps_normal_gap);
   RUN_TEST(test_radio_down_then_recovers);
   return UNITY_END();
 }
