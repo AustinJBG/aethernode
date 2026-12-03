@@ -37,7 +37,7 @@ struct OscMsg {
 bool parseOscPacket(const uint8_t *buf, size_t len, std::vector<OscMsg> &out);
 
 struct OscAction {
-  enum class Kind { CueGo, CueGoTo, CueBack, LookGo, Master, GroupMaster, Blackout, Release, EffectStop, Light };
+  enum class Kind { CueGo, CueGoTo, CueBack, LookGo, Master, GroupMaster, Blackout, Release, EffectStop, Light, LookRelease, ListRelease };
   Kind kind = Kind::CueGo;
   int n = 0;              // cue number (1-based), look id or group id
   uint8_t list = 1;       // cue list (1-8)

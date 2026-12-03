@@ -133,7 +133,7 @@ Build and test on the WROOM-32 boards already on hand. For the permanent install
 - **Enclosure:** Plastic IP65 box (metal blocks Bluetooth), cable gland for power and Ethernet, mounted high and out of direct sun.
 - **Placement:** Central to the lights. Add a second node if one can't reach the far group (about 100 ft away).
 - **Front-panel basics:** *(built differently)* the board's BOOT button turns pairing mode on or off with a press, starts the access point when held 3 s, and resets the network settings and passwords when held 10 s. The on-board LED shows network and data state.
-- **Labelling:** each node is labelled with its name (`aethernode-1`…) and its own access-point password (each board makes one at first boot).
+- **Labelling:** each node is labelled with its name (`aethernode-1`…). Every node's access point starts with the password `aethernode` (0.30.1), so set an admin password at each site.
 - **Spare:** keep one flashed, configured spare per event. A backup config restores it in a minute.
 - **Power quality:** use a known-good 5 V supply. Brownout detection is on, so a sagging supply restarts the node into its power-up look instead of leaving it in a strange state.
 

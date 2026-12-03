@@ -311,7 +311,7 @@ FixtureValues Playback::currentOutput(uint8_t lightId) const {
   return merger_.merged(static_cast<size_t>(i));  // before grand master: it's applied after
 }
 
-void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve c) {
+void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve c, uint16_t owner) {
   if (id == 0) return;
   LightState &s = st_[id];
   s.from = s.active ? s.cur : currentOutput(id);  // fade from what the light shows now
@@ -320,7 +320,79 @@ void Playback::fadeTo(uint8_t id, const FixtureValues &v, uint32_t ms, FadeCurve
   s.setDur(ms);
   s.scurve = c == FadeCurve::SCurve;
   s.active = true;
+  s.releasing = s.ending = false;
+  owner_[id] = owner;
   if (ms == 0) s.cur = v;
+}
+
+void Playback::releaseOwned(uint16_t owner, uint32_t ms) {
+  if (!owner) return;
+  const uint32_t now = clock_.millis();
+  for (int id = 1; id < 256; id++) {
+    if (owner_[id] != owner) continue;
+    owner_[id] = 0;
+    LightState *sp = st_.find(static_cast<uint8_t>(id));
+    if (!sp || !sp->active || sp->releasing) continue;
+    LightState &s = *sp;
+    s.from = s.cur;
+    s.to = s.cur;  // the colour stays while the intensity goes out
+    s.to.dim = 0;  // (an effect keeps running as it fades)
+    s.start = now;
+    s.setDur(ms);
+    s.scurve = false;
+    s.releasing = true;
+    s.ending = false;
+    if (ms == 0) s.cur = s.to;
+  }
+}
+
+bool Playback::releaseScene(uint16_t id, int32_t fadeMs) {
+  const Scene *s = findScene(show_, id);
+  if (!s) return false;
+  releaseOwned(id, fadeMs < 0 ? s->fadeMs : static_cast<uint32_t>(fadeMs));
+  if (scene_ == id) scene_ = 0;
+  return true;
+}
+
+bool Playback::releaseList(uint8_t list, int32_t fadeMs) {
+  ListState *st = state(list);
+  const std::vector<Cue> *cs = cues(list);
+  if (!st || !cs) return false;
+  uint32_t ms = 0;
+  if (fadeMs >= 0) ms = static_cast<uint32_t>(fadeMs);
+  else if (st->cue >= 0 && static_cast<size_t>(st->cue) < cs->size()) {
+    const Cue &c = (*cs)[static_cast<size_t>(st->cue)];
+    const Scene *s = findScene(show_, c.sceneId);
+    ms = c.fadeMs >= 0 ? static_cast<uint32_t>(c.fadeMs) : (s ? s->fadeMs : 0);
+  }
+  releaseOwned(static_cast<uint16_t>(kListOwner | list), ms);
+  *st = ListState();
+  return true;
+}
+
+Playback::Renumber Playback::renumberScene(uint16_t from, uint16_t to) {
+  if (to < 1 || to > 999) return Renumber::Bad;
+  Scene *s = nullptr;
+  for (Scene &x : show_.scenes)
+    if (x.id == from) s = &x;
+  if (!s) return Renumber::NoScene;
+  if (from == to) return Renumber::Done;
+  if (findScene(show_, to)) return Renumber::Taken;
+  s->id = to;
+  for (CueList &l : show_.lists)
+    for (Cue &c : l.cues)
+      if (c.sceneId == from) c.sceneId = to;
+  for (ScheduleEvent &e : show_.schedule)
+    if (e.act == ScheduleEvent::Do::Look && e.look == from) e.look = to;
+  if (show_.powerUpScene == from) show_.powerUpScene = to;
+  if (editing_ == from) editing_ = to;
+  if (scene_ == from) scene_ = to;
+  for (ListState &l : lists_)
+    if (l.cueScene == from) l.cueScene = to;
+  for (uint16_t &o : owner_)
+    if (o == from) o = to;
+  std::sort(show_.scenes.begin(), show_.scenes.end(), [](const Scene &a, const Scene &b) { return a.id < b.id; });
+  return Renumber::Done;
 }
 
 // ---- the programmer ----------------------------------------------------------------------------
@@ -333,7 +405,7 @@ void Playback::progTo(uint8_t id, const FixtureValues &v, uint32_t ms) {
   s.start = clock_.millis();
   s.setDur(ms);
   s.scurve = 0;
-  s.releasing = false;
+  s.releasing = s.ending = false;
   s.active = true;
   if (ms == 0) s.cur = v;
   if (onWake && lit(v)) onWake(id);
@@ -349,6 +421,7 @@ void Playback::progRelease(uint8_t id, uint32_t ms) {
   s.start = clock_.millis();
   s.setDur(ms);
   s.releasing = true;
+  s.ending = false;
   if (ms == 0) {
     s.active = s.releasing = false;
     const int i = patch_.indexOfLight(id);
@@ -411,7 +484,7 @@ bool Playback::updateScene(uint16_t id) {
   // on stage. Only those: the look's other lights stay as the stage has them (A-144: updating a
   // look by id that wasn't on stage snapped all of its lights on).
   for (int lid = 1; lid < 256; lid++)
-    if (inProgrammer(static_cast<uint8_t>(lid))) fadeTo(static_cast<uint8_t>(lid), prog_[lid].to, 0, s->curve);
+    if (inProgrammer(static_cast<uint8_t>(lid))) fadeTo(static_cast<uint8_t>(lid), prog_[lid].to, 0, s->curve, s->id);
   clearProgrammer(0);
   return true;
 }
@@ -423,7 +496,7 @@ bool Playback::goScene(uint16_t id, int32_t fadeMs) {
   if (!s) return false;
   const uint32_t ms = fadeMs < 0 ? s->fadeMs : static_cast<uint32_t>(fadeMs);
   for (const SceneLight &l : s->lights) {
-    fadeTo(l.lightId, l.v, ms, s->curve);
+    fadeTo(l.lightId, l.v, ms, s->curve, id);
     if (onWake && lit(l.v)) onWake(l.lightId);
     if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
   }
@@ -444,7 +517,7 @@ uint16_t Playback::fadingScene(uint32_t &leftMs) const {
 void Playback::resumeScene(uint16_t id, uint32_t leftMs) {
   const Scene *s = findScene(show_, id);
   if (!s) return;
-  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, leftMs, s->curve);
+  for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, leftMs, s->curve, id);
   scene_ = id;
   sceneAt_ = clock_.millis() + leftMs;
 }
@@ -479,7 +552,7 @@ void Playback::resume(const CueTiming &t) {
   if (t.fadeLeftMs) {
     const Cue &c = (*cs)[static_cast<size_t>(st->cue)];
     if (const Scene *s = findScene(show_, c.sceneId))
-      for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, t.fadeLeftMs, s->curve);
+      for (const SceneLight &l : s->lights) fadeTo(l.lightId, l.v, t.fadeLeftMs, s->curve, static_cast<uint16_t>(kListOwner | t.list));
   }
   st->fadeAt = now + t.fadeLeftMs;
   if (t.follow) st->followArmed = true, st->fadeEnd = now + t.followLeftMs;
@@ -590,7 +663,7 @@ void Playback::applyCue(uint8_t list, size_t index) {
   const uint32_t ms = c.fadeMs >= 0 ? static_cast<uint32_t>(c.fadeMs) : (s ? s->fadeMs : 0);
   if (s)
     for (const SceneLight &l : s->lights) {
-      fadeTo(l.lightId, l.v, ms, s->curve);
+      fadeTo(l.lightId, l.v, ms, s->curve, static_cast<uint16_t>(kListOwner | list));
       if (onWake && lit(l.v)) onWake(l.lightId);
       if (onFire && fxOneShot(l.v.fxEffect())) onFire(l.lightId);
     }
@@ -685,8 +758,9 @@ bool Playback::cueGoTo(size_t index, uint8_t list) {
 }
 
 void Playback::release() {
-  for (LightState &s : st_) s.active = false;
+  for (LightState &s : st_) s.active = s.releasing = false;
   for (LightState &s : prog_) s.active = s.releasing = false;
+  for (uint16_t &o : owner_) o = 0;
   editing_ = 0;
   merger_.releaseAll(SourceKind::Playback);
   for (ListState &l : lists_) l = ListState();
@@ -778,13 +852,27 @@ void Playback::tick() {
     }
     LightState &s = st_[id];
     LightState &p = prog_[id];
-    if (s.active) step(s, s.to);
     const int i = patch_.indexOfLight(static_cast<uint8_t>(id));
+    // Released, and its fade-out is done: its last value (dark) goes out this tick, and it is let
+    // go on the next. Letting go at once left a bulb on the last step before dark (about 1%).
+    if (s.active && step(s, s.to) && s.releasing) {
+      if (!s.ending) {
+        s.ending = true;
+      } else {
+        s.active = s.releasing = s.ending = false;
+        if (!p.active) {
+          if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
+          continue;
+        }
+      }
+    }
     if (p.active) {
       // Releasing: back to the look under it, or out if there's none
       const bool done = step(p, p.releasing ? (s.active ? s.cur : FixtureValues()) : p.to);
-      if (p.releasing && done) {
-        p.active = p.releasing = false;
+      if (p.releasing && done && !s.active && !p.ending) {
+        p.ending = true;  // out, with nothing under it: dark goes out first (see above)
+      } else if (p.releasing && done) {
+        p.active = p.releasing = p.ending = false;
         if (!s.active) {
           if (i >= 0) merger_.releaseDirect(SourceKind::Playback, static_cast<size_t>(i));
           continue;

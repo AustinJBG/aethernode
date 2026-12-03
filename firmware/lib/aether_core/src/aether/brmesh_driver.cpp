@@ -213,7 +213,7 @@ void BrMeshDriver::tick() {
     state_ = State::Gap;
     stateStartMs_ = now;
   }
-  if (state_ == State::Gap && now - stateStartMs_ >= (retryGapMs_ ? retryGapMs_ : tun_.gapMs)) state_ = State::Idle;
+  if (state_ == State::Gap && now - stateStartMs_ >= gapNow()) state_ = State::Idle;
   if (state_ != State::Idle || paused_) return;
   if (order_.empty()) rush_ = false;
   if (tun_.refresh1Ms || tun_.refresh2Ms) {

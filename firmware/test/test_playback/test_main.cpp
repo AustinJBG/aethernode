@@ -1046,8 +1046,154 @@ void test_schedule_not_run_twice_over_a_leader_change() {
   TEST_ASSERT_EQUAL(1, m.pb.runSchedule(100, 3, 18 * 60 + 32));
 }
 
+// 0.30.0: Release on one scene. Scene 1 holds lights 1 and 2, then scene 2 takes light 2. Releasing
+// scene 1 fades light 1 out over scene 1's fade and lets it go; light 2 stays on scene 2.
+void test_release_a_scene() {
+  Rig r;
+  r.scene(1, 1000, fv(200, 255, 0, 0), fv(200, 0, 255, 0));
+  Scene &two = r.scene(2, 0, fv(0, 0, 0, 0), fv(150, 0, 0, 255));
+  two.lights = {{2, fv(150, 0, 0, 255)}};
+  TEST_ASSERT_TRUE(r.pb.goScene(1, 0));
+  TEST_ASSERT_TRUE(r.pb.goScene(2));
+  r.run(50);
+  TEST_ASSERT_EQUAL(1, r.pb.owner(1));
+  TEST_ASSERT_EQUAL(2, r.pb.owner(2));
+  TEST_ASSERT_TRUE(r.pb.releaseScene(1));
+  r.run(500);
+  const uint8_t half = r.drv.last(1)->dim;
+  TEST_ASSERT_TRUE_MESSAGE(half > 60 && half < 140, std::to_string(half).c_str());  // halfway out
+  TEST_ASSERT_EQUAL(255, r.drv.last(1)->r);  // its colour stays as it fades
+  r.run(600);
+  TEST_ASSERT_FALSE(r.pb.controls(1));  // let go
+  TEST_ASSERT_EQUAL(0, r.drv.last(1)->dim);
+  TEST_ASSERT_TRUE(r.pb.controls(2));
+  TEST_ASSERT_EQUAL(150, r.drv.last(2)->dim);
+  TEST_ASSERT_EQUAL(255, r.drv.last(2)->b);
+  // releasing it again, or a scene that isn't there, changes nothing
+  TEST_ASSERT_TRUE(r.pb.releaseScene(1));
+  TEST_ASSERT_FALSE(r.pb.releaseScene(7));
+  r.run(50);
+  TEST_ASSERT_EQUAL(150, r.drv.last(2)->dim);
+  // a given fade: 0 lets go at once
+  TEST_ASSERT_TRUE(r.pb.releaseScene(2, 0));
+  r.run(20);
+  TEST_ASSERT_FALSE(r.pb.controls(2));
+}
+
+// Go on a scene while it is releasing takes it back up; the programmer over a released light keeps it
+void test_release_then_go_again_and_the_programmer() {
+  Rig r;
+  r.scene(1, 1000, fv(200, 255, 0, 0), fv(200, 0, 255, 0));
+  r.pb.goScene(1, 0);
+  r.run(50);
+  r.pb.releaseScene(1);
+  r.run(300);
+  r.pb.goScene(1, 0);
+  r.run(1500);
+  TEST_ASSERT_TRUE(r.pb.controls(1));
+  TEST_ASSERT_EQUAL(200, r.drv.last(1)->dim);
+  TEST_ASSERT_EQUAL(1, r.pb.owner(1));
+  // light 2 in the programmer: releasing the scene lets light 1 go, light 2 stays as programmed
+  TEST_ASSERT_TRUE(r.pb.setLight(2, fv(90, 1, 2, 3)));
+  r.pb.releaseScene(1, 0);
+  r.run(50);
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  TEST_ASSERT_TRUE(r.pb.controls(2));
+  TEST_ASSERT_EQUAL(90, r.drv.last(2)->dim);
+  // and clearing the programmer then: nothing under it, so the light goes out
+  r.pb.clearProgrammer(0);
+  r.run(50);
+  TEST_ASSERT_FALSE(r.pb.controls(2));
+  // over a fade too, and dark is the last value it gets (it used to stop a step short of dark)
+  TEST_ASSERT_TRUE(r.pb.setLight(2, fv(200, 1, 2, 3)));
+  r.run(20);
+  r.pb.clearProgrammer(300);
+  r.run(400);
+  TEST_ASSERT_FALSE(r.pb.controls(2));
+  TEST_ASSERT_EQUAL(0, r.drv.last(2)->dim);
+}
+
+// Release on a cuelist: the lights its cues hold fade out over the current cue's fade, the list
+// goes back to before cue 1 (GO runs cue 1), and a scene recalled on its own is left alone
+void test_release_a_cuelist() {
+  Rig r;
+  r.scene(1, 400, fv(255, 10, 0, 0), fv(255, 20, 0, 0));
+  r.scene(2, 400, fv(255, 30, 0, 0), fv(255, 40, 0, 0));
+  Scene &solo = r.scene(3, 0, fv(0, 0, 0, 0), fv(0, 0, 0, 0));
+  solo.lights = {{2, fv(77, 0, 0, 9)}};
+  for (uint16_t id : {1, 2}) {
+    Cue c;
+    c.sceneId = id;
+    r.show.lists[0].cues.push_back(c);
+  }
+  TEST_ASSERT_TRUE(r.pb.cueGo());
+  TEST_ASSERT_TRUE(r.pb.cueGo());  // cue 2
+  r.run(500);
+  TEST_ASSERT_EQUAL(1, r.pb.currentCue());
+  TEST_ASSERT_EQUAL(Playback::kListOwner | 1, r.pb.owner(1));
+  r.pb.goScene(3);  // light 2 now belongs to scene 3
+  r.run(50);
+  TEST_ASSERT_TRUE(r.pb.releaseList(1));
+  TEST_ASSERT_EQUAL(-1, r.pb.currentCue());
+  r.run(200);
+  TEST_ASSERT_TRUE(r.drv.last(1)->dim < 200);  // fading out over cue 2's 400 ms
+  r.run(300);
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  TEST_ASSERT_TRUE(r.pb.controls(2));
+  TEST_ASSERT_EQUAL(77, r.drv.last(2)->dim);
+  TEST_ASSERT_TRUE(r.pb.cueGo());  // cue 1 again
+  r.run(500);
+  TEST_ASSERT_EQUAL(0, r.pb.currentCue());
+  TEST_ASSERT_EQUAL(10, r.drv.last(1)->r);
+  TEST_ASSERT_FALSE(r.pb.releaseList(5));  // no such list
+  // Release All still lets everything go, owners too
+  r.pb.release();
+  TEST_ASSERT_EQUAL(0, r.pb.owner(1));
+  TEST_ASSERT_EQUAL(0, r.pb.owner(2));
+}
+
+// 0.30.0: a scene's number changes, and everything that used it follows
+void test_renumber_a_scene() {
+  Rig r;
+  r.scene(4, 0, fv(255, 1, 0, 0), fv(255, 2, 0, 0));
+  r.scene(5, 0, fv(255, 3, 0, 0), fv(255, 4, 0, 0));
+  Cue c;
+  c.sceneId = 4;
+  r.show.lists[0].cues.push_back(c);
+  ScheduleEvent ev;
+  ev.look = 4;
+  r.show.schedule = {ev};
+  r.show.powerUpScene = 4;
+  r.pb.goScene(4);
+  r.run(20);
+  TEST_ASSERT_TRUE(Playback::Renumber::Taken == r.pb.renumberScene(4, 5));
+  TEST_ASSERT_TRUE(Playback::Renumber::Bad == r.pb.renumberScene(4, 0));
+  TEST_ASSERT_TRUE(Playback::Renumber::Bad == r.pb.renumberScene(4, 1000));
+  TEST_ASSERT_TRUE(Playback::Renumber::NoScene == r.pb.renumberScene(9, 1));
+  TEST_ASSERT_TRUE(Playback::Renumber::Done == r.pb.renumberScene(4, 1));
+  TEST_ASSERT_EQUAL(1, r.show.scenes[0].id);  // kept in order of number
+  TEST_ASSERT_EQUAL(5, r.show.scenes[1].id);
+  TEST_ASSERT_EQUAL(1, r.show.lists[0].cues[0].sceneId);
+  TEST_ASSERT_EQUAL(1, r.show.schedule[0].look);
+  TEST_ASSERT_EQUAL(1, r.show.powerUpScene);
+  TEST_ASSERT_EQUAL(1, r.pb.owner(1));  // what's on stage is scene 1 now: its Release works
+  TEST_ASSERT_TRUE(r.pb.releaseScene(1, 0));
+  r.run(20);
+  TEST_ASSERT_FALSE(r.pb.controls(1));
+  // the show still saves and loads with the new number
+  Show back;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(showFromJson(showToJson(r.show), back, err), err.c_str());
+  TEST_ASSERT_EQUAL(1, back.lists[0].cues[0].sceneId);
+  TEST_ASSERT_TRUE(Playback::Renumber::Done == r.pb.renumberScene(5, 5));  // its own number: nothing to do
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_release_a_scene);
+  RUN_TEST(test_release_then_go_again_and_the_programmer);
+  RUN_TEST(test_release_a_cuelist);
+  RUN_TEST(test_renumber_a_scene);
   RUN_TEST(test_schedule_not_run_twice_over_a_leader_change);
   RUN_TEST(test_a_failure_at_any_allocation_is_caught);
   RUN_TEST(test_show_json_ct_gm);

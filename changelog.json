@@ -1,6 +1,99 @@
 {
   "releases": [
     {
+      "version": "0.30.2",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "The page fits a phone",
+          "detail": "On a phone every tab fits across the top without scrolling sideways, the header scrolls away instead of taking a quarter of the screen, and each fixture on the Fixtures tab is a card (number and name, then DMX, white, speed and light each on a line) instead of a row squeezed sideways."
+        },
+        {
+          "type": "changed",
+          "title": "Buttons in the same places everywhere",
+          "detail": "RELEASE sits left of GO, and GO is the widest, on a cuelist, on each scene card and in show mode. A scene card has Delete beside its name (as cuelists and groups have Rename and Delete in their header), its editing buttons in one row, and RELEASE and GO at the bottom."
+        },
+        {
+          "type": "fixed",
+          "title": "The grand master fader went missing",
+          "detail": "The grand master fader was hidden whenever the fixtures selected weren't Aputure lights, and the Aputure green/magenta encoder showed the master's colours: the two shared a name in the page's styles."
+        },
+        {
+          "type": "fixed",
+          "title": "First setup from a phone says where the node will be",
+          "detail": "A phone's sign-in window for the node's own Wi-Fi closes, or stops, when the node joins your network, so it couldn't follow the node there. The page now says up front, on the node's own Wi-Fi, which address to open in the browser afterwards (its name.local), and the access point stays up 30 s after joining instead of 12 so there is time to read it."
+        },
+        {
+          "type": "fixed",
+          "title": "RELEASE lined up with BACK and GO",
+          "detail": "RELEASE sat lower than BACK and GO."
+        }
+      ]
+    },
+    {
+      "version": "0.30.1",
+      "stage": "Alpha",
+      "date": "2026-12-02",
+      "entries": [
+        {
+          "type": "changed",
+          "title": "Every node's own Wi-Fi password is aethernode",
+          "detail": "A new node's access point, and a cluster's, now use the password aethernode, so the first node is easy to join from a laptop, tablet or phone: join its Wi-Fi and the setup page opens by itself, or browse to 192.168.4.1. From 0.19.15 to 0.30.0 each board made its own random password, and a cluster's was made from its key; a node set up then keeps a password it saved until you change it on Setup, and clusters go to aethernode unless one was chosen. Anyone who knows the default can join the node's own Wi-Fi, so set an admin password at each site: with one set they can't change anything."
+        }
+      ]
+    },
+    {
+      "version": "0.30.0",
+      "stage": "Alpha",
+      "date": "2026-12-02",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Release on scenes and cuelists",
+          "detail": "Each scene has a Release button, and each cuelist a RELEASE beside BACK and GO, in the Scenes and Cuelists tabs and in show mode. Release fades out the lights that scene or cuelist holds (over the scene's fade, or the current cue's) and lets them go: back to the console, or to the programmer over them. Lights another scene or a cue has taken since stay. A released cuelist goes back to before cue 1, so GO runs cue 1. Release All still lets go of everything. API: /api/scene/<n>/release, /api/list/<n>/release, /api/cue/release; OSC: /look/<n>/release, /list/<n>/release, /cue/release. A restart or a new leader forgets which scene holds which light, so Release then lets go only of lights recalled since; Release All always works."
+        },
+        {
+          "type": "added",
+          "title": "Change a scene's number",
+          "detail": "Tap a scene's number or name to change either one (1-999). Cues, schedule events and the power-up scene follow the new number. A number another scene has is refused. API: number on /api/scene/<n>/set."
+        },
+        {
+          "type": "changed",
+          "title": "Names as on an Onyx console",
+          "detail": "Live is now Programmer, Cues is Cuelists, Looks are Scenes, Lights is Fixtures, Clear all is Release All and Master is Grand Master. The API and OSC addresses are unchanged: /api/look/... and /look/... still work."
+        },
+        {
+          "type": "fixed",
+          "title": "Show mode on a wide screen",
+          "detail": "Show mode squeezed the whole page, header included, into two narrow columns on a wide screen. It now fills the screen: the output and submasters on the left, the cuelists and scenes beside them."
+        },
+        {
+          "type": "fixed",
+          "title": "Clearing the programmer over a fade goes fully dark",
+          "detail": "With nothing under it, a light cleared from the programmer with a fade stopped one step short of dark and stayed faintly lit (about 1%). It now gets dark as its last value before it is let go."
+        }
+      ]
+    },
+    {
+      "version": "0.29.0",
+      "stage": "Alpha",
+      "date": "2026-12-02",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Bulb timing for groups, on the Output page",
+          "detail": "Dimming several bulbs at once looked jittery: each bulb needs its own message, so a group gets each new level one bulb after another, and the next level starts before the last bulb has the one before. Setup > Output now has the two timings that matter while several bulbs change: each bulb's send time and the gap between bulbs. They take effect at once, without a restart, and the page shows how long a pass over your bulbs takes. Console: tune busygap."
+        },
+        {
+          "type": "changed",
+          "title": "Groups of bulbs change together sooner",
+          "detail": "While 4 or more bulbs wait for a value, the gap between one bulb's message and the next is 3 ms instead of 10, so a pass over 8 bulbs takes about 184 ms instead of 240. A bulb that misses a value still gets it again 120 ms later. Not yet tried on hardware."
+        }
+      ]
+    },
+    {
       "version": "0.28.0",
       "stage": "Alpha",
       "date": "2026-12-01",

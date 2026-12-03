@@ -56,6 +56,10 @@ struct BrMeshTunables {
   // across 16 bulbs reached the last 0.9 s after the first, a visible ripple. Needs refresh1Ms.
   uint16_t busyDurMs = 0;
   uint8_t busyQueue = 4;
+  // In a rush, the gap between commands (0 = gapMs). Several bulbs dimmed together get their
+  // values one after another; the gap is most of what isn't air time, so a shorter one brings the
+  // last bulb's value sooner (8 bulbs at 20 ms + 10 ms gap: 240 ms for a pass; with 3 ms, 184 ms)
+  uint16_t busyGapMs = 0;
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
 };
 
@@ -119,6 +123,12 @@ class BrMeshDriver : public OutputDriver {
   bool lastSent(uint8_t lightId, LightCommand &out) const;
 
  private:
+  // The gap before the next command: a failed start's back-off, else the rush's (busyGapMs) while
+  // several lights wait, else gapMs
+  uint32_t gapNow() const {
+    if (retryGapMs_) return retryGapMs_;
+    return rush_ && tun_.busyGapMs ? tun_.busyGapMs : tun_.gapMs;
+  }
   enum class State { Idle, Advertising, Gap };
 
   struct Slot {

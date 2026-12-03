@@ -3,7 +3,7 @@
 #include <ESPmDNS.h>
 #include <cstring>
 #include <WiFi.h>
-#include <mbedtls/sha256.h>
+#include "aether/access.h"
 #ifdef AETHER_ETH
 #include <ETH.h>
 #endif
@@ -83,16 +83,9 @@ std::string Net::clusterApSsid(const NodeConfig &c) {
 }
 
 std::string Net::clusterApPass(const NodeConfig &c) {
-  if (!c.clusterApPass.empty()) return c.clusterApPass;
-  // 12 characters from the cluster key: the same on every member, and nothing to type in twice
-  uint8_t in[16 + 10], h[32];
-  memcpy(in, c.clusterKey, 16);
-  memcpy(in + 16, "aether ap!", 10);
-  mbedtls_sha256_ret(in, sizeof(in), h, 0);
-  static const char kAlpha[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no 0/o, 1/l/i
-  std::string p;
-  for (int i = 0; i < 12; i++) p += kAlpha[h[i] % (sizeof(kAlpha) - 1)];
-  return p;
+  // One chosen on Setup, or the default every node starts with (0.30.1: it used to be made from
+  // the cluster key, which nobody could guess at a new site, or remember)
+  return c.clusterApPass.empty() ? std::string(access::kDefaultApPass) : c.clusterApPass;
 }
 
 void Net::startAccessPoint() {

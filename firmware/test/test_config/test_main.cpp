@@ -42,6 +42,8 @@ static NodeConfig everyField() {
   c.ntp = "time.example.org";
   c.localPriority = 120;
   c.sendMs = 35;
+  c.bulbBusyMs = 30;
+  c.bulbGapMs = 7;
   c.aputureSpeed = 20;
   c.bulbSpeed = 25;
   c.otaFeed = "https://example.org/ota/latest.json";
@@ -118,7 +120,7 @@ static void expectSame(const NodeConfig &a, const NodeConfig &b) {
   SAME(name); SAME(wifiSsid); SAME(wifiPass); SAME(apPass); SAME(forceAp); SAME(apFallbackS);
   SAME(staticIp); SAME(staticMask); SAME(staticGateway); SAME(staticDns);
   SAME(universe); SAME(startAddress); SAME(sacn); SAME(artnet); SAME(multicast); SAME(osc); SAME(oscPort);
-  SAME(tz); SAME(ntp); SAME(localPriority); SAME(sendMs); SAME(aputureSpeed); SAME(bulbSpeed);
+  SAME(tz); SAME(ntp); SAME(localPriority); SAME(sendMs); SAME(bulbBusyMs); SAME(bulbGapMs); SAME(aputureSpeed); SAME(bulbSpeed);
   SAME(otaFeed); SAME(otaAutoCheck);
   SAME(adminPass); SAME(adminPassCleared); SAME(apiToken); SAME(clusterApPass);
   SAME(hasMeshKey); SAME_BYTES(meshKey); SAME(pairGroup);
@@ -297,6 +299,7 @@ void test_ranges_table() {
   const Range top[] = {{"universe", 1, 63999},   {"startAddress", 1, 512}, {"apFallbackS", 5, 600},
                        {"oscPort", 1024, 65535}, {"pairGroup", 1, 255},    {"localPriority", 1, 200},
                        {"sendMs", 20, 100},      {"aputureSpeed", 0, 100}, {"bulbSpeed", 0, 100},
+                       {"bulbBusyMs", 0, 100},   {"bulbGapMs", 1, 20},
                        {"sidusAddr", 1, 255},    {"clusterChannel", 1, 13}, {"clusterPriority", 0, 255}};
   for (const Range &r : top)
     for (long n : {r.lo - 1, r.lo, r.hi, r.hi + 1}) {
@@ -423,8 +426,29 @@ void test_largest_config_parses() {
   TEST_ASSERT_FALSE(validateConfig(more, err));
 }
 
+// 0.29.0: the send time while several bulbs change is 0 (the normal one) or 10-100 ms: 1-9 is
+// refused and changes nothing
+void test_bulb_busy_gap_in_range() {
+  for (long n : {1L, 5L, 9L}) {
+    NodeConfig c;
+    const std::string before = configToJson(c, true);
+    std::string err;
+    TEST_ASSERT_FALSE(applyConfigJson(("{\"bulbBusyMs\":" + std::to_string(n) + "}").c_str(), c, err));
+    TEST_ASSERT_EQUAL_STRING(before.c_str(), configToJson(c, true).c_str());
+  }
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE(applyConfigJson("{\"bulbBusyMs\":10,\"bulbGapMs\":20}", c, err));
+  TEST_ASSERT_EQUAL(10, c.bulbBusyMs);
+  TEST_ASSERT_EQUAL(20, c.bulbGapMs);
+  NodeConfig d;
+  TEST_ASSERT_EQUAL(20, d.bulbBusyMs);  // the defaults
+  TEST_ASSERT_EQUAL(3, d.bulbGapMs);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_bulb_busy_gap_in_range);
   RUN_TEST(test_every_field_round_trips);
   RUN_TEST(test_admin_pass_cleared_round_trips);
   RUN_TEST(test_shared_fields_round_trip);

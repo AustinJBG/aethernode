@@ -82,7 +82,7 @@ class WifiFallback {
 // access point as it was. The result stays in the status for kShowMs.
 class WifiJoin {
  public:
-  static constexpr uint32_t kJoinMs = 25000, kCloseMs = 12000, kShowMs = 600000;
+  static constexpr uint32_t kJoinMs = 25000, kCloseMs = 30000, kShowMs = 600000;
   enum class State : uint8_t { None, Joining, Joined, Failed };
   enum class Do : uint8_t { None, Save, GiveUp, CloseAp };
   // False while one is under way (joining, or joined with the access point not yet closed)

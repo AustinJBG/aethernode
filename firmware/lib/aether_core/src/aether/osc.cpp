@@ -158,7 +158,8 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
     m2.args = m.args;
     for (const std::string &x : p) m2.address += "/" + x;
     if (!oscToAction(m2, a, err)) return false;
-    if (a.kind != K::CueGo && a.kind != K::CueGoTo && a.kind != K::CueBack) return err = "list: go, back or cue", false;
+    if (a.kind != K::CueGo && a.kind != K::CueGoTo && a.kind != K::CueBack && a.kind != K::ListRelease)
+      return err = "list: go, back, release or cue", false;
     a.list = static_cast<uint8_t>(l);
     return true;
   }
@@ -170,8 +171,13 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
       return true;
     }
     if (p.size() == 2 && p[1] == "back") return a.kind = K::CueBack, true;
+    if (p.size() == 2 && p[1] == "release") {  // the cuelist's lights fade out and are let go
+      a.kind = K::ListRelease;
+      if (!fadeArg(m, 0, a.fadeMs)) return err = "fade must be 0-600 s", false;
+      return true;
+    }
     if (p.size() == 3 && p[2] == "go" && posInt(p[1], a.n)) return a.kind = K::CueGoTo, true;
-    return err = "cue: /cue/go, /cue/back or /cue/<n>/go", false;
+    return err = "cue: /cue/go, /cue/back, /cue/release or /cue/<n>/go", false;
   }
   if (head == "look" || head == "scene") {
     // (A-131: the number was cut to 16 bits by the caller: /look/65537/go ran look 1)
@@ -180,7 +186,12 @@ bool oscToAction(const OscMsg &m, OscAction &a, std::string &err) {
       if (!fadeArg(m, 0, a.fadeMs)) return err = "fade must be 0-600 s", false;
       return true;
     }
-    return err = "look: /look/<1-65535>/go [fade]", false;
+    if (p.size() == 3 && p[2] == "release" && posInt(p[1], a.n) && a.n <= 65535) {
+      a.kind = K::LookRelease;
+      if (!fadeArg(m, 0, a.fadeMs)) return err = "fade must be 0-600 s", false;
+      return true;
+    }
+    return err = "look: /look/<1-65535>/go or /release [fade]", false;
   }
   if (head == "master" && p.size() == 1) {
     if (m.args.empty() || !level(m.args[0], a.level)) return err = "/master takes a level", false;

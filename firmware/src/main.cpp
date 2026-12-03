@@ -128,8 +128,10 @@ static void configChanged() {
   // Idle, every value again now and then: a light switched off and on mid-look comes back to it
   // (A-107, O-19)
   g_driver.tunables().keepAliveMs = 12000;
-  // A cue across many bulbs: short first sends while 4 or more wait, refresh1 repairs a miss (O-10)
-  g_driver.tunables().busyDurMs = 20;
+  // A cue or fader across many bulbs: short first sends with short gaps while 4 or more wait,
+  // refresh1 repairs a miss (O-10; set on the Output page since 0.29.0)
+  g_driver.tunables().busyDurMs = g_cfg.bulbBusyMs;
+  g_driver.tunables().busyGapMs = g_cfg.bulbGapMs;
   g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,
@@ -192,13 +194,9 @@ static void loadSettings() {
       // Defaults for this run only. The stored settings stay as they are until someone chooses
       // new ones (SettingsStore::acceptLoss): another firmware version may well read them.
       g_cfg.forceAp = true;
-      // (its own access-point password for this run, printed below: with no admin password the
-      // access point unlocks everything, and the default one is the word every old node shared)
-      g_cfg.apPass = access::randomApPass(hwRandom);
       g_log.write("WARN stored settings are unreadable: running on defaults with the access point, and keeping them\n");
     } else {
-      save = true;
-      g_cfg.apPass = access::randomApPass(hwRandom);  // this board's own, not the same word on every node
+      save = true;  // (the access-point password is the default: access::kDefaultApPass)
       static const uint8_t ids[] = AETHER_LIGHT_IDS;
       for (uint8_t id : ids)
         if (id) addLight(g_cfg, id);
@@ -670,8 +668,7 @@ void setup() {
   if (!g_cfg.clusterName.empty())  // a member's access point is the cluster's, with the cluster's password
     g_log.printf("Access point: %s, password: %s\n", Net::clusterApSsid(g_cfg).c_str(), Net::clusterApPass(g_cfg).c_str());
   else
-    g_log.printf("Access point password: %s%s\n", g_cfg.apPass.c_str(),
-                 g_cfg.apPass == access::kOldDefaultApPass ? " (the old shared default: change it on the Setup page)" : "");
+    g_log.printf("Access point: %s, password: %s\n", g_cfg.name.c_str(), g_cfg.apPass.c_str());
   const bool imported = ok && importTestLight();
   configChanged();
   g_store.markClean();  // loading isn't a change
