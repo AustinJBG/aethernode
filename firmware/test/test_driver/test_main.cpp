@@ -423,7 +423,8 @@ static void test_keep_alive_waits_its_turn() {
   TEST_ASSERT_FALSE(r.adv.started[1].data == one);  // the new value first
   r.run(100);
   TEST_ASSERT_EQUAL(3, r.adv.started.size());
-  TEST_ASSERT_TRUE(r.adv.started[2].data == one);  // then the keep-alive
+  // then the keep-alive: light 1's value, with a sequence number of its own (0.33.2)
+  TEST_ASSERT_TRUE(r.adv.started[2].data == expectedAdv(1, LightCommand::on(127), 2));
   r.drv.setKeepAliveOk(false);
   const size_t n = r.adv.started.size();
   r.run(5000);
