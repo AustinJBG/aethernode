@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.37.0",
+      "stage": "Alpha",
+      "date": "2026-12-04",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Every node in a cluster sends to every light",
+          "detail": "Each light used to be sent by one node only (the leader, or the node chosen in its Sent by setting), so a bulb out of that node's Bluetooth range stayed dark while every page showed it on, and nobody could tell which node was near which light. Now the leader and every member send every light the leader's values, so each bulb hears whichever node is near it. Sent by is kept in the settings but no longer limits which node sends. A member sends while it is hearing the leader."
+        }
+      ]
+    },
+    {
       "version": "0.36.1",
       "stage": "Alpha",
       "date": "2026-12-04",
