@@ -178,6 +178,9 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["sendMs"] = c.sendMs;
   d["bulbBusyMs"] = c.bulbBusyMs;
   d["bulbGapMs"] = c.bulbGapMs;
+  d["bulbGroupSend"] = c.bulbGroupSend;
+  d["bulbGroupKind"] = c.bulbGroupKind;
+  d["bulbGroupAddr"] = c.bulbGroupAddr;
   d["aputureSpeed"] = c.aputureSpeed;
   d["bulbSpeed"] = c.bulbSpeed;
   d["otaFeed"] = c.otaFeed;
@@ -245,6 +248,7 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.bulbBusyMs && (c.bulbBusyMs < 5 || c.bulbBusyMs > 100))
     return err = "send time while several bulbs change must be 0 (the normal one) or 5-100 ms", false;
   if (c.bulbGapMs < 1 || c.bulbGapMs > 20) return err = "gap while several bulbs change must be 1-20 ms", false;
+  if (c.bulbGroupKind > 15) return err = "group send kind must be 0-15", false;
   if (!c.otaFeed.empty() && !ota_feed::validUrl(c.otaFeed))
     return err = "update feed: an https:// address (at most 255 characters), or empty", false;
   if (c.pairGroup < 1) return err = "pair group must be 1-255", false;
@@ -417,6 +421,9 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readUint(o, "sendMs", n.sendMs, 20, 100, err)) return false;
   if (!readUint(o, "bulbBusyMs", n.bulbBusyMs, 0, 100, err)) return false;
   if (!readUint(o, "bulbGapMs", n.bulbGapMs, 1, 20, err)) return false;
+  if (!readField<bool>(o, "bulbGroupSend", n.bulbGroupSend, err)) return false;
+  if (!readUint(o, "bulbGroupKind", n.bulbGroupKind, 0, 15, err)) return false;
+  if (!readUint(o, "bulbGroupAddr", n.bulbGroupAddr, 0, 255, err)) return false;
   if (!readUint(o, "aputureSpeed", n.aputureSpeed, 0, 100, err)) return false;
   if (!readUint(o, "bulbSpeed", n.bulbSpeed, 0, 100, err)) return false;
   if (!readField<const char *>(o, "otaFeed", n.otaFeed, err)) return false;

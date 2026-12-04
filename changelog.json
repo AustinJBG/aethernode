@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.35.0",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Group send: one command for every bulb in a fade",
+          "detail": "Built ahead of the bulb test, and off unless you turn it on. If the console's gx test finds a command that every bulb obeys at once, the node can use it: when all your bulbs are due the same value (a fade on a group master, a cue that sets them all alike), one command goes out for all of them instead of one per bulb, so each bulb gets about 16 steps of the fade a second at the default send time (50 ms), where with 8 bulbs it got about 5. Bulbs at different levels or colours still get a command each, and the resends after a change stay one per bulb. Turn it on from the USB console with tune gsend and tune gaddr (until a restart), or keep it with the settings bulbGroupSend, bulbGroupKind and bulbGroupAddr. The command reaches every bulb paired into the group, so use it only where one node drives all of them. Steps in docs/protocol-notes.md."
+        }
+      ]
+    },
+    {
       "version": "0.34.0",
       "stage": "Alpha",
       "date": "2026-12-03",

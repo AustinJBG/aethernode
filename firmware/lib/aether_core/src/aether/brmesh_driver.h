@@ -66,6 +66,14 @@ struct BrMeshTunables {
   // last bulb's value sooner (8 bulbs at 20 ms + 10 ms gap: 240 ms for a pass; with 3 ms, 184 ms)
   uint16_t busyGapMs = 0;
   fastcon::AdvLength advLength = fastcon::AdvLength::Esphome;  // AD length byte, see protocol-notes
+  // Group send (0.35.0, off by default; docs/protocol-notes.md "Group commands"): when every light
+  // this driver knows is waiting for the same value (or already has it), one packet with this
+  // layout goes out instead of one per light. The layout is whichever 'gx' candidate the bulbs
+  // obey. The packet reaches every bulb paired into the group, so turn it on only where this node
+  // drives all of them. Refreshes and keep-alives stay single-light packets.
+  bool groupSend = false;
+  uint8_t groupKind = 4;  // low nibble of the first data byte (2 is the single-light command)
+  uint8_t groupAddr = 1;  // the byte after it (the pairing group ID for kind 4)
 };
 
 class BrMeshDriver : public OutputDriver {
@@ -108,6 +116,7 @@ class BrMeshDriver : public OutputDriver {
   bool idle() const { return order_.empty() && raw_.empty() && state_ == State::Idle; }
   size_t queueDepth() const { return order_.size(); }
   uint32_t refreshes() const { return refreshes_; }
+  uint32_t groupSends() const { return groupSends_; }
   uint32_t keepAlives() const { return keepAlives_; }
   // Drops everything waiting. The values dropped aren't lost: cleared() counts up, and NodeCore
   // then sends every light's value again (A-147: a light whose last step was dropped kept the
@@ -194,6 +203,10 @@ class BrMeshDriver : public OutputDriver {
   Ring<RawPacket, kMaxRaw> raw_;
   bool rawTurn_ = true;  // alternate raw and light sends when both are waiting
   void startRaw(uint32_t now);
+  // One packet for every light, if they all want the same value (groupSend). True if it handled
+  // this turn (sent, or the radio refused).
+  bool tryGroupSend(uint32_t now);
+  uint8_t groupAdv_[fastcon::kMaxAdvSize] = {0};
 
   State state_ = State::Idle;
   uint32_t stateStartMs_ = 0;
@@ -203,7 +216,7 @@ class BrMeshDriver : public OutputDriver {
   bool paused_ = false;
 
   // stats
-  uint32_t refreshes_ = 0, keepAlives_ = 0;
+  uint32_t refreshes_ = 0, keepAlives_ = 0, groupSends_ = 0;
   uint32_t sends_ = 0, valuesSent_ = 0, superseded_ = 0, skipped_ = 0, errors_ = 0, maxDepth_ = 0;
   uint32_t latMin_ = 0, latMax_ = 0;
   uint64_t latSum_ = 0;

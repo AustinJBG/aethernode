@@ -95,6 +95,12 @@ struct NodeConfig {
   // 120 ms later repairs. 0.29.0's defaults: 20 ms and 3 ms (before: 20 and 10).
   uint16_t bulbBusyMs = 20;  // 0, or 5-100 (10-100 before 0.33.2)
   uint16_t bulbGapMs = 3;    // 1-20
+  // Group send (0.35.0): when every bulb is due the same value, one packet for the whole pairing
+  // group instead of one each, with the layout a bulb test found ('gx', docs/protocol-notes.md).
+  // Off by default: the packet reaches every bulb paired into the group, this node's or not.
+  bool bulbGroupSend = false;
+  uint8_t bulbGroupKind = 4;  // 0-15
+  uint8_t bulbGroupAddr = 1;  // 0-255
   // Each type's default speed (see FixtureConfig::speed), % a second, 0 = as set. An Aputure
   // light takes about 15 messages a second; the bulbs share about 16 a second between them.
   uint8_t aputureSpeed = 15, bulbSpeed = 15;

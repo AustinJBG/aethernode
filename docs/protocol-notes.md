@@ -94,6 +94,20 @@ Use a node whose lights are paired (all with the same pairing group), on the USB
 6. Optional, only if none worked: repeat steps 2-3 for candidates 1-3 after `gx sub 1`, then `gx sub 0`
    again (the header's low nibble; 0 for every light command we send).
 
+7. If a layout works, turn group send on with it (0.35.0) and fade all the bulbs together:
+   `tune gsend <kind>` and `tune gaddr <address>` (the kind and address `gx` printed for that
+   number; for candidate 1, `tune gsend 4` and `tune gaddr 1`). Then fade every bulb from the
+   control page (a group master or a cue). `tune` shows `group send: on ... (N sent)`, and N should
+   climb during the fade. Compare the fade with `tune gsend off`. This lasts until the node restarts
+   or the settings change; to keep it, set `bulbGroupSend`, `bulbGroupKind` and `bulbGroupAddr`
+   (docs/api.md).
+
+Group send only replaces a packet when every bulb this node drives is due the same value (or
+already has it). Bulbs at different levels or colours still get one packet each, and refreshes and
+keep-alives stay single packets. The group packet reaches every bulb paired into the group, so turn
+it on only where this node drives all of them (not where cluster members share one pairing group's
+bulbs between them).
+
 Send the results back (the numbers and what each did); they go in the table below.
 
 ### Results

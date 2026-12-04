@@ -624,6 +624,124 @@ static void test_radio_down_then_recovers() {
   TEST_ASSERT_TRUE(r.drv.idle());
 }
 
+// ---- Group send (0.35.0) ----
+
+// The group packet for this value with this sequence number (kind 4, group 1: the defaults)
+static std::vector<uint8_t> groupAdv(const LightCommand &cmd, uint8_t seq, uint8_t kind = 4, uint8_t addr = 1) {
+  fastcon::Encoder e;
+  e.setMeshKey(KEY);
+  e.setSequence(seq);
+  uint8_t payload[fastcon::kPayloadSize];
+  const size_t n = e.encodeAddressed(kind, addr, 0, cmd, payload);
+  uint8_t adv[fastcon::kMaxAdvSize];
+  const size_t len = fastcon::Encoder::buildAdv(payload, n, adv);
+  return std::vector<uint8_t>(adv, adv + len);
+}
+
+// Off (the default): three bulbs with one value still get a packet each
+void test_group_send_off_by_default() {
+  Rig r;
+  const LightCommand v = LightCommand::on(80);
+  for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, v, false);
+  r.run(500);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.groupSends());
+}
+
+// On: three bulbs due one value get one group packet, and all three count it as sent
+void test_group_send_one_packet_for_all() {
+  Rig r;
+  r.drv.tunables().groupSend = true;
+  r.drv.tunables().groupKind = 6, r.drv.tunables().groupAddr = 0xff;
+  const LightCommand v = LightCommand::color(100, 10, 20, 30);
+  for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, v, false);
+  r.run(500);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  TEST_ASSERT_TRUE(groupAdv(v, 0, 6, 0xff) == r.adv.started[0].data);
+  TEST_ASSERT_EQUAL(1, r.drv.groupSends());
+  TEST_ASSERT_TRUE(r.drv.idle());
+  for (uint8_t id = 1; id <= 3; id++) {
+    LightCommand last;
+    TEST_ASSERT_TRUE(r.drv.lastSent(id, last));
+    TEST_ASSERT_TRUE(last == v);
+  }
+  // The same value again is skipped as unchanged, as for single sends
+  for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, v, false);
+  r.run(200);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+}
+
+// A fade over the group: every step is one packet, so each bulb gets every step
+void test_group_send_a_fade() {
+  Rig r;
+  r.drv.tunables().groupSend = true;
+  for (int step = 1; step <= 10; step++) {
+    for (uint8_t id = 1; id <= 8; id++) r.drv.send(id, LightCommand::on(static_cast<uint8_t>(step * 10)), false);
+    r.run(60);  // one send time + gap
+  }
+  TEST_ASSERT_EQUAL(10, r.adv.started.size());
+  TEST_ASSERT_EQUAL(10, r.drv.groupSends());
+  TEST_ASSERT_TRUE(groupAdv(LightCommand::on(100), 9) == r.adv.started[9].data);
+}
+
+// Different values, or one bulb holding another value: one packet per bulb, as before
+void test_group_send_only_when_all_agree() {
+  Rig r;
+  r.drv.tunables().groupSend = true;
+  r.drv.send(1, LightCommand::on(50), false);
+  r.drv.send(2, LightCommand::on(60), false);
+  r.drv.send(3, LightCommand::on(50), false);
+  r.run(500);
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  TEST_ASSERT_EQUAL(0, r.drv.groupSends());
+
+  // 1 and 3 go to 60: light 2 already has 60, so one packet does
+  r.drv.send(1, LightCommand::on(60), false);
+  r.drv.send(3, LightCommand::on(60), false);
+  r.run(200);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+  TEST_ASSERT_EQUAL(1, r.drv.groupSends());
+
+  // One light alone changes: its own packet (a group one would be the same, but is no gain)
+  r.drv.send(2, LightCommand::on(70), false);
+  r.run(200);
+  TEST_ASSERT_EQUAL(5, r.adv.started.size());
+  TEST_ASSERT_EQUAL(1, r.drv.groupSends());
+  std::vector<uint8_t> single = r.adv.started[4].data;
+  TEST_ASSERT_TRUE(expectedAdv(2, LightCommand::on(70), 4) == single);
+}
+
+// After a group packet, each bulb's refreshes go out as its own single packet
+void test_group_send_refreshes_are_single() {
+  Rig r;
+  r.drv.tunables().groupSend = true;
+  r.drv.tunables().refresh1Ms = 120;
+  const LightCommand v = LightCommand::on(90);
+  for (uint8_t id = 1; id <= 3; id++) r.drv.send(id, v, false);
+  r.run(600);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());  // the group packet, then a refresh each
+  TEST_ASSERT_EQUAL(1, r.drv.groupSends());
+  for (size_t k = 1; k <= 3; k++) {
+    bool matched = false;
+    for (uint8_t id = 1; id <= 3; id++)
+      for (uint8_t seq = 1; seq <= 3; seq++) matched = matched || expectedAdv(id, v, seq) == r.adv.started[k].data;
+    TEST_ASSERT_TRUE_MESSAGE(matched, "a refresh is a single-light packet");
+  }
+}
+
+// A refused start leaves every value waiting; it goes once the radio takes it
+void test_group_send_refused_then_sent() {
+  Rig r;
+  r.drv.tunables().groupSend = true;
+  r.adv.failNext = true;
+  const LightCommand v = LightCommand::on(40);
+  for (uint8_t id = 1; id <= 4; id++) r.drv.send(id, v, false);
+  r.run(500);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  TEST_ASSERT_EQUAL(1, r.drv.groupSends());
+  TEST_ASSERT_TRUE(r.drv.idle());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_send_timing_burst_and_gap);
@@ -656,5 +774,11 @@ int main(int, char **) {
   RUN_TEST(test_a_group_fader_passes_tightly);
   RUN_TEST(test_rush_gap_off_keeps_normal_gap);
   RUN_TEST(test_radio_down_then_recovers);
+  RUN_TEST(test_group_send_off_by_default);
+  RUN_TEST(test_group_send_one_packet_for_all);
+  RUN_TEST(test_group_send_a_fade);
+  RUN_TEST(test_group_send_only_when_all_agree);
+  RUN_TEST(test_group_send_refreshes_are_single);
+  RUN_TEST(test_group_send_refused_then_sent);
   return UNITY_END();
 }
