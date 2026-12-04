@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.34.0",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Console test: one command for every bulb at once",
+          "detail": "A fade over 8 bulbs needs 8 commands one after another, so each bulb gets only about 5 steps a second. If the bulbs accept one command for their whole group, a fade where they all share a level could go out as one. Nobody has published how that command looks, so the USB console's new gx command sends 14 guesses, one at a time (gx try 1 to gx try 14), and you watch which turns the bulbs red. The steps are in docs/protocol-notes.md. Nothing else changes: lights are still sent one command each."
+        }
+      ]
+    },
+    {
       "version": "0.33.2",
       "stage": "Alpha",
       "date": "2026-12-03",

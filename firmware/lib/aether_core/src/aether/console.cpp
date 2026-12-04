@@ -94,6 +94,11 @@ void Console::printHelp() {
       "  sniff on|off              log every FastCon advertisement heard (research)\n"
       "Duplicate-command tests:\n"
       "  seq [<0-254>] | seq lock | seq unlock   show/set the sequence number, or freeze it\n"
+      "Group command experiment (one packet for a whole group; docs/protocol-notes.md):\n"
+      "  gx                        show the layout and the numbered candidates\n"
+      "  gx try <#>                use candidate # and send it red\n"
+      "  gx kind <0-15> | gx addr <0-255|group> | gx sub <0-15>   set the layout by hand\n"
+      "  gx on [bri] | gx off | gx rgb <r> <g> <b> [bri]   send with the layout (3 copies)\n"
       "  status | stats reset | help\n");
 }
 
@@ -211,6 +216,81 @@ void Console::cmdSeq(const std::vector<std::string> &w) {
   log_.printf("seq=%u%s\n", e.sequence(), e.sequenceLocked() ? " (locked: every packet uses it)" : "");
 }
 
+// Group / broadcast layouts to try on the bulbs. The single-light command is kind 2 with the light
+// ID after it; these swap the kind nibble and/or the address. addr -1 = the pairing group (the
+// group ID every bulb was given when paired, 'tune group', default 1). Kind 2 with the group ID is
+// left out: it is the single command to the light whose ID equals the group ID.
+struct GroupCandidate {
+  uint8_t kind;
+  int16_t addr;
+};
+static const GroupCandidate kGroupCandidates[] = {
+    {4, -1}, {4, 0}, {4, 0xff}, {2, 0}, {2, 0xff}, {3, -1}, {1, -1}, {0, -1},
+    {5, -1}, {6, -1}, {8, -1}, {3, 0xff}, {1, 0xff}, {0, 0xff},
+};
+static constexpr size_t kGroupCandidateCount = sizeof(kGroupCandidates) / sizeof(kGroupCandidates[0]);
+
+uint8_t Console::gxAddr() const {
+  return gxAddr_ < 0 ? pairing_.tunables().group : static_cast<uint8_t>(gxAddr_);
+}
+
+void Console::printGroup() {
+  log_.printf("gx: kind=%u addr=%u%s sub=%u\n", gxKind_, gxAddr(), gxAddr_ < 0 ? " (pairing group)" : "", gxSub_);
+  log_.write("candidates (gx try <#>):");
+  for (size_t i = 0; i < kGroupCandidateCount; i++) {
+    const GroupCandidate &g = kGroupCandidates[i];
+    if (g.addr < 0) log_.printf(" %u=kind %u group", (unsigned)(i + 1), g.kind);
+    else log_.printf(" %u=kind %u addr %u", (unsigned)(i + 1), g.kind, (unsigned)g.addr);
+    log_.write(i + 1 < kGroupCandidateCount ? "," : "\n");
+  }
+}
+
+// Three copies, each its own packet with its own sequence number, through the raw queue (served
+// ahead of light commands)
+void Console::sendGroup(const LightCommand &cmd) {
+  if (!drv_.hasMeshKey()) return log_.write("ERR no mesh key\n");
+  unsigned queued = 0;
+  for (int i = 0; i < 3; i++) {
+    uint8_t p[fastcon::kPayloadSize];
+    if (drv_.encoder().encodeAddressed(gxKind_, gxAddr(), gxSub_, cmd, p) && drv_.sendRaw(p)) queued++;
+  }
+  log_.printf("OK gx kind=%u addr=%u sub=%u sent %u copies\n", gxKind_, gxAddr(), gxSub_, queued);
+}
+
+void Console::cmdGroup(const std::vector<std::string> &w) {
+  long a, b, c, d;
+  if (w.size() == 1) return printGroup();
+  const std::string &s = w[1];
+  if (s == "try" && w.size() == 3) {
+    if (!parseLong(w[2], 1, (long)kGroupCandidateCount, a)) return log_.write("ERR no such candidate ('gx' lists them)\n");
+    gxKind_ = kGroupCandidates[a - 1].kind;
+    gxAddr_ = kGroupCandidates[a - 1].addr;  // (sub stays as set: 'gx sub' then 'gx try')
+    log_.printf("gx try %ld: ", a);
+    return sendGroup(LightCommand::color(127, 255, 0, 0));
+  }
+  if (w.size() == 3 && (s == "kind" || s == "sub" || s == "addr")) {
+    if (s == "addr" && w[2] == "group") gxAddr_ = -1;
+    else if (!parseLong(w[2], 0, s == "addr" ? 255 : 15, a)) return log_.write("ERR bad value\n");
+    else if (s == "kind") gxKind_ = (uint8_t)a;
+    else if (s == "sub") gxSub_ = (uint8_t)a;
+    else gxAddr_ = (int16_t)a;
+    return printGroup();
+  }
+  if (s == "off" && w.size() == 2) return sendGroup(LightCommand::off());
+  if (s == "on" && w.size() <= 3) {
+    a = 127;
+    if (w.size() == 3 && !parseLong(w[2], 1, 127, a)) return log_.write("ERR bri 1-127\n");
+    return sendGroup(LightCommand::on((uint8_t)a));
+  }
+  if (s == "rgb" && (w.size() == 5 || w.size() == 6) && parseLong(w[2], 0, 255, a) && parseLong(w[3], 0, 255, b) &&
+      parseLong(w[4], 0, 255, c)) {
+    d = 127;
+    if (w.size() == 6 && !parseLong(w[5], 1, 127, d)) return log_.write("ERR bri 1-127\n");
+    return sendGroup(LightCommand::color((uint8_t)d, (uint8_t)a, (uint8_t)b, (uint8_t)c));
+  }
+  log_.write("ERR usage: gx | gx try <#> | gx kind|addr|sub <v> | gx on [bri] | gx off | gx rgb <r> <g> <b> [bri]\n");
+}
+
 void Console::handleLine(const std::string &line) {
   const std::vector<std::string> w = splitWords(line);
   if (w.empty()) return;
@@ -295,6 +375,8 @@ void Console::handleLine(const std::string &line) {
   }
 
   if (test_.running() && c != "status") return log_.write("ERR a test is running ('stop' to abort)\n");
+
+  if (c == "gx") return cmdGroup(w);
 
   if (c == "on" || c == "bri") {
     if (!needTargets(w, 1, ids)) return;

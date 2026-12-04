@@ -55,6 +55,13 @@ class Encoder {
   // Encodes a single-light command into the 24-byte manufacturer payload. Returns its length
   // (kPayloadSize), or 0 if there's no mesh key. Each call uses the next sequence number.
   size_t encodeSingle(uint8_t lightId, const LightCommand &cmd, uint8_t out[kPayloadSize]);
+  // The same control command with the layout bytes chosen by the caller: `kind` is the low nibble
+  // of the first data byte (2 = single light), `addr` the byte after it (the light ID for kind 2),
+  // `subtype` the header's low nibble (0 for lights 1-255). For the group / broadcast experiment
+  // (console 'gx', docs/protocol-notes.md): no source documents a group layout yet.
+  // encodeSingle(id, cmd) is encodeAddressed(2, id, 0, cmd).
+  size_t encodeAddressed(uint8_t kind, uint8_t addr, uint8_t subtype, const LightCommand &cmd,
+                         uint8_t out[kPayloadSize]);
   // Scan/wake broadcast (no key needed)
   size_t encodeWake(uint8_t out[kPayloadSize]);
   // Pairs an unpaired bulb: gives it a light ID, group and the new mesh key (no key needed)

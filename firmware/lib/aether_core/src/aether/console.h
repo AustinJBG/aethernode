@@ -45,6 +45,15 @@ class Console {
   void cmdTune(const std::vector<std::string> &w);
   void cmdPair(const std::vector<std::string> &w);
   void cmdSeq(const std::vector<std::string> &w);
+  void cmdGroup(const std::vector<std::string> &w);
+  void sendGroup(const LightCommand &cmd);
+  void printGroup();
+
+  // The group experiment's layout ('gx'): kind nibble, address (-1 = the pairing group), subtype
+  uint8_t gxKind_ = 4;
+  int16_t gxAddr_ = -1;
+  uint8_t gxSub_ = 0;
+  uint8_t gxAddr() const;
 
   BrMeshDriver &drv_;
   ThroughputTest &test_;
