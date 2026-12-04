@@ -206,13 +206,11 @@ bool netSend(const uint8_t *frame, size_t n) {
   if (g_sock < 0 || n > cluster::kMaxFrame || !g_core || !(g_h.onNetwork && g_h.onNetwork())) return false;
   uint8_t pkt[cluster_net::kPrefix + cluster::kMaxFrame];
   const size_t len = cluster_net::wrap(g_selfMac, frame, n, pkt);
-  // Each member we know the address of, and a broadcast for the ones we don't: Hellos and Sessions
-  // (how members find each other, about one a second), or everything while we know of nobody. A
-  // broadcast goes at the slowest Wi-Fi rate and the bulbs' Bluetooth shares the radio, so the
-  // steady traffic (lights' values, the show) goes only to the members. (A campus network may not
-  // pass broadcasts between its access points at all: the clusterPeers setting covers that.)
-  const uint8_t type = n > 3 ? frame[3] : 0;
-  const bool find = type == static_cast<uint8_t>(cluster::Type::Hello) || type == static_cast<uint8_t>(cluster::Type::Session);
+  // A broadcast, and each member we know the address of. Every frame is broadcast (0.36.1): a
+  // campus network that keeps its Wi-Fi clients apart passed the broadcasts but not one packet
+  // sent from node to node, so a member heard the leader's Hellos and never the show it asked
+  // for. The direct copies are for a network that doesn't pass broadcasts between its access
+  // points (the clusterPeers setting); a frame that arrives both ways is taken once.
   const uint32_t self = g_h.ip ? g_h.ip() : 0;
   uint32_t sent[3 * cluster_net::kMaxPeers + 8];
   size_t ns = 0;
@@ -226,7 +224,7 @@ bool netSend(const uint8_t *frame, size_t n) {
   for (const cluster::Member &m : g_core->members()) to(m.ip);
   for (uint32_t ip : g_netPeers.live(g_h.clock->millis())) to(ip);
   for (uint32_t ip : g_cfgPeers) to(ip);
-  if (find || ns == 0) netSendTo(0xFFFFFFFFu, pkt, len);
+  netSendTo(0xFFFFFFFFu, pkt, len);
   return true;
 }
 
