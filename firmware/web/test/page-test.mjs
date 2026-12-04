@@ -751,12 +751,12 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   const last = node.cfgBodies[node.cfgBodies.length - 1] || {};
   check('bulb timing: Save sends both numbers', last.bulbBusyMs === 15 && last.bulbGapMs === 2, JSON.stringify(node.cfgBodies));
   node.cfgBodies = [];
-  el('bulbBusyMs').value = '5';
+  el('bulbBusyMs').value = '4';
   run('saveBulbRush()');
   el('bulbBusyMs').value = '20', el('bulbGapMs').value = '0';
   run('saveBulbRush()');
   await wait(20);
-  check('a send time of 1-9 or a gap of 0 is not sent', node.cfgBodies.length === 0, JSON.stringify(node.cfgBodies));
+  check('a send time of 1-4 or a gap of 0 is not sent', node.cfgBodies.length === 0, JSON.stringify(node.cfgBodies));
   el('bulbBusyMs').value = '0', el('bulbGapMs').value = '3';
   run('saveBulbRush()');
   await wait(20);

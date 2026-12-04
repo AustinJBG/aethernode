@@ -1,6 +1,23 @@
 {
   "releases": [
     {
+      "version": "0.33.2",
+      "stage": "Alpha",
+      "date": "2026-12-03",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A bulb that missed the end of a fade no longer lags 12-15 s",
+          "detail": "After a fade over several bulbs, one bulb sometimes stayed at an old level and only caught up 12-15 seconds later. A bulb misses the odd command, so the node sends each settled value again after 0.12 s and 1 s, but those resends were exact copies of the first packet, with the same sequence number. A bulb that had thrown the first one away (as a duplicate, it seems: the number comes round again every 254 packets, about every 6 s in a fade) threw the copies away too, until the 12 s keep-alive. Every resend and keep-alive now has a new sequence number, and there is a third resend 3 s after the second, so a missed value is put right within about 4 s even if all of them are missed."
+        },
+        {
+          "type": "changed",
+          "title": "Bulb send time can go down to 5 ms while several bulbs change",
+          "detail": "Setup > Output's send time while several bulbs change took 10-100 ms; it now takes 5-100 ms (default still 20). Shorter makes a pass over your bulbs quicker, so each bulb gets more steps of a fade a second and the fade looks smoother; too short and bulbs miss steps, which shows as stutter. Try 10, then 5, with all your bulbs fading together. API: bulbBusyMs."
+        }
+      ]
+    },
+    {
       "version": "0.33.1",
       "stage": "Alpha",
       "date": "2026-12-03",

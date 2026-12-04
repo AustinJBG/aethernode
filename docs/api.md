@@ -430,7 +430,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `oscPort` | 1024-65535 |
   | `tz`, `ntp` | 1-63 characters each (a POSIX time zone string; a time server) |
   | `localPriority`, `sendMs` | 1-200; 20-100 |
-  | `bulbBusyMs`, `bulbGapMs` | While 4 or more bulbs wait for a value: each one's first send, 0 (= `sendMs`) or 10-100 ms (default 20), and the gap between them, 1-20 ms (default 3) |
+  | `bulbBusyMs`, `bulbGapMs` | While 4 or more bulbs wait for a value: each one's first send, 0 (= `sendMs`) or 5-100 ms (default 20), and the gap between them, 1-20 ms (default 3) |
   | `aputureSpeed`, `bulbSpeed` | 0-100 |
   | `otaFeed`, `otaAutoCheck` | An `https://` address up to 255 characters, or empty; true or false. The page uses them, not the node: see [Firmware update](#firmware-update) |
   | `pairGroup` | 1-255 |

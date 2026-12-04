@@ -347,8 +347,8 @@ what a bulb's warm and cold bytes do, or whether some other combination mixes co
 **Speed.** Each command is broadcast for the **send time** (Setup > Output, 50 ms by default),
 so the node sends about 16 commands a second, shared by every light that's changing. Shorter is
 faster but bulbs may miss commands. A bulb misses the odd one anyway, so once a light stops
-changing its last value goes out twice more (after 0.12 s and 1 s), using air time nothing else
-needs: a missed Out or end of a fade corrects itself. **Lights > Bulb tests > Blink test** blinks a light at a set
+changing its last value goes out three more times (after 0.12 s, 1 s and 4 s), each with a new
+sequence number, using air time nothing else needs: a missed Out or end of a fade corrects itself. **Lights > Bulb tests > Blink test** blinks a light at a set
 rate to find where it stops keeping up.
 
 Looks and cues are stored on the board and survive a restart.

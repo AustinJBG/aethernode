@@ -8,7 +8,11 @@
 //
 // Refresh: a bulb misses the odd command, and a light that then stops changing (Out, the end of a
 // fade, a blink) would stay wrong. So once a light's value has settled, it goes out again
-// refresh1Ms and then refresh2Ms after its last send. Refreshes use the air time nothing else
+// refresh1Ms, refresh2Ms and then refresh3Ms after its last send. Each refresh and keep-alive is
+// encoded again, with a fresh sequence number (0.33.2): they used to copy the first send byte for
+// byte, and a bulb that had dropped that packet (as a duplicate of a sequence number it had
+// heard, it seems: the counter wraps every 254 packets, about every 6 s in a fade) dropped every
+// copy too, and caught up only when its sequence memory ran out, about 12-15 s later. Refreshes use the air time nothing else
 // wants: they go out when no new value is waiting. One exception: while other lights keep
 // changing (an effect, a chase) there is always a new value waiting, and a refresh would wait for
 // as long as the effect ran, so a bulb that missed its cue to black stayed lit. A refresh that is
@@ -49,6 +53,7 @@ struct BrMeshTunables {
   uint8_t repeat = 1;                 // transmissions per value (1-5)
   uint16_t refresh1Ms = 0;            // resend a settled value this long after its last send (0 = off)
   uint16_t refresh2Ms = 0;            // and again this long after that (0 = off)
+  uint16_t refresh3Ms = 0;            // and once more this long after that (0 = off)
   uint16_t perLightMinIntervalMs = 0; // min time between transmissions to the same light
   uint16_t keepAliveMs = 0;           // idle: each settled light's value again this often (0 = off)
   // A rush (O-10): once busyQueue or more lights are waiting, each new value's first send is this
@@ -135,7 +140,8 @@ class BrMeshDriver : public OutputDriver {
     bool pending = false;
     LightCommand cmd;
     uint8_t sendsLeft = 0;
-    bool encoded = false;  // adv holds cmd's packet (repeats reuse it, same sequence number)
+    bool encoded = false;  // adv holds cmd's packet (repeats reuse it, same sequence number;
+                           // refreshes and keep-alives get a new one)
     bool firstSendDone = false;
     uint32_t setAtMs = 0;
     uint8_t adv[fastcon::kMaxAdvSize] = {0};
@@ -144,7 +150,7 @@ class BrMeshDriver : public OutputDriver {
     bool refreshing = false;  // the pending send is a refresh
     bool keeping = false;     // ... or a keep-alive
     bool forceNext = false;   // resend(): the next value goes even if it's the same
-    uint8_t refreshStage = 0;  // 0 none due, 1 first refresh due, 2 second due
+    uint8_t refreshStage = 0;  // 0 none due, else which refresh is due (1-3)
     uint32_t refreshAtMs = 0;
 
     bool everSent = false;

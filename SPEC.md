@@ -61,7 +61,8 @@ written, apart from a few lines marked *(not built)* or *(built differently)*.
   for it.
 - **Status and settings (with the secrets left out) can always be read without a login.** It is
   not an option.
-- **Refresh:** a value is sent again 0.12 s and 1 s after its last send. After that, when nothing
+- **Refresh:** a value is sent again 0.12 s, 1 s and 3 s after its last send, each time with a new
+  sequence number (0.33.2; before, the same packet, and no third). After that, when nothing
   else is being sent, each settled light gets its value again in turn: a bulb every 12 s, an
   Aputure light every 15 s, never an Aputure effect (0.24.0; before, nothing was refreshed on a
   timer).

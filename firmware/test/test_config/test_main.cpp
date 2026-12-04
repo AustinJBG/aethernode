@@ -430,10 +430,10 @@ void test_largest_config_parses() {
   TEST_ASSERT_FALSE(validateConfig(more, err));
 }
 
-// 0.29.0: the send time while several bulbs change is 0 (the normal one) or 10-100 ms: 1-9 is
-// refused and changes nothing
+// 0.29.0: the send time while several bulbs change is 0 (the normal one) or 5-100 ms (10-100 before
+// 0.33.2): 1-4 is refused and changes nothing
 void test_bulb_busy_gap_in_range() {
-  for (long n : {1L, 5L, 9L}) {
+  for (long n : {1L, 4L}) {
     NodeConfig c;
     const std::string before = configToJson(c, true);
     std::string err;
@@ -442,8 +442,8 @@ void test_bulb_busy_gap_in_range() {
   }
   NodeConfig c;
   std::string err;
-  TEST_ASSERT_TRUE(applyConfigJson("{\"bulbBusyMs\":10,\"bulbGapMs\":20}", c, err));
-  TEST_ASSERT_EQUAL(10, c.bulbBusyMs);
+  TEST_ASSERT_TRUE(applyConfigJson("{\"bulbBusyMs\":5,\"bulbGapMs\":20}", c, err));
+  TEST_ASSERT_EQUAL(5, c.bulbBusyMs);
   TEST_ASSERT_EQUAL(20, c.bulbGapMs);
   NodeConfig d;
   TEST_ASSERT_EQUAL(20, d.bulbBusyMs);  // the defaults
