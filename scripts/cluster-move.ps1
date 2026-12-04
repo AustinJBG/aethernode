@@ -63,18 +63,23 @@ switch ($Step) {
     $inv = Invoke-RestMethod "http://$Leader/api/cluster/invite" -Headers @{ Authorization = $auth } -TimeoutSec 8
     $body = @{ name = $inv.name; key = $inv.key; channel = $inv.channel } | ConvertTo-Json -Compress
     $inv = $null
+    # Each node sends to the other's address directly too (a network that blocks broadcasts
+    # between access points), and the leader leads
+    Send-Post "http://$Leader/api/config" $auth (@{ clusterPriority = $LeaderPriority; clusterPeers = $Member } | ConvertTo-Json -Compress) | Out-Null
+    Write-Host "$Leader`: cluster priority $LeaderPriority (it leads), sends to $Member directly too."
+    $mauth = $auth
     try {
-      Send-Post "http://$Member/api/cluster/join" $auth $body | Out-Null
+      Send-Post "http://$Member/api/config" $mauth (@{ clusterPeers = $Leader } | ConvertTo-Json -Compress) | Out-Null
     } catch {
       if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in 401, 403) {
-        $auth2 = Get-Auth $Member
-        Send-Post "http://$Member/api/cluster/join" $auth2 $body | Out-Null
+        $mauth = Get-Auth $Member
+        Send-Post "http://$Member/api/config" $mauth (@{ clusterPeers = $Leader } | ConvertTo-Json -Compress) | Out-Null
       } else { throw }
     }
+    Write-Host "$Member`: sends to $Leader directly too."
+    Send-Post "http://$Member/api/cluster/join" $mauth $body | Out-Null
     $body = $null
     Write-Host "$Member joined. It takes the cluster's settings and show within a few seconds."
-    Send-Post "http://$Leader/api/config" $auth (@{ clusterPriority = $LeaderPriority } | ConvertTo-Json -Compress) | Out-Null
-    Write-Host "$Leader's cluster priority is $LeaderPriority (it leads)."
     Start-Sleep -Seconds 15
     Show-Node $Leader
     Show-Node $Member
