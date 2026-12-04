@@ -11,6 +11,15 @@
 namespace aether {
 
 namespace {
+// Join the strongest access point of the network (0.37.1): every channel is looked at, and of the
+// access points with that name the one heard best is taken. (The default joined the first one
+// found, so on a campus with many access points a node could sit on a far one at -85 dBm with a
+// near one in reach.)
+void joinWifi(const char *ssid, const char *pass) {
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  WiFi.begin(ssid, pass);
+}
 #ifdef AETHER_ETH
 volatile bool g_ethUp = false;
 bool g_ethFixed = false;  // a fixed address: up as soon as the cable is
@@ -71,7 +80,7 @@ void Net::begin(const NodeConfig &cfg) {
 #ifndef AETHER_ETH
     if (fixed) WiFi.config(fip, fgw, fmask, fdns);
 #endif
-    WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
+    joinWifi(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
     wifiTried_ = true;
   }
 }
@@ -133,7 +142,7 @@ std::string Net::join(const std::string &ssid, const std::string &pass) {
   probing_ = false;
   WiFi.mode(WIFI_AP_STA);       // (the access point stays up)
   WiFi.setAutoReconnect(false);  // a wrong password is given up after a while, not tried for ever
-  WiFi.begin(ssid.c_str(), pass.c_str());
+  joinWifi(ssid.c_str(), pass.c_str());
   joinSsid_ = ssid;
   joinPass_ = pass;
   joinWhy_ = "";
@@ -240,7 +249,7 @@ void Net::loop() {
         }
         [[fallthrough]];
       case Do::TryAny:
-        WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
+        joinWifi(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());
         break;
       case Do::StopTrying:
         WiFi.disconnect();
@@ -257,7 +266,7 @@ void Net::loop() {
       bool there = false;
       for (int i = 0; i < found; i++) there = there || WiFi.SSID(i) == cfg_.wifiSsid.c_str();
       WiFi.scanDelete();
-      if (there && !staUp) WiFi.begin(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str(), lastChannel_, lastBssid_);
+      if (there && !staUp) joinWifi(cfg_.wifiSsid.c_str(), cfg_.wifiPass.c_str());  // the strongest, not the last one
     } else if (now - probeAt_ > 3000) {
       probing_ = false;
     }

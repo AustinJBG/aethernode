@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.37.1",
+      "stage": "Alpha",
+      "date": "2026-12-04",
+      "entries": [
+        {
+          "type": "fixed",
+          "title": "A node joins the strongest access point",
+          "detail": "A node joined the first access point it found with the network's name, and after a dropout went back to that same one. On a network with many access points it could sit on a far one with a weak signal, dropping off the cluster and hard to reach from a laptop, while a near one was in range. Now it looks on every channel and joins the access point it hears best, each time it connects or reconnects."
+        }
+      ]
+    },
+    {
       "version": "0.37.0",
       "stage": "Alpha",
       "date": "2026-12-04",
