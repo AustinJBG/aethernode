@@ -424,8 +424,12 @@ void showLoop(uint32_t now) {
     g_maxSlot = std::max<uint16_t>(g_maxSlot, f.address + footprint(f.personality) - 1);
     bool s = true;
     if (r == Role::Settling) s = false;
-    else if (r == Role::Leader) s = owner(f) == g_selfId;
-    else if (r == Role::Member) s = owner(f) == g_selfId && leaderFresh && g_hasLive[f.lightId];
+    // Every node sends every light (0.37.0): a bulb hears whichever node is near it, so nobody has
+    // to know which node is close to which light. (One node per light, sentBy, left every light
+    // out of that node's Bluetooth range dark while the page showed it on.) A member sends the
+    // leader's values, while it's hearing them.
+    else if (r == Role::Leader) s = true;
+    else if (r == Role::Member) s = leaderFresh && g_hasLive[f.lightId];
     node.setSends(f.lightId, s);
   }
   if (r == Role::Leader && !g_wasLeader) {
