@@ -87,6 +87,9 @@ const cluster::Core &core();
 uint8_t wifiChannel();
 // This node's ID on the link (its Wi-Fi MAC)
 uint64_t selfId();
+// Cluster frames taken from and sent over the network (0.36.0)
+uint32_t netIn();
+uint32_t netOut();
 
 // ---- release 2: the leader runs the show ----
 // Another node leads: control here (the page, Companion, OSC) goes to it, over the link

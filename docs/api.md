@@ -437,6 +437,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `pairGroup` | 1-255 |
   | `adminPass`, `apiToken` | Up to 64 characters each |
   | `clusterName`, `clusterChannel`, `clusterPriority` | Up to 32 characters; 1-13; 0-255 |
+  | `clusterPeers` | The other members' IPv4 addresses, separated by commas (up to 200 characters; empty = none). Cluster messages go to each over the network as well as by broadcast, for a network that doesn't pass broadcasts between its access points (since 0.36.0). This node's own, not shared |
   | `fixtures[]` | `id` 1-255, `address` 1-512, `personality` (`5ch`, `4ch`, `1ch`, `7ch`, `9ch`), `name` (up to 32), `type` (`mesh` or `aputure`), `speed` (0-100, or 255 = the type's default), `white` (`auto` or `rgbonly`), `rgbWhite` `[r,g,b]`, `sentBy` (a node ID, or empty = the leader), `pos` `[x,y]` 0-255 (its place on the Programmer's map from the top left; `[]` = not placed; left out = kept; since 0.33.0). Aputure lights also `kelvin` 2000-10000 and `colour` (`hsi` or `rgb`) |
   | `groups[]` | `id` 1-255, `name` 1-32 characters, `lights` (light IDs) |
 

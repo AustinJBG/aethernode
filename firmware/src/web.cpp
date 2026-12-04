@@ -823,6 +823,8 @@ void buildStatus(JsonDocument &d) {
       cl["framesIn"] = k.framesIn();
       if (const uint32_t dr = cluster_link::framesDropped()) cl["framesDropped"] = dr;
       cl["framesOut"] = k.framesOut();
+      cl["netIn"] = cluster_link::netIn();    // of those, over the network (0.36.0)
+      cl["netOut"] = cluster_link::netOut();  // UDP packets sent (each frame: a broadcast + one per member)
       cl["rejected"] = k.rejected();
       // While it takes new firmware a node is out of the cluster, and what it knew of it is from
       // before the upload: a leader went on answering "leader" in the second before it
