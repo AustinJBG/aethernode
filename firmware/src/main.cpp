@@ -130,6 +130,7 @@ static void configChanged() {
   g_driver.tunables().advIntervalMax = 0x20;
   g_driver.tunables().refresh1Ms = 120;
   g_driver.tunables().refresh2Ms = 1000;
+  g_driver.tunables().refresh3Ms = 3000;  // 4 s after the value: a missed one isn't left for the 12 s keep-alive
   // Idle, every value again now and then: a light switched off and on mid-look comes back to it
   // (A-107, O-19)
   g_driver.tunables().keepAliveMs = 12000;

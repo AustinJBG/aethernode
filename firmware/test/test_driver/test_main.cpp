@@ -34,6 +34,18 @@ struct Rig {
   }
 };
 
+// The advertisement for this light and value with this sequence number
+static std::vector<uint8_t> expectedAdv(uint8_t id, const LightCommand &cmd, uint8_t seq) {
+  fastcon::Encoder e;
+  e.setMeshKey(KEY);
+  e.setSequence(seq);
+  uint8_t payload[fastcon::kPayloadSize];
+  const size_t n = e.encodeSingle(id, cmd, payload);
+  uint8_t adv[fastcon::kMaxAdvSize];
+  const size_t len = fastcon::Encoder::buildAdv(payload, n, adv);
+  return std::vector<uint8_t>(adv, adv + len);
+}
+
 // Records which light each transmission was for: the watched light whose pending flag cleared.
 struct OrderRig : Rig {
   std::vector<uint8_t> order;
@@ -335,6 +347,47 @@ void test_refresh_waits_for_values_sent_before_but_not_since() {
   TEST_ASSERT_EQUAL(base + 1, r.drv.refreshes());  // and now one is
 }
 
+// 0.33.2: a settled value goes out three more times (0.12 s, 1 s and 3 s after each send), and
+// every copy has a sequence number of its own. They were byte-for-byte copies of the first send,
+// so a bulb that had dropped it (it looks as if as a duplicate sequence number) dropped every
+// copy too, and caught up only at the 12 s keep-alive: in a fade, one bulb 12-15 s behind.
+static void test_refreshes_have_fresh_sequence_numbers() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().refresh3Ms = 3000;
+  r.drv.send(1, LightCommand::on(90), false);
+  r.run(100);
+  TEST_ASSERT_EQUAL(1, r.adv.started.size());
+  r.run(4500);
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+  TEST_ASSERT_EQUAL(3, r.drv.refreshes());
+  TEST_ASSERT_UINT32_WITHIN(5, 120, r.adv.started[1].at - r.adv.started[0].at);
+  TEST_ASSERT_UINT32_WITHIN(5, 1000, r.adv.started[2].at - r.adv.started[1].at);
+  TEST_ASSERT_UINT32_WITHIN(5, 3000, r.adv.started[3].at - r.adv.started[2].at);
+  for (size_t i = 0; i < r.adv.started.size(); i++)
+    TEST_ASSERT_TRUE(r.adv.started[i].data == expectedAdv(1, LightCommand::on(90), static_cast<uint8_t>(i)));
+  r.run(10000);  // and no more
+  TEST_ASSERT_EQUAL(4, r.adv.started.size());
+  TEST_ASSERT_EQUAL(1, r.drv.status().valuesSent);
+}
+
+// A value that changes before its refreshes are done starts them over, at the first
+static void test_a_new_value_starts_the_refreshes_over() {
+  Rig r;
+  r.drv.tunables().refresh1Ms = 120;
+  r.drv.tunables().refresh2Ms = 1000;
+  r.drv.tunables().refresh3Ms = 3000;
+  r.drv.send(1, LightCommand::on(90), false);
+  r.run(1500);  // the send and two refreshes
+  TEST_ASSERT_EQUAL(3, r.adv.started.size());
+  r.drv.send(1, LightCommand::on(40), false);
+  r.run(5000);
+  TEST_ASSERT_EQUAL(7, r.adv.started.size());  // the new value and its three
+  TEST_ASSERT_UINT32_WITHIN(5, 120, r.adv.started[4].at - r.adv.started[3].at);
+  TEST_ASSERT_TRUE(r.adv.started[6].data == expectedAdv(1, LightCommand::on(40), 6));
+}
+
 // A-107: a held look's value goes out again every keepAliveMs (a bulb power-cycled mid-look comes
 // back to it), and its two refreshes aren't started over by it
 static void test_keep_alive_resends_a_held_value() {
@@ -349,7 +402,8 @@ static void test_keep_alive_resends_a_held_value() {
   TEST_ASSERT_EQUAL(7, r.adv.started.size());
   for (size_t i = 1; i < r.adv.started.size(); i++) {
     TEST_ASSERT_TRUE(r.adv.started[i].at - r.adv.started[i - 1].at <= 12100);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(r.adv.started[0].data.data(), r.adv.started[i].data.data(), r.adv.started[0].data.size());
+    // the same value, each time with a new sequence number (0.33.2)
+    TEST_ASSERT_TRUE(r.adv.started[i].data == expectedAdv(1, LightCommand::on(127), static_cast<uint8_t>(i)));
   }
   r.drv.tunables().keepAliveMs = 0;  // off
   r.run(30000);
@@ -589,6 +643,8 @@ int main(int, char **) {
   RUN_TEST(test_refresh_never_passes_a_value_not_yet_sent);
   RUN_TEST(test_refresh_takes_one_slot_in_four_at_most);
   RUN_TEST(test_refresh_waits_for_values_sent_before_but_not_since);
+  RUN_TEST(test_refreshes_have_fresh_sequence_numbers);
+  RUN_TEST(test_a_new_value_starts_the_refreshes_over);
   RUN_TEST(test_keep_alive_resends_a_held_value);
   RUN_TEST(test_keep_alive_waits_its_turn);
   RUN_TEST(test_refused_starts_back_off);

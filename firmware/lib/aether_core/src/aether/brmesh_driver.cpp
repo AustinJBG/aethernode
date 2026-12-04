@@ -66,6 +66,8 @@ bool BrMeshDriver::queueKeepAlive(uint32_t now) {
       s.pending = true;
       s.keeping = true;
       s.sendsLeft = 1;
+      s.encoded = false;  // a fresh sequence number (see the header: a resend that copies a
+                          // packet the bulb dropped is dropped too)
       order_.push_back(id);
       keepAlives_++;
       return true;
@@ -91,13 +93,13 @@ void BrMeshDriver::settled(Slot &s, uint32_t now) {
   s.refreshing = false;
   const uint8_t done = wasRefresh ? s.refreshStage : 0;  // refreshes done so far
   s.refreshStage = 0;
-  if (done < 1 && tun_.refresh1Ms) {
-    s.refreshStage = 1;
-    s.refreshAtMs = now + tun_.refresh1Ms;
-  } else if (done < 2 && tun_.refresh2Ms) {
-    s.refreshStage = 2;
-    s.refreshAtMs = now + tun_.refresh2Ms;
-  }
+  const uint16_t after[3] = {tun_.refresh1Ms, tun_.refresh2Ms, tun_.refresh3Ms};
+  for (uint8_t k = done; k < 3; k++)
+    if (after[k]) {
+      s.refreshStage = static_cast<uint8_t>(k + 1);
+      s.refreshAtMs = now + after[k];
+      return;
+    }
 }
 
 // Queues the next light whose refresh has been due for `lateMs` (round-robin from a cursor), at
@@ -122,6 +124,7 @@ bool BrMeshDriver::queueRefresh(uint32_t now, uint32_t lateMs, bool first) {
       s.pending = true;
       s.refreshing = true;
       s.sendsLeft = 1;
+      s.encoded = false;  // a fresh sequence number
       if (first) order_.push_front(id);
       else order_.push_back(id);
       refreshes_++;
