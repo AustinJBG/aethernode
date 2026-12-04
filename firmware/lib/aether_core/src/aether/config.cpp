@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "cluster_net.h"
+
 #include "json_alloc.h"
 #include "net_policy.h"
 
@@ -194,6 +196,7 @@ std::string configToJson(const NodeConfig &c, bool includeSecrets) {
   d["clusterName"] = c.clusterName;
   d["clusterChannel"] = c.clusterChannel;
   d["clusterPriority"] = c.clusterPriority;
+  d["clusterPeers"] = c.clusterPeers;
   if (includeSecrets && !c.clusterName.empty()) d["clusterKey"] = toHex(c.clusterKey, 16);
   if (includeSecrets && c.hasSidusKeys) {
     d["sidusNetKey"] = toHex(c.sidusNetKey, 16);
@@ -263,6 +266,11 @@ bool validateConfig(const NodeConfig &c, std::string &err) {
   if (c.sidusAddr < 1 || c.sidusAddr > 0x00FF) return err = "Sidus node address must be 1-255", false;
   if (c.clusterName.size() > 32) return err = "cluster name: at most 32 characters", false;
   if (c.clusterChannel < 1 || c.clusterChannel > 13) return err = "cluster channel must be 1-13", false;
+  {
+    std::vector<uint32_t> peers;
+    if (c.clusterPeers.size() > 200 || !cluster_net::parsePeers(c.clusterPeers, peers))
+      return err = "cluster peers: IPv4 addresses separated by commas (at most 200 characters)", false;
+  }
   if (!c.clusterName.empty() &&
       std::all_of(c.clusterKey, c.clusterKey + 16, [](uint8_t b) { return b == 0; }))
     return err = "a cluster needs its key", false;
@@ -440,6 +448,7 @@ bool applyConfigJson(const std::string &json, NodeConfig &cfg, std::string &err)
   if (!readField<const char *>(o, "clusterName", n.clusterName, err)) return false;
   if (!readUint(o, "clusterChannel", n.clusterChannel, 1, 13, err)) return false;
   if (!readUint(o, "clusterPriority", n.clusterPriority, 0, 255, err)) return false;
+  if (!readField<const char *>(o, "clusterPeers", n.clusterPeers, err)) return false;
   s.clear();
   if (!readField<const char *>(o, "clusterKey", s, err)) return false;
   if (!s.empty() && !parseHex(s, n.clusterKey, 16)) return err = "cluster key must be 32 hex characters", false;
@@ -569,7 +578,7 @@ const char *const kPerNodeFields[] = {"name", "wifiSsid", "wifiPass", "apPass",
                                       // (the admin password and API token are the cluster's: a member
                                       // with none of its own could rewrite everyone's lights and show)
                                       "forceAp", "apFallbackS", "staticIp", "staticMask", "staticGateway", "staticDns", "sidusAddr", "clusterName", "clusterKey",
-                                      "clusterChannel", "clusterPriority", "clearAdminPass", "clearClusterApPass",
+                                      "clusterChannel", "clusterPriority", "clusterPeers", "clearAdminPass", "clearClusterApPass",
                                       // inputs and sources: a member's own, so a change can't cut
                                       // another node off what it's listening to. (The time zone is
                                       // the cluster's: the leader runs the schedule, and with a zone

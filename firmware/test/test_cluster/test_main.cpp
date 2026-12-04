@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "aether/cluster.h"
+#include "aether/cluster_net.h"
 #include "aether/cluster_show.h"
 #include "aether/config.h"
 
@@ -1928,8 +1929,114 @@ static void test_shared_json_is_stable() {
   TEST_ASSERT_EQUAL_STRING(s1.c_str(), sharedConfigJson(member).c_str());
 }
 
+// ---- The cluster link over the network (0.36.0) ----
+
+void test_net_wrap_unwrap() {
+  const uint8_t mac[6] = {0x20, 0x50, 0x0d, 0x4e, 0xaa, 0x34};
+  uint8_t frame[40];
+  for (size_t i = 0; i < sizeof frame; i++) frame[i] = static_cast<uint8_t>(i * 7);
+  uint8_t pkt[cluster_net::kPrefix + 250];
+  const size_t n = cluster_net::wrap(mac, frame, sizeof frame, pkt);
+  TEST_ASSERT_EQUAL(cluster_net::kPrefix + sizeof frame, n);
+  const uint8_t *m, *f;
+  size_t fl;
+  TEST_ASSERT_TRUE(cluster_net::unwrap(pkt, n, 250, m, f, fl));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(mac, m, 6);
+  TEST_ASSERT_EQUAL(sizeof frame, fl);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(frame, f, sizeof frame);
+  // Not ours, too short, too long
+  pkt[0] ^= 1;
+  TEST_ASSERT_FALSE(cluster_net::unwrap(pkt, n, 250, m, f, fl));
+  pkt[0] ^= 1;
+  TEST_ASSERT_FALSE(cluster_net::unwrap(pkt, cluster_net::kPrefix + 3, 250, m, f, fl));
+  TEST_ASSERT_FALSE(cluster_net::unwrap(pkt, n, sizeof frame - 1, m, f, fl));
+}
+
+void test_net_parse_peers() {
+  std::vector<uint32_t> p;
+  TEST_ASSERT_TRUE(cluster_net::parsePeers("10.10.0.164, 10.10.0.208;10.10.0.164", p));
+  TEST_ASSERT_EQUAL(2, p.size());  // the repeat once
+  TEST_ASSERT_EQUAL_HEX32(0x0A0A00A4, p[0]);
+  TEST_ASSERT_EQUAL_HEX32(0x0A0A00D0, p[1]);
+  TEST_ASSERT_TRUE(cluster_net::parsePeers("", p));
+  TEST_ASSERT_EQUAL(0, p.size());
+  p = {1};
+  for (const char *bad : {"10.0.0", "10.0.0.256", "10.0.0.1.2", "a.b.c.d", "0.0.0.0", "10.0.0.1x", "1234.0.0.1"}) {
+    TEST_ASSERT_FALSE_MESSAGE(cluster_net::parsePeers(bad, p), bad);
+    TEST_ASSERT_EQUAL_MESSAGE(1, p.size(), bad);  // left as it was
+  }
+}
+
+// The same frame by ESP-NOW and over the network: taken once
+void test_net_dedupe() {
+  cluster_net::Dedupe d;
+  TEST_ASSERT_FALSE(d.seen(1, 100, 3));
+  TEST_ASSERT_TRUE(d.seen(1, 100, 3));
+  TEST_ASSERT_FALSE(d.seen(2, 100, 3));  // another sender
+  TEST_ASSERT_FALSE(d.seen(1, 101, 3));  // its next frame
+  // It remembers the last few dozen: an old one drops out after enough new ones
+  for (uint32_t c = 200; c < 300; c++) TEST_ASSERT_FALSE(d.seen(1, c, 3));
+  TEST_ASSERT_FALSE(d.seen(1, 100, 3));
+}
+
+void test_net_peers_expire() {
+  cluster_net::Peers p;
+  p.heard(0x0A0A00A4, 1000);
+  p.heard(0x0A0A00D0, 2000);
+  TEST_ASSERT_EQUAL(2, p.live(3000).size());
+  TEST_ASSERT_EQUAL(1, p.live(1000 + cluster_net::kPeerMs).size());  // the first unheard for a minute
+  p.heard(0x0A0A00A4, 50000);
+  TEST_ASSERT_EQUAL(2, p.live(55000).size());
+  // At most kMaxPeers: the one heard longest ago goes
+  for (uint32_t i = 0; i < 20; i++) p.heard(0x0A000001 + i, 60000 + i);
+  TEST_ASSERT_EQUAL(cluster_net::kMaxPeers, p.live(60030).size());
+}
+
+// Two members whose frames go both ways, by ESP-NOW and over the network, wrapped and unwrapped
+// as cluster_link does, each copy past the same Dedupe: they agree on a leader, a change reaches
+// the other, and no copy is counted as a replay.
+void test_net_link_joins_two_members() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "c23c", 50);
+  join(air, b, "aa34", 100);
+  std::map<const Node *, cluster_net::Dedupe> dd;
+  air.drop = [&](const Node *from, const uint8_t *f, size_t n) {
+    Node *to = const_cast<Node *>(air.to);
+    uint8_t pkt[cluster_net::kPrefix + kMaxFrame];
+    const size_t len = cluster_net::wrap(from->mac, f, n, pkt);
+    for (int copy = 0; copy < 2; copy++) {
+      const uint8_t *m, *fr;
+      size_t fl;
+      TEST_ASSERT_TRUE(cluster_net::unwrap(pkt, len, kMaxFrame, m, fr, fl));
+      uint32_t ctr;
+      memcpy(&ctr, fr + 4, 4);
+      if (dd[to].seen(macId(m), ctr, fr[3])) continue;
+      to->core.onFrame(m, fr, fl, 0);
+    }
+    return true;  // (delivered here)
+  };
+  run(clock, air, 1500);
+  TEST_ASSERT_EQUAL(1, a.core.members().size());
+  TEST_ASSERT_EQUAL(1, b.core.members().size());
+  TEST_ASSERT_TRUE(a.core.isLeader());
+  TEST_ASSERT_FALSE(b.core.isLeader());
+  a.core.localChange("fourteen lights");
+  run(clock, air, 3000);
+  TEST_ASSERT_TRUE(applyIfReceived(b));
+  TEST_ASSERT_TRUE(a.core.version() == b.core.version());
+  TEST_ASSERT_EQUAL(0, a.core.rejected());
+  TEST_ASSERT_EQUAL(0, b.core.rejected());
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_net_wrap_unwrap);
+  RUN_TEST(test_net_parse_peers);
+  RUN_TEST(test_net_dedupe);
+  RUN_TEST(test_net_peers_expire);
+  RUN_TEST(test_net_link_joins_two_members);
   RUN_TEST(test_leader_keeps_the_lead);
   RUN_TEST(test_one_leader_whatever_the_start_times);
   RUN_TEST(test_one_leader_at_long_uptimes);

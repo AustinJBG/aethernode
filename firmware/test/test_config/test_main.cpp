@@ -70,6 +70,7 @@ static NodeConfig everyField() {
   c.clusterName = "Main stage";
   c.clusterChannel = 6;
   c.clusterPriority = 40;
+  c.clusterPeers = "10.0.0.5, 10.0.0.6";
 
   FixtureConfig bulb;  // a BR Mesh bulb
   bulb.lightId = 4;
@@ -131,7 +132,7 @@ static void expectSame(const NodeConfig &a, const NodeConfig &b) {
   SAME(adminPass); SAME(adminPassCleared); SAME(apiToken); SAME(clusterApPass);
   SAME(hasMeshKey); SAME_BYTES(meshKey); SAME(pairGroup);
   SAME(hasSidusKeys); SAME_BYTES(sidusNetKey); SAME_BYTES(sidusAppKey); SAME(sidusIv); SAME(sidusAddr); SAME(sidusUsed);
-  SAME(clusterName); SAME_BYTES(clusterKey); SAME(clusterChannel); SAME(clusterPriority);
+  SAME(clusterName); SAME_BYTES(clusterKey); SAME(clusterChannel); SAME(clusterPriority); SAME(clusterPeers);
   TEST_ASSERT_EQUAL(a.fixtures.size(), b.fixtures.size());
   for (size_t i = 0; i < a.fixtures.size(); i++) {
     const FixtureConfig &x = a.fixtures[i], &y = b.fixtures[i];
@@ -219,6 +220,7 @@ void test_shared_fields_round_trip() {
   for (int i = 0; i < 16; i++) member.clusterKey[i] = mine.clusterKey[i];
   member.clusterChannel = 11;
   member.clusterPriority = 200;
+  member.clusterPeers = "192.168.1.9";
   const NodeConfig before = member;
 
   const std::string shared = sharedConfigJson(mine);
@@ -494,8 +496,25 @@ void test_map_position() {
   TEST_ASSERT_EQUAL_STRING("New", o.fixtures[0].name.c_str());
 }
 
+// The other members' addresses (0.36.0): IPv4 addresses, each node's own
+void test_cluster_peers() {
+  NodeConfig c;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"clusterPeers\":\"10.10.0.164, 10.10.0.208\"}", c, err), err.c_str());
+  TEST_ASSERT_EQUAL_STRING("10.10.0.164, 10.10.0.208", c.clusterPeers.c_str());
+  TEST_ASSERT_TRUE_MESSAGE(applyConfigJson("{\"clusterPeers\":\"\"}", c, err), err.c_str());
+  TEST_ASSERT_TRUE(c.clusterPeers.empty());
+  for (const char *bad : {"10.10.0", "10.10.0.300", "node.local", "10.10.0.1,x"}) {
+    NodeConfig d;
+    const std::string j = std::string("{\"clusterPeers\":\"") + bad + "\"}";
+    TEST_ASSERT_FALSE_MESSAGE(applyConfigJson(j.c_str(), d, err), bad);
+    TEST_ASSERT_TRUE(d.clusterPeers.empty());
+  }
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_cluster_peers);
   RUN_TEST(test_bulb_busy_gap_in_range);
   RUN_TEST(test_every_field_round_trips);
   RUN_TEST(test_admin_pass_cleared_round_trips);

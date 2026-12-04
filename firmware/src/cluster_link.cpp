@@ -2,12 +2,14 @@
 
 #include "aether/save_timer.h"
 #include "aether/by_light.h"
+#include "aether/cluster_net.h"
 #include "aether/cluster_show.h"
 #include "aether/version.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <lwip/sockets.h>  // (after WiFi.h: its IPAddress and lwIP share names)
 #include <esp_mac.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
@@ -119,11 +121,15 @@ class AdoptCrypto : public adopt::Crypto {
   }
 };
 
+bool netSend(const uint8_t *frame, size_t n);  // the same frame over the network (cluster_net.h)
+
 class NowRadio : public cluster::Radio {
  public:
   bool up = false;
   bool send(const uint8_t *frame, size_t n) override {
-    return up && esp_now_send(kBroadcast, frame, n) == ESP_OK;
+    const bool radio = up && esp_now_send(kBroadcast, frame, n) == ESP_OK;
+    const bool net = netSend(frame, n);
+    return radio || net;
   }
 };
 
@@ -160,6 +166,101 @@ uint32_t g_lastHash = 0;
 RecheckGate g_recheck;  // when ours is written out to compare (O-03)
 uint32_t g_lastCheckMs = 0;
 uint64_t g_selfId = 0;
+
+// ---- the cluster link over the network (0.36.0, see aether/cluster_net.h) ------------------------
+uint8_t g_selfMac[6] = {0};
+int g_sock = -1;
+cluster_net::Dedupe g_dedupe;
+cluster_net::Peers g_netPeers;
+std::vector<uint32_t> g_cfgPeers;  // the clusterPeers setting
+uint32_t g_netIn = 0, g_netOut = 0;
+
+bool netStart() {
+  if (g_sock >= 0) return true;
+  const int s = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (s < 0) return false;
+  int yes = 1;
+  lwip_setsockopt(s, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes);
+  lwip_setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  sockaddr_in a = {};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(cluster_net::kPort);
+  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (lwip_bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a) < 0) {
+    lwip_close(s);
+    return false;
+  }
+  g_sock = s;
+  return true;
+}
+
+void netSendTo(uint32_t ip, const uint8_t *pkt, size_t n) {  // ip: first octet in the top byte
+  sockaddr_in a = {};
+  a.sin_family = AF_INET;
+  a.sin_port = htons(cluster_net::kPort);
+  a.sin_addr.s_addr = htonl(ip);
+  if (lwip_sendto(g_sock, pkt, n, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&a), sizeof a) > 0) g_netOut++;
+}
+
+bool netSend(const uint8_t *frame, size_t n) {
+  if (g_sock < 0 || n > cluster::kMaxFrame || !g_core || !(g_h.onNetwork && g_h.onNetwork())) return false;
+  uint8_t pkt[cluster_net::kPrefix + cluster::kMaxFrame];
+  const size_t len = cluster_net::wrap(g_selfMac, frame, n, pkt);
+  // Each member we know the address of, and a broadcast for the ones we don't: Hellos and Sessions
+  // (how members find each other, about one a second), or everything while we know of nobody. A
+  // broadcast goes at the slowest Wi-Fi rate and the bulbs' Bluetooth shares the radio, so the
+  // steady traffic (lights' values, the show) goes only to the members. (A campus network may not
+  // pass broadcasts between its access points at all: the clusterPeers setting covers that.)
+  const uint8_t type = n > 3 ? frame[3] : 0;
+  const bool find = type == static_cast<uint8_t>(cluster::Type::Hello) || type == static_cast<uint8_t>(cluster::Type::Session);
+  const uint32_t self = g_h.ip ? g_h.ip() : 0;
+  uint32_t sent[3 * cluster_net::kMaxPeers + 8];
+  size_t ns = 0;
+  auto to = [&](uint32_t ip) {
+    if (!ip || ip == self || ns >= sizeof sent / sizeof sent[0]) return;
+    for (size_t i = 0; i < ns; i++)
+      if (sent[i] == ip) return;
+    sent[ns++] = ip;
+    netSendTo(ip, pkt, len);
+  };
+  for (const cluster::Member &m : g_core->members()) to(m.ip);
+  for (uint32_t ip : g_netPeers.live(g_h.clock->millis())) to(ip);
+  for (uint32_t ip : g_cfgPeers) to(ip);
+  if (find || ns == 0) netSendTo(0xFFFFFFFFu, pkt, len);
+  return true;
+}
+
+// A cluster frame from either path, sender first. A copy of one already taken is dropped (it came
+// the other way too), before the core counts it as a replay.
+void takeFrame(const uint8_t mac[6], const uint8_t *data, size_t len, int rssi) {
+  if (len >= cluster::kHeader) {
+    uint32_t ctr;
+    memcpy(&ctr, data + 4, 4);
+    if (g_dedupe.seen(cluster::macId(mac), ctr, data[3])) return;
+  }
+  g_core->onFrame(mac, data, len, rssi);
+}
+
+// Frames that came over the network (loop() only)
+void netPoll() {
+  if (g_sock < 0) return;
+  uint8_t pkt[cluster_net::kPrefix + cluster::kMaxFrame + 1];
+  for (int i = 0; i < 16; i++) {
+    sockaddr_in from = {};
+    socklen_t fl = sizeof from;
+    const int r = lwip_recvfrom(g_sock, pkt, sizeof pkt, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fl);
+    if (r <= 0) break;
+    const uint8_t *mac, *f;
+    size_t n;
+    if (!cluster_net::unwrap(pkt, static_cast<size_t>(r), cluster::kMaxFrame, mac, f, n)) continue;
+    if (memcmp(mac, g_selfMac, 6) == 0) continue;  // our own broadcast
+    if (f[0] != cluster::kMagic0 || f[1] != cluster::kMagic1) continue;  // cluster frames only
+    if (!g_core->active() || n < cluster::kHeader + cluster::kTag) continue;
+    g_netPeers.heard(ntohl(from.sin_addr.s_addr), g_h.clock->millis());
+    g_netIn++;
+    takeFrame(mac, f, n, 0);
+  }
+}
 
 // ---- release 2: the leader runs the show ----------------------------------------------------------
 // Before this node may lead or send: 3 s after it first hears another member (to hear the rest),
@@ -731,6 +832,7 @@ void begin(const Hooks &h) {
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   g_selfId = cluster::macId(mac);
+  memcpy(g_selfMac, mac, 6);
   const uint32_t ctr = g_prefsOpen ? g_prefs.getUInt("ctr", 1) : 1;
   g_core->setCounter(ctr ? ctr : 1);
   saveCounter();
@@ -778,6 +880,7 @@ void reconfigure() {
   g_core->setNet(g_h.ip ? g_h.ip() : 0, c.osc ? c.oscPort : 0);
   const bool on = !c.clusterName.empty();
   if (on) g_crypto.setKey(c.clusterKey);
+  if (!cluster_net::parsePeers(c.clusterPeers, g_cfgPeers)) g_cfgPeers.clear();
   // The radio runs in or out of a cluster: a new node is adopted over it
   if (!startRadio()) g_h.log->write("WARN cluster: couldn't start ESP-NOW\n");
   g_core->setActive(on && g_radio.up);
@@ -849,9 +952,12 @@ void loop() {
       if (g_new) g_new->onFrame(f.data, f.len, f.rssi);
       if (g_scout) g_scout->onFrame(f.data, f.len, f.rssi);
     } else if (g_core->active() && f.len >= cluster::kHeader + cluster::kTag) {
-      g_core->onFrame(f.mac, f.data, f.len, f.rssi);
+      takeFrame(f.mac, f.data, f.len, f.rssi);
     }
   }
+  // The same frames over the network (0.36.0): members on other access points and channels
+  if (g_sock < 0 && g_h.onNetwork && g_h.onNetwork()) netStart();
+  netPoll();
   const uint32_t now = g_h.clock->millis();
   adoptLoop(now);
   showLoop(now);
@@ -1017,6 +1123,8 @@ uint8_t wifiChannel() {
 }
 
 uint64_t selfId() { return g_selfId; }
+uint32_t netIn() { return g_netIn; }
+uint32_t netOut() { return g_netOut; }
 
 bool forwardControl() { return g_core && g_core->active() && !g_core->isLeader(); }
 

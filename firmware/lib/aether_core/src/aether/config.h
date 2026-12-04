@@ -148,6 +148,11 @@ struct NodeConfig {
   uint8_t clusterKey[16] = {0};
   uint8_t clusterChannel = 1;    // 1-13
   uint8_t clusterPriority = 100;  // 0-255
+  // The other members' network addresses (0.36.0), e.g. "10.10.0.164, 10.10.0.208": cluster
+  // frames go to each over UDP as well as by broadcast, for a network that doesn't pass
+  // broadcasts between its access points. Optional: members are found by broadcast and by their
+  // Hellos too. This node's own (not shared).
+  std::string clusterPeers;
   std::vector<FixtureConfig> fixtures;
   std::vector<GroupConfig> groups;
 };

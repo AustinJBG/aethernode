@@ -823,6 +823,8 @@ void buildStatus(JsonDocument &d) {
       cl["framesIn"] = k.framesIn();
       if (const uint32_t dr = cluster_link::framesDropped()) cl["framesDropped"] = dr;
       cl["framesOut"] = k.framesOut();
+      cl["netIn"] = cluster_link::netIn();    // of those, over the network (0.36.0)
+      cl["netOut"] = cluster_link::netOut();  // UDP packets sent (each frame: a broadcast + one per member)
       cl["rejected"] = k.rejected();
       // While it takes new firmware a node is out of the cluster, and what it knew of it is from
       // before the upload: a leader went on answering "leader" in the second before it
@@ -1607,13 +1609,13 @@ void handleClusterJoin() {
     next.clusterKey[i] = static_cast<uint8_t>(strtoul(b, &end, 16));
     if (*end) return sendError(400, "cluster key: 32 hex characters");
   }
+  // On a network the members reach each other over it whatever their channels (0.36.0: a node on
+  // another access point's channel used to be refused here), so a node on Wi-Fi keeps its own
+  // channel for the radio link
   const bool onWifi = g_ctx.net->mode() == Net::Mode::Wifi;
-  if (onWifi && cluster_link::wifiChannel() != ch)
-    return sendError(409, "this node's Wi-Fi is on channel " + std::to_string(cluster_link::wifiChannel()) +
-                              " and the cluster's on " + std::to_string(ch) +
-                              ": every member must be on the same Wi-Fi channel");
   next.clusterName = name;
-  next.clusterChannel = static_cast<uint8_t>(ch);
+  const int wc = cluster_link::wifiChannel();
+  next.clusterChannel = static_cast<uint8_t>(onWifi && wc >= 1 && wc <= 13 ? wc : ch);
   std::string err;
   if (!validateConfig(next, err)) return sendError(400, err);
   const bool restart = !onWifi && g_ctx.net->apOn();  // its access point becomes the cluster's (name, channel)

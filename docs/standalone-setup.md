@@ -504,8 +504,13 @@ a look from a member's page never replaces a look recorded elsewhere in the same
 the next free number.
 
 The members talk to each other directly over the Wi-Fi radio (ESP-NOW, encrypted with the
-cluster's key), so every member's Wi-Fi must be on the same channel: join them to the same network
-(on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
+cluster's key) and, since 0.36.0, over the network as well (UDP port 5570, sealed the same way).
+Over the network, members on any access point of the same network form one cluster, whatever
+channel each one's access point is on: on a campus with many access points, join every node to
+the same network name and they find each other. They find each other by broadcast; if the network
+doesn't pass broadcasts between its access points, list the other nodes' addresses in each node's
+`clusterPeers` setting (docs/api.md). By radio alone (no network, or before 0.36.0), every
+member's Wi-Fi must be on the same channel (on a mesh Wi-Fi system, fix the 2.4 GHz channel). A node on its own access point puts it on the
 cluster's channel. If the network changes channel, the members on it move with it and remember the
 new one; a wired member, which has no Wi-Fi of its own to follow, notices that it hears nobody
 (after 10 seconds), listens on each channel in turn and moves its link to where the others are,
