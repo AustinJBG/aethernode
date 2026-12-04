@@ -236,13 +236,81 @@ void BrMeshDriver::tick() {
   }
   if (!order_.empty()) {
     uint8_t id;
-    if (pickNext(now, id)) {
+    if (tun_.groupSend && tryGroupSend(now)) {
+      rawTurn_ = true;
+    } else if (pickNext(now, id)) {
       rawTurn_ = true;
       startSend(id, now);
     } else if (!raw_.empty()) {
       startRaw(now);  // every light is held by its minimum interval
     }
   }
+}
+
+bool BrMeshDriver::tryGroupSend(uint32_t now) {
+  // Every light known here either waits for value X or already has X, and at least two wait.
+  // A refresh or keep-alive waiting counts like a new value: the group packet does its job.
+  const LightCommand *x = nullptr;
+  size_t waiting = 0;
+  for (const Slot &s : slots_) {
+    if (s.pending) {
+      if (x && !(s.cmd == *x)) return false;
+      if (!x) x = &s.cmd;
+      waiting++;
+    }
+  }
+  if (!x || waiting < 2) return false;
+  for (const Slot &s : slots_)
+    if (!s.pending && !(s.everSent && s.lastSent == *x)) return false;
+
+  uint8_t payload[fastcon::kPayloadSize];
+  const size_t n = encoder_.encodeAddressed(tun_.groupKind, tun_.groupAddr, 0, *x, payload);
+  if (n == 0) return false;  // no mesh key: the single path drops them
+  const size_t advLen = fastcon::Encoder::buildAdv(payload, n, groupAdv_, tun_.advLength);
+  AdvParams p;
+  p.intervalMin = tun_.advIntervalMin;
+  p.intervalMax = std::max(tun_.advIntervalMin, tun_.advIntervalMax);
+  if (!adv_.start(groupAdv_, advLen, p)) {
+    refused(now);  // everything stays queued
+    return true;
+  }
+  failStreak_ = 0, retryGapMs_ = 0;
+
+  const LightCommand cmd = *x;
+  bool anyNew = false;
+  for (Slot &s : slots_) {
+    if (!s.pending) continue;
+    const bool refresh = s.refreshing || s.keeping;
+    if (!refresh) anyNew = true;
+    if (!s.firstSendDone) {
+      s.firstSendDone = true;
+      valuesSent_++;
+      const uint32_t lat = now - s.setAtMs;
+      if (valuesSent_ == 1 || lat < latMin_) latMin_ = lat;
+      if (lat > latMax_) latMax_ = lat;
+      latSum_ += lat;
+    }
+    s.everSent = true;
+    s.lastSent = cmd;
+    s.lastSendAtMs = now;
+    s.pending = false;
+    // A refresh or keep-alive re-encodes its own single packet (they set encoded = false first);
+    // this only marks the light as one that has a value to refresh. Repeats aren't kept: the
+    // group packet is its one send.
+    s.encoded = true;
+    s.advLen = 0;
+    if (s.keeping) s.keeping = false;
+    else settled(s, now);
+  }
+  order_.clear();
+
+  burstMs_ = tun_.advDurationMs;  // one packet for all of them: no need to hurry it
+  sends_++;
+  groupSends_++;
+  if (anyNew && busySlots_ < 255) busySlots_++;
+  state_ = State::Advertising;
+  stateStartMs_ = now;
+  return true;
 }
 
 bool BrMeshDriver::sendRaw(const uint8_t payload[fastcon::kPayloadSize]) {

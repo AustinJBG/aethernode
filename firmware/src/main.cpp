@@ -138,6 +138,10 @@ static void configChanged() {
   // refresh1 repairs a miss (O-10; set on the Output page since 0.29.0)
   g_driver.tunables().busyDurMs = g_cfg.bulbBusyMs;
   g_driver.tunables().busyGapMs = g_cfg.bulbGapMs;
+  // One packet for every bulb when they share a value (0.35.0, off unless set)
+  g_driver.tunables().groupSend = g_cfg.bulbGroupSend;
+  g_driver.tunables().groupKind = g_cfg.bulbGroupKind;
+  g_driver.tunables().groupAddr = g_cfg.bulbGroupAddr;
   g_sidus.tunables().keepAliveMs = 15000;
   for (const FixtureConfig &f : g_cfg.fixtures)
     g_driver.setWhiteSource(f.lightId, f.whiteRgb ? WhiteSource::Rgb : WhiteSource::Auto,

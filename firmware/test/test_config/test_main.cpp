@@ -45,6 +45,9 @@ static NodeConfig everyField() {
   c.sendMs = 35;
   c.bulbBusyMs = 30;
   c.bulbGapMs = 7;
+  c.bulbGroupSend = true;
+  c.bulbGroupKind = 6;
+  c.bulbGroupAddr = 255;
   c.aputureSpeed = 20;
   c.bulbSpeed = 25;
   c.otaFeed = "https://example.org/ota/latest.json";
@@ -123,7 +126,7 @@ static void expectSame(const NodeConfig &a, const NodeConfig &b) {
   SAME(name); SAME(wifiSsid); SAME(wifiPass); SAME(apPass); SAME(forceAp); SAME(lockPage); SAME(apFallbackS);
   SAME(staticIp); SAME(staticMask); SAME(staticGateway); SAME(staticDns);
   SAME(universe); SAME(startAddress); SAME(sacn); SAME(artnet); SAME(multicast); SAME(osc); SAME(oscPort);
-  SAME(tz); SAME(ntp); SAME(localPriority); SAME(sendMs); SAME(bulbBusyMs); SAME(bulbGapMs); SAME(aputureSpeed); SAME(bulbSpeed);
+  SAME(tz); SAME(ntp); SAME(localPriority); SAME(sendMs); SAME(bulbBusyMs); SAME(bulbGapMs); SAME(bulbGroupSend); SAME(bulbGroupKind); SAME(bulbGroupAddr); SAME(aputureSpeed); SAME(bulbSpeed);
   SAME(otaFeed); SAME(otaAutoCheck);
   SAME(adminPass); SAME(adminPassCleared); SAME(apiToken); SAME(clusterApPass);
   SAME(hasMeshKey); SAME_BYTES(meshKey); SAME(pairGroup);
@@ -302,7 +305,7 @@ void test_ranges_table() {
   const Range top[] = {{"universe", 1, 63999},   {"startAddress", 1, 512}, {"apFallbackS", 5, 600},
                        {"oscPort", 1024, 65535}, {"pairGroup", 1, 255},    {"localPriority", 1, 200},
                        {"sendMs", 20, 100},      {"aputureSpeed", 0, 100}, {"bulbSpeed", 0, 100},
-                       {"bulbBusyMs", 0, 100},   {"bulbGapMs", 1, 20},
+                       {"bulbBusyMs", 0, 100},   {"bulbGapMs", 1, 20},     {"bulbGroupKind", 0, 15}, {"bulbGroupAddr", 0, 255},
                        {"sidusAddr", 1, 255},    {"clusterChannel", 1, 13}, {"clusterPriority", 0, 255}};
   for (const Range &r : top)
     for (long n : {r.lo - 1, r.lo, r.hi, r.hi + 1}) {

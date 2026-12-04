@@ -81,6 +81,7 @@ void Console::printHelp() {
       "  stop                      abort a running test\n"
       "  verbose on|off            log every queued value in tests\n"
       "  tune [dur|gap|imin|imax|repeat|minint|keep|busy|busygap|tx <v>]  show or set tunables\n"
+      "  tune gsend off|<kind>, tune gaddr <0-255>   group send: one packet when all bulbs share a value\n"
       "  lights [<list>]           show or set the 'all' light list (RAM only)\n"
       "  key <8 hex>               set the mesh key: saved on the board at once, never printed\n"
       "  newkey                    make a new mesh key (4 digits): saved on the board, printed ONCE\n"
@@ -108,6 +109,8 @@ void Console::printTunables() {
   log_.printf("tune: dur=%u ms gap=%u ms imin=0x%02x imax=0x%02x (x0.625 ms) repeat=%u minint=%u ms tx=%d advlen=%s keep=%u ms busy=%u ms busygap=%u ms\n",
               t.advDurationMs, t.gapMs, t.advIntervalMin, t.advIntervalMax, t.repeat, t.perLightMinIntervalMs,
               adv_.txPower(), t.advLength == fastcon::AdvLength::Strict ? "strict" : "esphome", t.keepAliveMs, t.busyDurMs, t.busyGapMs);
+  if (t.groupSend) log_.printf("group send: on, kind %u addr %u (%lu sent)\n", t.groupKind, t.groupAddr, (unsigned long)drv_.groupSends());
+  else log_.printf("group send: off (kind %u addr %u)\n", t.groupKind, t.groupAddr);
   log_.printf("pairing: wake=%lu ms pairms=%lu pairint=%lu ms gonems=%lu group=%u\n", (unsigned long)p.wakeIntervalMs,
               (unsigned long)p.pairDurationMs, (unsigned long)p.pairIntervalMs, (unsigned long)p.goneMs, p.group);
 }
@@ -169,6 +172,11 @@ void Console::cmdTune(const std::vector<std::string> &w) {
   else if (n == "keep") ok = parseLong(w[2], 0, 60000, v) && (t.keepAliveMs = (uint16_t)v, true);  // until the next settings change
   else if (n == "busy") ok = parseLong(w[2], 0, 2000, v) && (t.busyDurMs = (uint16_t)v, true);  // (O-10; 0 = off, until the next settings change)
   else if (n == "busygap") ok = parseLong(w[2], 0, 2000, v) && (t.busyGapMs = (uint16_t)v, true);  // (0 = gap; until the next settings change)
+  else if (n == "gsend") {  // group send (until the next settings change): off, or the kind to use
+    if (w[2] == "off") t.groupSend = false;
+    else ok = parseLong(w[2], 0, 15, v) && (t.groupKind = (uint8_t)v, t.groupSend = true, true);
+  }
+  else if (n == "gaddr") ok = parseLong(w[2], 0, 255, v) && (t.groupAddr = (uint8_t)v, true);
   else if (n == "tx") ok = parseLong(w[2], -1, 7, v) && adv_.setTxPower((int)v);
   else if (n == "advlen") {
     if (w[2] == "strict") t.advLength = fastcon::AdvLength::Strict;

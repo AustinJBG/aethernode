@@ -431,6 +431,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
   | `tz`, `ntp` | 1-63 characters each (a POSIX time zone string; a time server) |
   | `localPriority`, `sendMs` | 1-200; 20-100 |
   | `bulbBusyMs`, `bulbGapMs` | While 4 or more bulbs wait for a value: each one's first send, 0 (= `sendMs`) or 5-100 ms (default 20), and the gap between them, 1-20 ms (default 3) |
+  | `bulbGroupSend`, `bulbGroupKind`, `bulbGroupAddr` | Group send (since 0.35.0): true or false (default false); 0-15 (default 4); 0-255 (default 1). On, a value every bulb is due goes out as one packet with this layout instead of one per bulb. Set the layout to the one the bulb test found (`gx`, [protocol notes](protocol-notes.md#group-commands-experiment-0340)); it reaches every bulb paired into the group, so turn it on only where this node drives all of them |
   | `aputureSpeed`, `bulbSpeed` | 0-100 |
   | `otaFeed`, `otaAutoCheck` | An `https://` address up to 255 characters, or empty; true or false. The page uses them, not the node: see [Firmware update](#firmware-update) |
   | `pairGroup` | 1-255 |
