@@ -131,6 +131,32 @@ void test_console_needs_key_and_never_prints_it() {
   TEST_ASSERT_EQUAL(2, r.adv.started.size());
 }
 
+// The group experiment: 'gx try' sends one candidate layout, three copies through the raw queue
+void test_console_group_experiment() {
+  ConsoleRig r;
+  r.con.handleLine("gx try 1");
+  TEST_ASSERT_TRUE(r.log.text.find("no mesh key") != std::string::npos);
+  r.con.handleLine("key 11223344");
+  r.pairing.tunables().group = 1;
+  r.con.handleLine("gx try 1");
+  TEST_ASSERT_EQUAL(3, r.drv.rawQueueDepth());
+  TEST_ASSERT_TRUE(r.log.text.find("kind=4 addr=1 sub=0 sent 3") != std::string::npos);
+  r.con.handleLine("gx try 99");
+  TEST_ASSERT_TRUE(r.log.text.find("no such candidate") != std::string::npos);
+  r.con.handleLine("gx kind 16");
+  TEST_ASSERT_TRUE(r.log.text.find("ERR bad value") != std::string::npos);
+  r.con.handleLine("gx kind 2");
+  r.con.handleLine("gx addr 255");
+  r.con.handleLine("gx sub 1");
+  TEST_ASSERT_TRUE(r.log.text.find("gx: kind=2 addr=255 sub=1") != std::string::npos);
+  r.con.handleLine("gx addr group");
+  r.con.handleLine("gx off");
+  TEST_ASSERT_TRUE(r.log.text.find("kind=2 addr=1 sub=1 sent 3") != std::string::npos);
+  r.run(2000);
+  TEST_ASSERT_EQUAL(6, r.adv.started.size());  // every copy went on air
+  TEST_ASSERT_EQUAL(0, r.drv.rawQueueDepth());
+}
+
 // "key" and "newkey" replace the key the paired bulbs answer to, and the board stores it at once:
 // with lights paired they need the word confirm. (The help called both "RAM only".)
 void test_console_key_in_use_needs_confirm() {
@@ -345,6 +371,7 @@ int main(int, char **) {
   RUN_TEST(test_console_needs_key_and_never_prints_it);
   RUN_TEST(test_console_key_in_use_needs_confirm);
   RUN_TEST(test_console_tune);
+  RUN_TEST(test_console_group_experiment);
   RUN_TEST(test_burst_runs_and_reports);
   RUN_TEST(test_ramp_drops_stale_values);
   RUN_TEST(test_sweep_restores_tunables);

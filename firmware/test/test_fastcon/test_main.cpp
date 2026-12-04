@@ -120,6 +120,30 @@ void test_encode_roundtrip_off() {
   TEST_ASSERT_EQUAL_HEX8(0x00, body[6]);
 }
 
+// The group experiment's encoder: kind 2 is the single command, other kinds and addresses only
+// change those two bytes (and the header's subtype)
+void test_encode_addressed() {
+  Encoder a, b;
+  a.setMeshKey(KEY), b.setMeshKey(KEY);
+  a.setSequence(9), b.setSequence(9);
+  uint8_t pa[kPayloadSize], pb[kPayloadSize];
+  a.encodeSingle(5, LightCommand::color(90, 1, 2, 3), pa);
+  TEST_ASSERT_EQUAL(24, b.encodeAddressed(2, 5, 0, LightCommand::color(90, 1, 2, 3), pb));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(pa, pb, kPayloadSize);
+
+  b.encodeAddressed(4, 1, 3, LightCommand::on(60), pb);
+  uint8_t body[kBodySize];
+  decode(pb, KEY, body);
+  TEST_ASSERT_EQUAL_HEX8(0x80 | (5 << 4) | 3, body[0]);  // subtype 3
+  TEST_ASSERT_EQUAL_HEX8(10, body[1]);                   // the next sequence number
+  TEST_ASSERT_EQUAL_HEX8(4 | (2 << 4), body[4]);         // kind 4, 1 byte + 1
+  TEST_ASSERT_EQUAL_HEX8(1, body[5]);                    // address (group 1)
+  TEST_ASSERT_EQUAL_HEX8(0x80 | 60, body[6]);
+
+  Encoder none;
+  TEST_ASSERT_EQUAL(0, none.encodeAddressed(4, 1, 0, LightCommand::off(), pb));  // no key
+}
+
 void test_sequence_wraps_to_1() {
   Encoder e;
   e.setMeshKey(KEY);
@@ -213,6 +237,7 @@ int main(int, char **) {
   RUN_TEST(test_no_key_no_packet);
   RUN_TEST(test_encode_roundtrip_color);
   RUN_TEST(test_encode_roundtrip_off);
+  RUN_TEST(test_encode_addressed);
   RUN_TEST(test_sequence_wraps_to_1);
   RUN_TEST(test_adv_layout);
   RUN_TEST(test_captured_wake);

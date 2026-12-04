@@ -110,15 +110,20 @@ uint8_t Encoder::nextSequence() {
 }
 
 size_t Encoder::encodeSingle(uint8_t lightId, const LightCommand &cmd, uint8_t out[kPayloadSize]) {
+  return encodeAddressed(2, lightId, 0, cmd, out);
+}
+
+size_t Encoder::encodeAddressed(uint8_t kind, uint8_t addr, uint8_t subtype, const LightCommand &cmd,
+                                uint8_t out[kPayloadSize]) {
   if (!hasKey_) return 0;
   uint8_t ld[6];
   const size_t ldLen = lightData(cmd, ld);
 
   uint8_t inner[kInnerSize] = {0};
-  inner[0] = static_cast<uint8_t>(2 | ((ldLen + 1) << 4));
-  inner[1] = lightId;
+  inner[0] = static_cast<uint8_t>((kind & 0x0f) | ((ldLen + 1) << 4));
+  inner[1] = addr;
   memcpy(inner + 2, ld, ldLen);
-  encodeCommand(5, 0, true, nextSequence(), key_[3], key_, inner, out);
+  encodeCommand(5, subtype, true, nextSequence(), key_[3], key_, inner, out);
   return kPayloadSize;
 }
 
