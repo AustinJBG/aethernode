@@ -11,7 +11,7 @@
 # 0.36.0 or later, then join. (A member that joins takes the cluster's version; one still in the
 # cluster when the two first hear each other may hand out its own as the newest.)
 param(
-  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('check', 'leave', 'join')][string]$Step,
+  [Parameter(Mandatory = $true, Position = 0)][ValidateSet('check', 'leave', 'join', 'bump')][string]$Step,
   [Parameter(Mandatory = $true, Position = 1)][string]$Leader,
   [Parameter(Mandatory = $true, Position = 2)][string]$Member,
   # The leader's cluster priority after the join (lower leads; the member keeps 100)
@@ -49,6 +49,20 @@ function Send-Post([string]$url, $auth, [string]$body) {
 
 switch ($Step) {
   'check' {
+    Show-Node $Leader
+    Show-Node $Member
+  }
+  'bump' {
+    # The leader publishes its settings and show again as a new version of its own, which it then
+    # sends: a version made on a member that no longer holds it is sent by nobody (0.36.0). Changes
+    # the group-send kind (unused while group send is off) and puts it back.
+    $auth = Get-Auth $Leader
+    $kind = (Invoke-RestMethod "http://$Leader/api/config" -Headers @{ Authorization = $auth } -TimeoutSec 8).bulbGroupKind
+    Send-Post "http://$Leader/api/config" $auth (@{ bulbGroupKind = (($kind + 1) % 16) } | ConvertTo-Json -Compress) | Out-Null
+    Start-Sleep -Seconds 4
+    Send-Post "http://$Leader/api/config" $auth (@{ bulbGroupKind = $kind } | ConvertTo-Json -Compress) | Out-Null
+    Write-Host "$Leader published its settings and show again. Waiting for the member to take them..."
+    Start-Sleep -Seconds 20
     Show-Node $Leader
     Show-Node $Member
   }
