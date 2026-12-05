@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <WiFi.h>
 #include <lwip/sockets.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <deque>
 
 #include "aether/usb_frame.h"
 
@@ -44,6 +49,15 @@ uint32_t g_baud = kBaseBaud;
 uint32_t g_baudDue = 0;  // asked for, not yet answered
 // Answers to opens, still to be sent: kind ('o' or 'f') and channel
 std::string g_replies;
+
+// Everything above belongs to the link's own task (below). The loop only hands it what came in:
+// the web server writes a whole page before it returns, and waits while the page doesn't fit in
+// its socket, so whatever carries the page to the cable has to run while the loop is held there.
+SemaphoreHandle_t g_lock = nullptr;
+std::deque<usb_frame::Frame> g_inbox;  // frames from the laptop, oldest first
+bool g_spoiled = false;                // a spoiled frame came in
+std::string g_name;                    // the node's name, for the laptop
+TaskHandle_t g_task = nullptr;
 
 Channel *find(uint8_t id) {
   for (Channel &ch : g_ch)
@@ -131,17 +145,7 @@ void pull(Channel &ch) {
   }
 }
 
-}  // namespace
-
-void lineIn(const std::string &text, uint32_t now) {
-  usb_frame::Frame f;
-  if (!usb_frame::parse(text, f)) {
-    // Spoiled on the way. Which connection it was for can't be told, and one with a piece missing
-    // would carry on garbled: every open one is closed instead (the page asks again).
-    for (Channel &ch : g_ch)
-      if (ch.on) ch.closing = true;
-    return;
-  }
+void handle(const usb_frame::Frame &f, uint32_t now) {
   g_heard = true;
   g_heardAt = now;
   switch (f.kind) {
@@ -177,7 +181,7 @@ void lineIn(const std::string &text, uint32_t now) {
   }
 }
 
-void loop(uint32_t now, const char *name) {
+void step(uint32_t now, const std::string &name) {
   if (!g_heard) return;  // no laptop since the node started: nothing to do
   if (now - g_heardAt > kQuietMs) {
     for (Channel &ch : g_ch)
@@ -204,7 +208,7 @@ void loop(uint32_t now, const char *name) {
     g_baud = g_baudDue;
     g_baudDue = 0;
   }
-  if (g_pongDue && out(usb_frame::make('p', 0, std::string(name ? name : "")))) g_pongDue = false;
+  if (g_pongDue && out(usb_frame::make('p', 0, name))) g_pongDue = false;
   for (Channel &ch : g_ch) {
     if (!ch.on) continue;
     if (now - ch.at > kIdleMs && static_cast<int32_t>(now - ch.at) > 0) ch.closing = true;
@@ -216,6 +220,60 @@ void loop(uint32_t now, const char *name) {
     pull(ch);
     if (ch.closing && out(usb_frame::make('c', ch.id))) drop(ch);
   }
+}
+
+void task(void *) {
+  std::deque<usb_frame::Frame> in;
+  std::string name;
+  for (;;) {
+    bool spoiled = false;
+    xSemaphoreTake(g_lock, portMAX_DELAY);
+    in.swap(g_inbox);
+    spoiled = g_spoiled;
+    g_spoiled = false;
+    if (name != g_name) name = g_name;
+    xSemaphoreGive(g_lock);
+    if (spoiled) {
+      // Spoiled on the way. Which connection it was for can't be told, and one with a piece
+      // missing would carry on garbled: every open one is closed instead (the page asks again).
+      for (Channel &ch : g_ch)
+        if (ch.on) ch.closing = true;
+    }
+    for (const usb_frame::Frame &f : in) handle(f, millis());
+    in.clear();
+    step(millis(), name);
+    vTaskDelay(1);
+  }
+}
+
+}  // namespace
+
+void lineIn(const std::string &text, uint32_t) {
+  usb_frame::Frame f;
+  const bool ok = usb_frame::parse(text, f);
+  if (!g_task) {
+    if (!ok) return;  // (noise before any laptop)
+    g_lock = xSemaphoreCreateMutex();
+    if (!g_lock) return;
+    // on the loop's core and at its priority: it runs whenever the loop waits (as it does while
+    // the web server writes), and gives way between passes
+    if (xTaskCreatePinnedToCore(task, "usb_link", 6144, nullptr, 1, &g_task, 1) != pdPASS) {
+      g_task = nullptr;
+      return;
+    }
+  }
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  if (!ok) g_spoiled = true;
+  else if (g_inbox.size() < 64) g_inbox.push_back(std::move(f));
+  else g_spoiled = true;  // (a frame left out would garble its connection: all are closed instead)
+  xSemaphoreGive(g_lock);
+}
+
+void loop(uint32_t, const char *name) {
+  if (!g_task || !name) return;
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  if (g_name != name) g_name = name;
+  xSemaphoreGive(g_lock);
 }
 
 }  // namespace usb_link
