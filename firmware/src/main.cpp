@@ -41,6 +41,8 @@
 #include "kept_show.h"
 #include "sidus_mesh.h"
 #include "udp_in.h"
+#include "usb_link.h"
+#include "aether/usb_frame.h"
 #include "net.h"
 #include "ota_guard.h"
 #include "aether/ota_trial.h"
@@ -100,6 +102,10 @@ static uint32_t g_locateUntil = 0;  // Locate: the status LED on solid until the
 static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
 
 static std::string g_line;
+// A frame line from scripts/usb-page.py (the page over the USB cable): collected apart from what's
+// typed, and not echoed
+static std::string g_frame;
+static bool g_inFrame = false;
 // Adopted over ESP-NOW: the settings to store, then restart onto the network
 // The settings an adoption hands over, until they are put in place (only made when a node is adopted:
 // a whole second copy of the settings used to be held for good, 0.32.0)
@@ -690,6 +696,10 @@ static void peersLoop(uint32_t now) {
 }
 
 void setup() {
+  // Room for the page over the USB cable (usb_link): its frames are written whole, never waited
+  // on, and a burst from the laptop isn't lost while the loop is busy with the radio
+  Serial.setTxBufferSize(1024);
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
   ota_guard::onBoot();  // first: after a failed update, back to the previous firmware (before anything that could crash)
   diag::begin();        // why it restarted; after a crash, what happened
@@ -933,6 +943,20 @@ void loop() {
   diag::stage(loop_stage::Console);  // (A-43: where the loop is, for a stuck report)
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
+    if (c == aether::usb_frame::kMark) {  // a frame starts (anything half-typed stays as it was)
+      g_inFrame = true;
+      g_frame.clear();
+      continue;
+    }
+    if (g_inFrame) {
+      if (c == '\r' || c == '\n') {
+        g_inFrame = false;
+        usb_link::lineIn(g_frame, millis());
+      } else if (g_frame.size() < aether::usb_frame::kMaxLine) {
+        g_frame += c;
+      }
+      continue;
+    }
     if (c == '\r' || c == '\n') {
       if (!g_line.empty()) {
         g_log.write("\n");
@@ -947,6 +971,7 @@ void loop() {
       Serial.write(c);  // echo
     }
   }
+  usb_link::loop(millis(), g_cfg.name.c_str());  // the page over the USB cable
 
   const uint32_t now = millis();
   if (AETHER_BUTTON_PIN >= 0) {
