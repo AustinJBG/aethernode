@@ -46,7 +46,9 @@ first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restor
 laptop and run `python scripts/usb-page.py` (needs pyserial, which comes with esptool), then open
 the address it prints, http://127.0.0.1:8080 (a second node plugged in gets 127.0.0.2:8080). It is
 the node's own page and logins, carried over the cable; the node doesn't restart when the script
-opens its port. Firmware 0.38.0 or later.
+opens its port. Firmware 0.38.0 or later. Add `--share` to reach it from a phone or tablet too,
+at the laptop's own address (port 8080, 8081 for a second node): on the laptop's Mobile hotspot,
+or the same Wi-Fi where the network lets its devices reach each other.
 
 ### Releases
 

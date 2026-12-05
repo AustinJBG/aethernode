@@ -12,12 +12,22 @@ run over the cable instead of the network. The node needs firmware with the page
 (0.38.0 or later). Leave this window open while you use the page; Ctrl+C stops it.
 
 Nothing here restarts the node: the port is opened without the reset lines that a serial monitor
-pulls. The page is only offered on this laptop (127.0.0.x), never to the network.
+pulls. The page is only offered on this laptop (127.0.0.x), unless you add --share:
+
+  python usb-page.py --share
+
+offers it to phones and tablets too, at this laptop's own address (it prints them), port 8080
+for the first node, 8081 for a second and so on. Turn on the laptop's Mobile hotspot (Windows
+Settings > Network & internet) and join it from the phone, or put both on the same Wi-Fi (a
+campus network may keep its devices apart: then use the hotspot). Windows asks once whether
+Python may accept connections: allow it on private networks. The page's own logins still apply,
+but anyone who can reach the laptop can open the page, as they could the node's own Wi-Fi page.
 """
 import argparse
 import base64
 import binascii
 import queue
+import re
 import socket
 import sys
 import threading
@@ -108,6 +118,7 @@ class Channel:
 class Node:
     def __init__(self, port, ip, args):
         self.port, self.ip, self.args = port, ip, args
+        self.http = args.http  # the page's port here
         self.ser = None
         self.wlock = threading.Lock()
         self.clock = threading.Lock()
@@ -225,7 +236,7 @@ class Node:
             up = time.monotonic() - self.pong_at < 6
             if up:
                 rate = self.ser.baudrate if self.ser else 0
-                self.say("connected to %s (%d baud): open http://%s:%d" % (self.name, rate, self.ip, self.args.http))
+                self.say("connected to %s (%d baud): open http://%s:%d" % (self.name, rate, self.ip, self.http))
             elif self.ser:
                 self.say("no answer from the node (is it running firmware 0.38.0 or later?)")
                 if self.pong_at:
@@ -279,37 +290,45 @@ class Node:
                 pass
         c.gone()
 
-    def serve(self, conn, node_port, turn):
+    def serve(self, conn, node_port, turn, first=b""):
+        took = False
         try:
             conn.settimeout(30)
-            first = conn.recv(4096)  # (a browser opens spare connections it may never use)
+            if not first:
+                first = conn.recv(4096)  # (a browser opens spare connections it may never use)
             if not first:
                 return
-            with turn:
-                c = self.open_channel(node_port)
-                if not c:
-                    if node_port == 80:
-                        body = (b"<!doctype html><meta charset=utf-8><title>No node</title>"
-                                b"<p>No answer from the node over USB. Check the cable and that usb-page.py "
-                                b"says it's connected, then reload.")
-                        conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nConnection: close\r\n"
-                                     b"Content-Length: %d\r\n\r\n" % len(body) + body)
-                    return
-                up = threading.Thread(target=self.upload, args=(conn, c, first), daemon=True)
-                up.start()
-                idle = 30 if node_port == 80 else 10  # live updates come at least every 2 s
-                while True:
-                    try:
-                        data = c.data.get(timeout=idle)
-                    except queue.Empty:
-                        break
-                    if data is None:
-                        break
-                    conn.sendall(data)
-                self.close_channel(c)
+            # Requests wait their turn. Live updates don't: one page has them, and another (a
+            # second phone) is turned away at once and asks every second instead.
+            took = turn.acquire(timeout=None if node_port == 80 else 1)
+            if not took:
+                return
+            c = self.open_channel(node_port)
+            if not c:
+                if node_port == 80:
+                    body = (b"<!doctype html><meta charset=utf-8><title>No node</title>"
+                            b"<p>No answer from the node over USB. Check the cable and that usb-page.py "
+                            b"says it's connected, then reload.")
+                    conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nConnection: close\r\n"
+                                 b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                return
+            up = threading.Thread(target=self.upload, args=(conn, c, first), daemon=True)
+            up.start()
+            idle = 30 if node_port == 80 else 10  # live updates come at least every 2 s
+            while True:
+                try:
+                    data = c.data.get(timeout=idle)
+                except queue.Empty:
+                    break
+                if data is None:
+                    break
+                conn.sendall(data)
+            self.close_channel(c)
         except OSError:
             pass
         finally:
+            if took:
+                turn.release()
             try:
                 conn.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -340,21 +359,53 @@ class Node:
         self.close_channel(c)
 
     def listen(self, port, node_port, turn):
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        return listen(self.ip, port, lambda conn: self.serve(conn, node_port, turn))
+
+
+def listen(ip, port, handler):
+    """Serves (ip, port), each connection to handler in a thread of its own; the error if it can't."""
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        srv.bind((ip, port))
+    except OSError as e:
+        srv.close()
+        return e
+    srv.listen(16)
+
+    def accept():
+        while True:
+            conn, _ = srv.accept()
+            threading.Thread(target=handler, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return None
+
+
+def live_for(nodes):
+    """Shared mode's one port 81: each page's live updates go to the node it came from, told by
+    the port in the Origin its browser sends (8080 the first node, 8081 the second...)."""
+    def route(conn):
         try:
-            srv.bind((self.ip, port))
-        except OSError as e:
-            srv.close()
-            return e
-        srv.listen(16)
+            conn.settimeout(10)
+            first = conn.recv(4096)
+        except OSError:
+            conn.close()
+            return
+        m = re.search(rb"\r\norigin:[ \t]*https?://[^\r\n/]*?:(\d+)", first, re.I)
+        n = next((x for x in nodes if m and x.http == int(m.group(1))), nodes[0])
+        n.serve(conn, 81, n.live_turn, first)
+    return route
 
-        def accept():
-            while True:
-                conn, _ = srv.accept()
-                threading.Thread(target=self.serve, args=(conn, node_port, turn), daemon=True).start()
 
-        threading.Thread(target=accept, daemon=True).start()
-        return None
+def lan_addresses():
+    """This laptop's own IPv4 addresses (Wi-Fi, Ethernet, its hotspot), for the phone."""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(ip for ip in ips if not ip.startswith("127.") and not ip.startswith("169.254."))
 
 
 def usb_ports():
@@ -369,6 +420,8 @@ def main():
     ap.add_argument("--speed", type=int, default=921600, choices=[0, 230400, 460800, 921600],
                     help="the speed asked for once connected (default 921600; 0 stays at --baud)")
     ap.add_argument("--log", action="store_true", help="also show what the node logs")
+    ap.add_argument("--share", nargs="?", const="0.0.0.0", metavar="ADDRESS",
+                    help="also offer the page to phones and tablets on this laptop's networks (or only at ADDRESS)")
     a = ap.parse_args()
     self_check()
 
@@ -377,15 +430,32 @@ def main():
         sys.exit("No node found on USB. Plug one in (a data cable, not a charge-only one), or name its port: --port COM7")
     nodes = []
     for i, port in enumerate(ports):
-        n = Node(port, "127.0.0.%d" % (i + 1), a)
-        err = n.listen(a.http, 80, n.http_turn)
+        if a.share:
+            # one address, every network: a port per node
+            n = Node(port, "127.0.0.1", a)
+            n.ip, n.http = a.share, a.http + i
+            err = n.listen(n.http, 80, n.http_turn)
+            n.ip = "127.0.0.1" if a.share == "0.0.0.0" else a.share  # (what it says to open here)
+        else:
+            n = Node(port, "127.0.0.%d" % (i + 1), a)
+            err = n.listen(a.http, 80, n.http_turn)
+            # The page asks for live updates on port 81 of the address it came from. Without it
+            # the page still works: it asks the node for its state every second instead.
+            if not err and n.listen(81, 81, n.live_turn):
+                print("[%s] live updates not offered (port 81 is in use here); the page asks every second instead" % port)
         if err:
-            sys.exit("Can't offer the page at %s:%d (%s). Is usb-page.py already running? Or try --http 8081." % (n.ip, a.http, err))
-        # The page asks for live updates on port 81 of the address it came from. Without it the
-        # page still works: it asks the node for its state every second instead.
-        if n.listen(81, 81, n.live_turn):
-            print("[%s] live updates not offered (port 81 is in use here); the page asks every second instead" % port)
+            sys.exit("Can't offer the page on port %d (%s). Is usb-page.py already running? Or try --http 8090." % (n.http, err))
         nodes.append(n)
+    if a.share:
+        if listen(a.share, 81, live_for(nodes)):
+            print("Live updates not offered (port 81 is in use here); the page asks every second instead")
+        ips = lan_addresses() if a.share == "0.0.0.0" else [a.share]
+        print("On a phone or tablet (on this laptop's hotspot or the same Wi-Fi), open:")
+        for n in nodes:
+            print("  %s: %s" % (n.port, "  ".join("http://%s:%d" % (ip, n.http) for ip in ips) or "(no network address yet)"))
+        if a.share == "0.0.0.0":
+            print("(If Windows asks whether Python may accept connections, allow it on private networks.)")
+    for n in nodes:
         threading.Thread(target=n.reader, daemon=True).start()
         threading.Thread(target=n.pinger, daemon=True).start()
     print("Leave this window open while you use the page. Ctrl+C stops it.", flush=True)

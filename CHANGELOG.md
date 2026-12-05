@@ -7,7 +7,7 @@ Numbering: a release that adds something moves the middle number (0.20.0), and o
 ## 0.38.0 Alpha · 2026-12-05
 
 - **Added:** The node's page over the USB cable
-  When a node's Wi-Fi can't be reached, its page can now be used over the USB cable instead. Plug the node into a laptop and run scripts/usb-page.py, then open http://127.0.0.1:8080 on that laptop: it is the node's own page, logins and live updates, carried over the cable, so it works with the node on no network at all. The script asks the node for a faster serial speed (921600) while it runs, and the node goes back to 115200 for a terminal about 10 seconds after the script stops. Opening the port doesn't restart the node, and the page is offered only on the laptop itself.
+  When a node's Wi-Fi can't be reached, its page can now be used over the USB cable instead. Plug the node into a laptop and run scripts/usb-page.py, then open http://127.0.0.1:8080 on that laptop: it is the node's own page, logins and live updates, carried over the cable, so it works with the node on no network at all. The script asks the node for a faster serial speed (921600) while it runs, and the node goes back to 115200 for a terminal about 10 seconds after the script stops. Opening the port doesn't restart the node, and the page is offered only on the laptop itself. With --share, phones and tablets can open it too, at the laptop's own address: join the laptop's Mobile hotspot (its Wi-Fi reaches further than a node's), or the same Wi-Fi as the laptop.
 
 ## 0.36.1 Alpha · 2026-12-04
 
