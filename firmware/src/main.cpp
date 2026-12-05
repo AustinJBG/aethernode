@@ -126,6 +126,13 @@ static void configChanged() {
   g_net.settingsChanged();      // the cluster's access-point password
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
+  {
+    // bulbs already paired as lights: heard again (after any power-up), they're left alone
+    std::vector<std::pair<std::string, uint8_t>> known;
+    for (const FixtureConfig &f : g_cfg.fixtures)
+      if (!f.aputure && !f.bulb.empty()) known.emplace_back(f.bulb, f.lightId);
+    g_pairing.setKnownBulbs(known);
+  }
   g_pairing.tunables().group = g_cfg.pairGroup;
   g_console.setLightIds(lightIds(g_cfg));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
@@ -286,7 +293,12 @@ static void syncPairedLights() {
     if (addLight(g_cfg, id)) {
       for (FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id) {
-          if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
+          {
+            // its code, or the longer one with its device ID for a light paired again (0.38.0)
+            const std::string code = g_pairing.bulbCode(id);
+            if (f.bulb.empty() || (f.bulb.size() == 12 && code.size() == 24 && code.compare(0, 12, f.bulb) == 0))
+              f.bulb = code;
+          }
           // In a cluster, this node sends to it: it was in reach to pair (A-66: it was left to the
           // leader, wherever that was)
           if (!g_cfg.clusterName.empty() && !f.sentBy) f.sentBy = cluster_link::selfId();

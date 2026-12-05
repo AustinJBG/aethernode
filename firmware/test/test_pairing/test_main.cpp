@@ -205,6 +205,92 @@ void test_autopair() {
   TEST_ASSERT_EQUAL(1, r.pairing.bulbs()[0].lightId);
 }
 
+// A bulb already paired as a light advertises after every power-up as well. Pairing it again
+// gave it the next free ID and left its light dark: it's left alone, as the light it is.
+void test_already_paired_bulb_is_left_alone() {
+  Rig r;
+  r.pairing.setUsedIds({3});
+  // DEV1 is light 3, by its full code (advert bytes, then device ID)
+  r.pairing.setKnownBulbs({{"4e5b7a99a1a8e87072889dd4", 3}});
+  r.pairing.setAutoPair(true);
+  r.pairing.startScan();
+  r.scanner.identity(DEV1);
+  r.scanner.identity(DEV2);
+  r.run(10);
+  TEST_ASSERT_EQUAL(2, r.pairing.bulbs().size());
+  const SeenBulb &a = r.pairing.bulbs()[0];
+  TEST_ASSERT_TRUE(a.known);
+  TEST_ASSERT_FALSE(a.pairing);
+  TEST_ASSERT_EQUAL(3, a.lightId);
+  TEST_ASSERT_TRUE(r.logged("(light 3, already paired)"));
+  // the new one is paired, with the first free ID (3 is taken)
+  TEST_ASSERT_TRUE(r.pairing.bulbs()[1].pairing);
+  TEST_ASSERT_EQUAL(1, r.pairing.bulbs()[1].lightId);
+  // power-cycled: still left alone
+  r.run(6000);
+  r.scanner.identity(DEV1);
+  r.run(10);
+  TEST_ASSERT_FALSE(r.pairing.bulbs()[0].pairing);
+  // and pair all passes it over
+  TEST_ASSERT_EQUAL(0, r.pairing.pairAll());
+  TEST_ASSERT_FALSE(r.pairing.bulbs()[0].pairing);
+}
+
+// Lights paired before 0.38.0 have the advert's bytes alone (12 digits): they match on those
+void test_older_code_matches_on_advert_bytes() {
+  Rig r;
+  r.pairing.setKnownBulbs({{"4E5B7A99A1A8", 7}});  // (case doesn't matter)
+  r.pairing.startScan();
+  r.scanner.identity(DEV1);
+  r.run(10);
+  TEST_ASSERT_TRUE(r.pairing.bulbs()[0].known);
+  TEST_ASSERT_EQUAL(7, r.pairing.bulbs()[0].lightId);
+  // a full code with another device ID isn't this bulb
+  Rig q;
+  q.pairing.setKnownBulbs({{"4e5b7a99a1a8010203040506", 7}});
+  q.pairing.startScan();
+  q.scanner.identity(DEV1);
+  q.run(10);
+  TEST_ASSERT_FALSE(q.pairing.bulbs()[0].known);
+  TEST_ASSERT_EQUAL(0, q.pairing.bulbs()[0].lightId);
+}
+
+// Asked for (a bulb that was reset): paired again as the same light, and a manual pair keeps it
+// on its own ID whatever ID it was asked for
+void test_pair_again_keeps_the_light() {
+  Rig r;
+  r.pairing.tunables().pairDurationMs = 1000;
+  r.pairing.setUsedIds({3});
+  r.pairing.setKnownBulbs({{"4e5b7a99a1a8e87072889dd4", 3}});
+  r.pairing.startScan();
+  r.scanner.identity(DEV1);
+  r.run(10);
+  TEST_ASSERT_FALSE(r.pairing.pairAgain(4));  // not a light being heard
+  TEST_ASSERT_TRUE(r.pairing.pairAgain(3));
+  TEST_ASSERT_TRUE(r.pairing.bulbs()[0].pairing);
+  TEST_ASSERT_EQUAL(3, r.pairing.bulbs()[0].lightId);
+  r.run(1100);
+  TEST_ASSERT_EQUAL(1, r.pairing.pairedIds().size());
+  TEST_ASSERT_EQUAL(3, r.pairing.pairedIds()[0]);
+  TEST_ASSERT_EQUAL_STRING("4e5b7a99a1a8e87072889dd4", r.pairing.bulbCode(3).c_str());
+  TEST_ASSERT_TRUE(r.pairing.pair(0, 9));
+  TEST_ASSERT_EQUAL(3, r.pairing.bulbs()[0].lightId);
+}
+
+// Its light deleted, a bulb is a new one again
+void test_deleted_light_makes_a_new_bulb() {
+  Rig r;
+  r.pairing.setKnownBulbs({{"4e5b7a99a1a8e87072889dd4", 3}});
+  r.pairing.startScan();
+  r.scanner.identity(DEV1);
+  r.run(10);
+  TEST_ASSERT_TRUE(r.pairing.bulbs()[0].known);
+  r.pairing.setKnownBulbs({});
+  TEST_ASSERT_FALSE(r.pairing.bulbs()[0].known);
+  TEST_ASSERT_EQUAL(0, r.pairing.bulbs()[0].lightId);
+  TEST_ASSERT_EQUAL(1, r.pairing.pairAll());
+}
+
 void test_wake_sent_while_scanning() {
   Rig r;
   r.pairing.tunables().wakeIntervalMs = 500;
@@ -242,6 +328,10 @@ int main(int, char **) {
   RUN_TEST(test_pair_all_assigns_next_free_ids);
   RUN_TEST(test_pair_rejects_taken_id);
   RUN_TEST(test_autopair);
+  RUN_TEST(test_already_paired_bulb_is_left_alone);
+  RUN_TEST(test_older_code_matches_on_advert_bytes);
+  RUN_TEST(test_pair_again_keeps_the_light);
+  RUN_TEST(test_deleted_light_makes_a_new_bulb);
   RUN_TEST(test_wake_sent_while_scanning);
   RUN_TEST(test_raw_alternates_with_light_commands);
   return UNITY_END();

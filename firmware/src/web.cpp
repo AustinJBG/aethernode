@@ -799,6 +799,7 @@ void buildStatus(JsonDocument &d) {
     o["rssi"] = b.rssi;
     o["light"] = b.lightId;
     o["pairing"] = b.pairing;
+    if (b.known && !b.pairing && !b.pairSent) o["known"] = true;  // one of the lights already: left alone
     if (b.unsure) o["unsure"] = true;  // still advertising at the end: may not have taken the key
   }
 
@@ -1099,6 +1100,14 @@ void handlePairing() {
   Params p;
   if (!g_ctx.cfg->hasMeshKey) return sendError(409, "no mesh key on this node yet");
   g_ctx.store->acceptLoss();  // lights paired now are new settings, to be kept
+  // {"again": <light ID>}: pair an already-paired light's bulb again, as the same light (it was
+  // reset, say). Pairing mode leaves such bulbs alone.
+  if (p.has("again")) {
+    const long id = p.num("again", 0);
+    if (id < 1 || id > 255 || !g_ctx.pairing->pairAgain(static_cast<uint8_t>(id)))
+      return sendError(409, "that light's bulb isn't being heard: power it off and on, with pairing on");
+    return sendOk();
+  }
   if (const char *why = g_ctx.setPairingMode(p.num("on", 0) != 0)) return sendError(409, why);
   sendOk();
 }

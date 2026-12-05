@@ -1,6 +1,7 @@
 #include "pairing.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -30,6 +31,52 @@ bool Pairing::startScan() {
 void Pairing::stopScan() { scanner_.stop(); }
 
 void Pairing::setUsedIds(const std::vector<uint8_t> &ids) { used_ = ids; }
+
+static std::string codeOf(const SeenBulb &b) {
+  char h[25];
+  hex(b.info, 6, h);
+  hex(b.deviceId, 6, h + 12);
+  return h;
+}
+
+uint8_t Pairing::knownLight(const SeenBulb &b) const {
+  const std::string code = codeOf(b);
+  for (const auto &k : known_) {
+    std::string c = k.first;
+    for (char &ch : c) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    // 24 digits: the advert's bytes and the device ID. 12: a light paired before the device ID
+    // was kept, the advert's bytes alone (they differ from bulb to bulb too).
+    if ((c.size() == 24 && c == code) || (c.size() == 12 && code.compare(0, 12, c) == 0)) return k.second;
+  }
+  return 0;
+}
+
+void Pairing::setKnownBulbs(const std::vector<std::pair<std::string, uint8_t>> &codes) {
+  known_ = codes;
+  // Bulbs already heard: a light just added (paired now) or removed changes what they are
+  for (SeenBulb &b : bulbs_) {
+    if (b.pairing) continue;
+    const uint8_t id = knownLight(b);
+    if (id) {
+      b.known = true;
+      b.lightId = id;
+    } else if (b.known) {
+      b.known = false;  // its light was deleted: a new bulb again
+      b.lightId = 0;
+      b.pairSent = false;
+    }
+  }
+}
+
+bool Pairing::pairAgain(uint8_t lightId) {
+  if (lightId == 0 || !drv_.hasMeshKey()) return false;
+  for (SeenBulb &b : bulbs_)
+    if (b.known && b.lightId == lightId && !b.pairing) {
+      beginPair(b, lightId, clock_.millis());
+      return true;
+    }
+  return false;
+}
 
 bool Pairing::idUsed(uint8_t id) const {
   if (std::find(used_.begin(), used_.end(), id) != used_.end()) return true;
@@ -84,8 +131,9 @@ void Pairing::onResult(const ScanResult &r, uint32_t now) {
     if (b.pairing) b.lastHeardWhilePairingMs = now;
     // Quiet, then advertising as unpaired again (power-cycled, nearer the node, say): pair it, as
     // the same light if it had one. (Only after it went quiet: a bulb that kept advertising
-    // through its run isn't paired over and over.)
-    else if (back && autoPair_) {
+    // through its run isn't paired over and over.) Not a light that was already paired before
+    // this listen: every bulb advertises after a power-up, paired or not.
+    else if (back && autoPair_ && (!b.known || b.pairSent)) {
       const uint8_t id = b.lightId ? b.lightId : nextFreeId();
       if (id) beginPair(b, id, now);
     }
@@ -100,11 +148,16 @@ void Pairing::onResult(const ScanResult &r, uint32_t now) {
   b.rssi = r.rssi;
   b.firstMs = b.lastMs = now;
   b.count = 1;
+  b.lightId = knownLight(b);
+  b.known = b.lightId != 0;
   bulbs_.push_back(b);
-  char tag[16];
-  snprintf(tag, sizeof(tag), "SEEN #%u", (unsigned)(bulbs_.size() - 1));
+  char tag[40];
+  if (b.known)
+    snprintf(tag, sizeof(tag), "SEEN #%u (light %u, already paired)", (unsigned)(bulbs_.size() - 1), b.lightId);
+  else
+    snprintf(tag, sizeof(tag), "SEEN #%u", (unsigned)(bulbs_.size() - 1));
   logDevice(tag, bulbs_.back(), now);
-  if (autoPair_) {
+  if (autoPair_ && !b.known) {
     const uint8_t id = nextFreeId();
     if (id != 0) beginPair(bulbs_.back(), id, now);
   }
@@ -129,6 +182,7 @@ void Pairing::beginPair(SeenBulb &b, uint8_t lightId, uint32_t now) {
 bool Pairing::pair(size_t index, uint8_t lightId) {
   if (index >= bulbs_.size() || lightId == 0 || !drv_.hasMeshKey()) return false;
   SeenBulb &b = bulbs_[index];
+  if (b.known) lightId = b.lightId;  // an already-paired light stays the same light
   if (b.lightId != lightId && idUsed(lightId)) return false;
   beginPair(b, lightId, clock_.millis());
   return true;
@@ -139,7 +193,7 @@ size_t Pairing::pairAll() {
   size_t n = 0;
   const uint32_t now = clock_.millis();
   for (SeenBulb &b : bulbs_) {
-    if (b.pairing || b.pairSent || b.gone) continue;
+    if (b.pairing || b.pairSent || b.gone || b.known) continue;
     const uint8_t id = nextFreeId();
     if (id == 0) break;
     beginPair(b, id, now);
@@ -163,7 +217,7 @@ void Pairing::printList() {
     const SeenBulb &b = bulbs_[i];
     char dev[13];
     hex(b.deviceId, 6, dev);
-    const char *state = b.pairing ? "pairing" : b.pairSent ? "pair sent" : b.gone ? "gone" : "unpaired";
+    const char *state = b.pairing ? "pairing" : b.pairSent ? "pair sent" : b.known ? "already paired" : b.gone ? "gone" : "unpaired";
     log_.printf("#%u dev=%s rssi=%d last_heard=%lu ms ago advertised_ms=%lu %s", (unsigned)i, dev, b.rssi,
                 (unsigned long)(now - b.lastMs), (unsigned long)(b.lastMs - b.firstMs), state);
     if (b.lightId) log_.printf(" light=%u", b.lightId);
@@ -224,11 +278,7 @@ namespace aether {
 
 std::string Pairing::bulbCode(uint8_t lightId) const {
   for (const SeenBulb &b : bulbs_)
-    if (b.lightId == lightId) {
-      char h[13];
-      for (int i = 0; i < 6; i++) snprintf(h + i * 2, 3, "%02x", b.info[i]);
-      return h;
-    }
+    if (b.lightId == lightId) return codeOf(b);
   return "";
 }
 

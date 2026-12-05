@@ -8,6 +8,8 @@ Numbering: a release that adds something moves the middle number (0.20.0), and o
 
 - **Added:** The node's page over the USB cable
   When a node's Wi-Fi can't be reached, its page can now be used over the USB cable instead. Plug the node into a laptop and run scripts/usb-page.py, then open http://127.0.0.1:8080 on that laptop: it is the node's own page, logins and live updates, carried over the cable, so it works with the node on no network at all. The script asks the node for a faster serial speed (921600) while it runs, and the node goes back to 115200 for a terminal about 10 seconds after the script stops. Opening the port doesn't restart the node, and the page is offered only on the laptop itself. With --share, phones and tablets can open it too, at the laptop's own address: join the laptop's Mobile hotspot (its Wi-Fi reaches further than a node's), or the same Wi-Fi as the laptop.
+- **Fixed:** Pairing leaves already-paired bulbs alone
+  A bulb advertises for pairing after every power-up, paired or not, so turning pairing on with lights already paired paired them over again: each got the next free light number (Light 16, Light 17...) and its own light went dark. A bulb that is already one of the lights is now recognised by its code and left as that light, by pairing mode and by Pair all; the page shows it as already paired. For a bulb that really needs it (one that was reset), Pair again next to it pairs it as the same light. Lights paired from now on also keep the bulb's device ID in their code, so they're told apart for certain.
 
 ## 0.36.1 Alpha · 2026-12-04
 

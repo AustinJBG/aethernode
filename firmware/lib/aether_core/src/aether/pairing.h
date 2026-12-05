@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "brmesh_driver.h"
@@ -43,6 +44,10 @@ struct SeenBulb {
   bool unsure;
   uint32_t pairStartMs, pairUntilMs, nextSendMs, provisionsSent;
   uint32_t lastHeardWhilePairingMs;
+  // Already one of the lights (its code is in the settings, under lightId). Its advert is heard
+  // after every power-up, paired or not: pairing it again would give it the next free ID and
+  // leave its light dark. It's left alone unless asked for by name (pairAgain).
+  bool known;
 };
 
 class Pairing {
@@ -70,6 +75,12 @@ class Pairing {
 
   // Light IDs already in use, so new bulbs get the next free one
   void setUsedIds(const std::vector<uint8_t> &ids);
+  // The lights' bulb codes (as bulbCode() gives them, or the older 12-digit ones) and light IDs:
+  // a bulb heard with one of them is that light, already paired
+  void setKnownBulbs(const std::vector<std::pair<std::string, uint8_t>> &codes);
+  // Pair an already-paired light's bulb again, as the same light (one reset to its factory state,
+  // say). False if it isn't being heard.
+  bool pairAgain(uint8_t lightId);
   uint8_t nextFreeId() const;
 
   void printList();
@@ -80,7 +91,8 @@ class Pairing {
   PairingTunables &tunables() { return tun_; }
   // Lights paired in this session (light IDs), for adding to the 'all' list
   const std::vector<uint8_t> &pairedIds() const { return paired_; }
-  // The undecoded advert bytes of the bulb paired as this light, as hex; "" if not seen
+  // The bulb paired as this light, as hex: its advert's undecoded bytes (12 digits), then its
+  // device ID (12 more; lights paired before 0.38.0 have only the first 12); "" if not seen
   std::string bulbCode(uint8_t lightId) const;
 
  private:
@@ -88,6 +100,7 @@ class Pairing {
   void beginPair(SeenBulb &b, uint8_t lightId, uint32_t now);
   void logDevice(const char *tag, const SeenBulb &b, uint32_t now);
   bool idUsed(uint8_t id) const;
+  uint8_t knownLight(const SeenBulb &b) const;
 
   BrMeshDriver &drv_;
   Scanner &scanner_;
@@ -97,6 +110,7 @@ class Pairing {
 
   std::vector<SeenBulb> bulbs_;
   std::vector<uint8_t> used_;
+  std::vector<std::pair<std::string, uint8_t>> known_;
   std::vector<uint8_t> paired_;
   bool autoPair_ = false;
   bool sniff_ = false;
