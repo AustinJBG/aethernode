@@ -20,7 +20,7 @@ offers it to phones and tablets too, at this laptop's own address (it prints the
 for the first node, 8081 for a second and so on. Turn on the laptop's Mobile hotspot (Windows
 Settings > Network & internet) and join it from the phone, or put both on the same Wi-Fi (a
 campus network may keep its devices apart: then use the hotspot). Windows asks once whether
-Python may accept connections: allow it on private networks. The page's own logins still apply,
+Python may accept connections: allow it, on public networks too for a shared Wi-Fi. The page's own logins still apply,
 but anyone who can reach the laptop can open the page, as they could the node's own Wi-Fi page.
 """
 import argparse
@@ -454,7 +454,8 @@ def main():
         for n in nodes:
             print("  %s: %s" % (n.port, "  ".join("http://%s:%d" % (ip, n.http) for ip in ips) or "(no network address yet)"))
         if a.share == "0.0.0.0":
-            print("(If Windows asks whether Python may accept connections, allow it on private networks.)")
+            print("(If Windows asks whether Python may accept connections, allow it, on public networks too:")
+            print(" Windows counts most shared Wi-Fi, a campus network say, as public.)")
     for n in nodes:
         threading.Thread(target=n.reader, daemon=True).start()
         threading.Thread(target=n.pinger, daemon=True).start()
