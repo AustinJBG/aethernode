@@ -233,7 +233,7 @@ class Node:
                 self.send("P", 0)
             except (serial.SerialException, OSError):
                 pass
-            up = time.monotonic() - self.pong_at < 6
+            up = self.ser is not None and time.monotonic() - self.pong_at < 6
             if up:
                 rate = self.ser.baudrate if self.ser else 0
                 self.say("connected to %s (%d baud): open http://%s:%d" % (self.name, rate, self.ip, self.http))
