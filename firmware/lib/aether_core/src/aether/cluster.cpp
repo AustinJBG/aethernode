@@ -654,6 +654,19 @@ void Core::handleControl(uint64_t from, const uint8_t *b, size_t n) {
   sendFrame(Type::Ack, a, sizeof(a));
 }
 
+bool Core::sendPair(uint64_t to, const PairMsg &m) {
+  if (!active_ || !member(to)) return false;
+  uint8_t b[kMaxBody];
+  put48(b, to);
+  b[6] = (m.on ? 1 : 0) | (m.ask ? 2 : 0);
+  put16(b + 7, m.secondsLeft);
+  b[9] = m.heard;
+  b[10] = m.paired;
+  const size_t wn = std::min(m.why.size(), kMaxBody - kPairHead);
+  memcpy(b + kPairHead, m.why.data(), wn);
+  return sendFrame(Type::Pair, b, kPairHead + wn);
+}
+
 bool Core::sendInput(const InputMsg &m) {
   if (!active_) return false;
   const size_t nl = m.nameLen();
@@ -781,6 +794,19 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
       break;
     case Type::Battery: handleBattery(from, body, bn); break;
     case Type::Control: handleControl(from, body, bn); break;
+    case Type::Pair:
+      if (bn >= kPairHead && get48(body) == self_.id && member(from) && onPair) {
+        PairMsg m;
+        m.from = from;
+        m.on = body[6] & 1;
+        m.ask = body[6] & 2;
+        m.secondsLeft = get16(body + 7);
+        m.heard = body[9];
+        m.paired = body[10];
+        m.why.assign(reinterpret_cast<const char *>(body + kPairHead), bn - kPairHead);
+        onPair(m);
+      }
+      break;
     case Type::Ack:
       if (bn >= 10 && get48(body) == self_.id) {
         const uint16_t seq = get16(body + 6);

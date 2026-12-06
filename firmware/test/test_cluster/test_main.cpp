@@ -1449,6 +1449,59 @@ static void test_controls_in_order_with_their_results() {
 
 // A-123: a member that restarts with its frame counter 65,536 on (any multiple) used to number
 // its commands as before, and the leader acknowledged them as already run without running them
+// Pairing on another node (0.38.0): the leader turns a member's pairing on, the member answers with
+// how it goes, only the member it's for takes it, and a node outside the cluster can't send one
+static void test_pairing_at_a_member() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  join(air, c, "m2", 100);
+  run(clock, air, 1500);
+  std::vector<PairMsg> atA, atB;
+  int atC = 0;
+  a.core.onPair = [&](const PairMsg &m) { atA.push_back(m); };
+  b.core.onPair = [&](const PairMsg &m) {
+    atB.push_back(m);
+    PairMsg r;
+    r.on = m.on;
+    r.secondsLeft = 299;
+    r.heard = 3;
+    r.paired = 2;
+    r.why = m.on ? "" : "no room for another light";
+    b.core.sendPair(m.from, r);
+  };
+  c.core.onPair = [&](const PairMsg &) { atC++; };
+  PairMsg ask;
+  ask.on = true;
+  ask.ask = true;
+  TEST_ASSERT_TRUE(a.core.sendPair(b.id(), ask));
+  TEST_ASSERT_EQUAL(1, atB.size());
+  TEST_ASSERT_TRUE(atB[0].on && atB[0].ask);
+  TEST_ASSERT_TRUE(atB[0].from == a.id());
+  TEST_ASSERT_EQUAL(1, atA.size());
+  TEST_ASSERT_TRUE(atA[0].on && !atA[0].ask);
+  TEST_ASSERT_TRUE(atA[0].from == b.id());
+  TEST_ASSERT_EQUAL(299, atA[0].secondsLeft);
+  TEST_ASSERT_EQUAL(3, atA[0].heard);
+  TEST_ASSERT_EQUAL(2, atA[0].paired);
+  TEST_ASSERT_EQUAL_STRING("", atA[0].why.c_str());
+  ask.on = false;
+  TEST_ASSERT_TRUE(a.core.sendPair(b.id(), ask));
+  TEST_ASSERT_EQUAL(2, atA.size());
+  TEST_ASSERT_FALSE(atA[1].on);
+  TEST_ASSERT_EQUAL_STRING("no room for another light", atA[1].why.c_str());
+  TEST_ASSERT_EQUAL(0, atC);  // not for it
+  // only to a member it knows; a node with another key is not heard
+  TEST_ASSERT_FALSE(a.core.sendPair(0x123456789abcULL, ask));
+  Node x(0x40, 9, clock);
+  join(air, x, "stranger", 100);
+  x.core.onPair = [&](const PairMsg &) { atC++; };
+  TEST_ASSERT_FALSE(x.core.sendPair(b.id(), ask));  // b isn't a member it knows
+  TEST_ASSERT_EQUAL(2, atB.size());
+}
+
 static void test_a_restarted_member_s_commands_run() {
   FakeClock clock;
   Air air;
@@ -2075,6 +2128,7 @@ int main() {
   RUN_TEST(test_fullest_hello_fits_its_frame);
   RUN_TEST(test_controls_in_order_with_their_results);
   RUN_TEST(test_a_restarted_member_s_commands_run);
+  RUN_TEST(test_pairing_at_a_member);
   RUN_TEST(test_another_format_is_seen_and_the_newer_gives_way);
   RUN_TEST(test_one_sender_for_a_chosen_light);
   RUN_TEST(test_every_battery_light_arrives);

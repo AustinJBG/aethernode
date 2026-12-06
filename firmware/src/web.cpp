@@ -802,6 +802,29 @@ void buildStatus(JsonDocument &d) {
     if (b.known && !b.pairing && !b.pairSent) o["known"] = true;  // one of the lights already: left alone
     if (b.unsure) o["unsure"] = true;  // still advertising at the end: may not have taken the key
   }
+  {
+    // Pairing at another member, run from here (0.38.0), and how it goes there
+    char id[16];
+    const cluster_link::RemotePairing &rp = cluster_link::remotePairing();
+    if (rp.id) {
+      JsonObject r = pr["at"].to<JsonObject>();
+      snprintf(id, sizeof(id), "%012llx", (unsigned long long)rp.id);
+      r["node"] = id;
+      r["wanted"] = rp.wanted;
+      if (rp.saidMs) {
+        r["on"] = rp.said.on;
+        r["secondsLeft"] = rp.said.secondsLeft;
+        r["heard"] = rp.said.heard;
+        r["paired"] = rp.said.paired;
+        if (!rp.said.why.empty()) r["why"] = rp.said.why;
+        r["ageS"] = (millis() - rp.saidMs) / 1000;
+      }
+    }
+    if (const uint64_t from = cluster_link::pairingFrom()) {  // ours, turned on from another node's page
+      snprintf(id, sizeof(id), "%012llx", (unsigned long long)from);
+      pr["from"] = id;
+    }
+  }
 
   {
     std::string state = "idle", msg;
@@ -1107,6 +1130,17 @@ void handlePairing() {
     if (id < 1 || id > 255 || !g_ctx.pairing->pairAgain(static_cast<uint8_t>(id)))
       return sendError(409, "that light's bulb isn't being heard: power it off and on, with pairing on");
     return sendOk();
+  }
+  // {"node": <member ID>}: pairing at that member instead, for bulbs in its reach (0.38.0)
+  const std::string node = p.str("node");
+  if (!node.empty()) {
+    char *end = nullptr;
+    const uint64_t v = strtoull(node.c_str(), &end, 16);
+    if (node.size() != 12 || !end || *end) return sendError(400, "node: the node's 12-character ID");
+    if (v != cluster_link::selfId()) {
+      if (!cluster_link::pairAt(v, p.num("on", 0) != 0)) return sendError(409, "that node isn't heard in the cluster now");
+      return sendOk();
+    }
   }
   if (const char *why = g_ctx.setPairingMode(p.num("on", 0) != 0)) return sendError(409, why);
   sendOk();

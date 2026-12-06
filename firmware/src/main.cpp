@@ -855,6 +855,22 @@ void setup() {
   };
   ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
   ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
+  // Pairing turned on here from another node's page (0.38.0): what it hears and pairs is told back
+  ch.setPairing = [](bool on) {
+    if (on) g_store.acceptLoss();  // lights paired now are new settings, to be kept (as from the page)
+    return setPairingMode(on);
+  };
+  ch.pairing = [] {
+    cluster::PairMsg m;
+    m.on = g_pairingMode;
+    m.secondsLeft = static_cast<uint16_t>(pairingSecondsLeft());
+    for (const SeenBulb &b : g_pairing.bulbs()) {
+      if (b.known && !b.pairSent) continue;  // one of the lights already
+      if (!b.gone && m.heard < 255) m.heard++;
+      if (b.lightId && b.pairSent && m.paired < 255) m.paired++;
+    }
+    return m;
+  };
   ch.onNetwork = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
   ch.apClients = [] { return g_net.apOn() ? static_cast<int>(WiFi.softAPgetStationNum()) : 0; };
   ch.adopted = [](const adopt::Creds &c) {
