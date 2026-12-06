@@ -5,7 +5,7 @@
 A network lighting node that takes sACN/Art-Net in and drives lights over whatever protocol they
 speak: BR Mesh / FastCon Bluetooth bulbs and Aputure Sidus Mesh lights.
 
-**Status:** 0.36.1 Alpha. A standalone wireless node with a control page (a console-style
+**Status:** 0.38.0 Alpha. A standalone wireless node with a control page (a console-style
 programmer, scenes, cuelists, schedule, Show mode, a list of the other nodes and one-click updates
 for all of them, fetched by the page from an update feed), sACN/Art-Net/OSC input, Bluetooth output to BR Mesh
 bulbs and Aputure (Sidus Mesh) lights with their built-in effects, and clusters of nodes that share
@@ -41,6 +41,14 @@ node comes back on the new version before it goes on, and stops at the first tha
 A USB install erases the node's settings (Wi-Fi, passwords, lights, mesh key): download a backup
 first. Release images carry no mesh key, so before pairing BR Mesh bulbs, restore a backup or type
 `newkey` on the USB console (Aputure lights don't need one). Details: `docs/standalone-setup.md`.
+
+**The page over the USB cable**, for when a node's Wi-Fi can't be reached: plug the node into a
+laptop and run `python scripts/usb-page.py` (needs pyserial, which comes with esptool), then open
+the address it prints, http://127.0.0.1:8080 (a second node plugged in gets 127.0.0.2:8080). It is
+the node's own page and logins, carried over the cable; the node doesn't restart when the script
+opens its port. Firmware 0.38.0 or later. Add `--share` to reach it from a phone or tablet too,
+at the laptop's own address (port 8080, 8081 for a second node): on the laptop's Mobile hotspot,
+or the same Wi-Fi where the network lets its devices reach each other.
 
 ### Releases
 

@@ -60,6 +60,11 @@ struct Hooks {
   std::function<cluster::Health(bool batteries)> health;
   // Seconds since this node heard that node's Wi-Fi heartbeat (by its name), -1 = not heard
   std::function<int(const std::string &name)> wifiAgeS;
+  // ---- pairing asked for by another node (0.38.0) ----
+  // Turn this node's pairing mode on or off: why it couldn't start, or nullptr
+  std::function<const char *(bool on)> setPairing;
+  // This node's pairing now: on, seconds left, new bulbs heard, of those paired
+  std::function<cluster::PairMsg()> pairing;
 };
 
 // Something that happened to a node (this one or another member): what, and the likely cause
@@ -125,6 +130,21 @@ const std::vector<Event> &events();
 uint32_t eventCount();
 // Frames from the radio dropped because loop() hadn't taken the ones before (O-15)
 uint32_t framesDropped();
+
+// ---- pairing on another node (0.38.0) ----
+// Turns pairing mode on or off at a member: a bulb is paired by the node in reach of it. Stays on
+// for 5 minutes (sent again each second); off at the member too when it stops hearing this node.
+// False if that node isn't a member heard now.
+bool pairAt(uint64_t member, bool on);
+struct RemotePairing {
+  uint64_t id = 0;     // the member (0 = none yet)
+  bool wanted = false;  // on, as asked from here
+  cluster::PairMsg said;  // its last answer
+  uint32_t saidMs = 0;    // when (0 = no answer yet)
+};
+const RemotePairing &remotePairing();
+// The node that turned this node's pairing on from afar (0 = none)
+uint64_t pairingFrom();
 
 // ---- adopting new nodes ----
 // This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted

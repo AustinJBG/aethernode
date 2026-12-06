@@ -138,8 +138,23 @@ enum class Type : uint8_t {
   Hello = 1, Chunk = 2, Request = 3, Output = 4, State = 5, Input = 6, Control = 7, Ack = 8,
   Session = 9,  // (0.22.2) older firmware ignores it
   Timing = 10,  // (0.23.0) the cue lists' fades, delays and follows, as times left (see Timing)
-  Battery = 11  // (0.23.0) every battery light's reading, with its age (see LightBattery)
+  Battery = 11,  // (0.23.0) every battery light's reading, with its age (see LightBattery)
+  Pair = 12      // (0.38.0) pairing mode on another node, and how it goes there (see PairMsg)
 };
+// Pairing on another node (0.38.0): a node turns a member's pairing mode on or off (sent again each
+// second while it should stay on), and the member answers each with how it goes. A bulb is paired by
+// the node in reach of it; the light it becomes reaches the others with the next version.
+// Body: to (6), flags (bit 0 on, bit 1 asking), seconds left (2), bulbs heard, lights paired, then
+// why it couldn't start (text, may be empty).
+struct PairMsg {
+  uint64_t from = 0;
+  bool on = false;
+  bool ask = false;  // an order (on or off) from the node that runs it, not a report
+  uint16_t secondsLeft = 0;
+  uint8_t heard = 0, paired = 0;
+  std::string why;
+};
+constexpr size_t kPairHead = 11;
 constexpr uint32_t kPeerSessionMs = 2 * kMemberTimeoutMs;  // a session not heard for this long isn't echoed
 constexpr size_t kMaxLists = 8;
 constexpr size_t kOutputHead = 2;  // flags, count
@@ -440,6 +455,9 @@ class Core {
   };
   const std::vector<ControlResult> &controlResults() const { return results_; }
   std::function<void(uint16_t seq, int code)> onControlResult;
+  // Pairing on another node (see PairMsg): to a member we know, and what arrives for this node from one
+  bool sendPair(uint64_t to, const PairMsg &m);
+  std::function<void(const PairMsg &m)> onPair;
   // Members heard on another frame format (see the top of the file), and whether this node gives
   // way to one (it has the newer format): it then doesn't lead, and the app doesn't send to lights
   std::vector<OtherFormat> otherFormats() const;  // those heard within kMemberTimeoutMs

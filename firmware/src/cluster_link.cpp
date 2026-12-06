@@ -815,6 +815,103 @@ void healthLoop(uint32_t now) {
 
 }  // namespace
 
+// ---- pairing on another node (0.38.0) ----
+// From here: the member we run pairing on. On it: the node that turned ours on.
+constexpr uint32_t kRemotePairMs = 5 * 60 * 1000;  // as long as pairing mode lasts
+constexpr uint32_t kRemoteQuietMs = 20000;         // a member's pairing goes off when it stops hearing the node
+constexpr uint32_t kRemoteRetryMs = 10000;         // a start that failed is tried again after this
+static RemotePairing g_rp;
+static uint32_t g_rpSentMs = 0, g_rpUntilMs = 0;
+static uint8_t g_rpOffLeft = 0;  // "off" is sent a few times
+static uint64_t g_pairFrom = 0;
+static uint64_t g_pairTriedFrom = 0;  // the last node we tried to start it for
+static uint32_t g_pairFromMs = 0, g_pairTriedMs = 0;
+static std::string g_pairWhy;
+
+static void sendPairAsk(uint64_t to, bool on) {
+  cluster::PairMsg m;
+  m.on = on;
+  m.ask = true;
+  g_core->sendPair(to, m);
+}
+
+bool pairAt(uint64_t id, bool on) {
+  if (!g_core || !g_core->active() || id == g_selfId || !static_cast<const cluster::Core *>(g_core)->member(id)) return false;
+  const uint32_t now = g_h.clock->millis();
+  if (on) {
+    if (g_rp.id && g_rp.id != id && g_rp.wanted) sendPairAsk(g_rp.id, false);  // (one at a time)
+    if (g_rp.id != id) g_rp = RemotePairing{};
+    g_rp.id = id;
+    g_rp.wanted = true;
+    g_rpUntilMs = now + kRemotePairMs;
+    g_rpOffLeft = 0;
+  } else if (g_rp.id == id) {
+    g_rp.wanted = false;
+    g_rpOffLeft = 4;
+  }
+  g_rpSentMs = now - 1000;  // at the next pass
+  g_h.log->printf("Cluster: pairing %s at %012llx\n", on ? "on" : "off", static_cast<unsigned long long>(id));
+  return true;
+}
+
+const RemotePairing &remotePairing() { return g_rp; }
+uint64_t pairingFrom() { return g_pairFrom; }
+
+static void pairReport(uint64_t to) {
+  cluster::PairMsg m = g_h.pairing ? g_h.pairing() : cluster::PairMsg{};
+  m.ask = false;
+  if (!m.on) m.why = g_pairWhy;
+  g_core->sendPair(to, m);
+}
+
+static void onPair(const cluster::PairMsg &m) {
+  const uint32_t now = g_h.clock->millis();
+  if (!m.ask) {  // how it goes at the member we run it on
+    if (m.from == g_rp.id) g_rp.said = m, g_rp.saidMs = now ? now : 1;
+    return;
+  }
+  if (!g_h.setPairing || !g_h.pairing) return;
+  const bool onNow = g_h.pairing().on;
+  if (m.on) {
+    // Started here unless it's on already (from this node's own page, say: then it's left to it),
+    // or it failed for the same node a moment ago (no room for another light: said in the answer)
+    const bool failedLately = g_pairTriedFrom == m.from && g_pairTriedMs && now - g_pairTriedMs < kRemoteRetryMs;
+    if (!onNow && !failedLately) {
+      const char *why = g_h.setPairing(true);
+      g_pairTriedFrom = m.from;
+      g_pairTriedMs = now ? now : 1;
+      g_pairWhy = why ? why : "";
+      g_h.log->printf("Cluster: %012llx turned pairing on here%s%s\n", static_cast<unsigned long long>(m.from),
+                      why ? ": couldn't, " : "", why ? why : "");
+      if (!why) g_pairFrom = m.from;
+    }
+    if (g_pairFrom == m.from) g_pairFromMs = now;
+  } else {
+    if (g_pairFrom == m.from) {
+      g_pairFrom = 0;
+      if (onNow) g_h.setPairing(false);
+    }
+    if (g_pairTriedFrom == m.from) g_pairTriedFrom = 0, g_pairTriedMs = 0, g_pairWhy.clear();
+  }
+  pairReport(m.from);
+}
+
+static void pairLoop(uint32_t now) {
+  if (g_rp.id && (g_rp.wanted || g_rpOffLeft) && now - g_rpSentMs >= 1000) {
+    g_rpSentMs = now;
+    if (g_rp.wanted && static_cast<int32_t>(now - g_rpUntilMs) >= 0) g_rp.wanted = false, g_rpOffLeft = 4;
+    if (!g_rp.wanted) g_rpOffLeft--;
+    sendPairAsk(g_rp.id, g_rp.wanted);
+  }
+  if (g_pairFrom && g_h.pairing && !g_h.pairing().on) g_pairFrom = 0;  // it ran out, or ran out of room
+  if (g_pairFrom && now - g_pairFromMs >= kRemoteQuietMs) {
+    g_h.log->printf("Cluster: %012llx is no longer heard: pairing off here\n", static_cast<unsigned long long>(g_pairFrom));
+    g_pairFrom = 0;
+    if (g_h.setPairing) g_h.setPairing(false);
+  }
+  if (g_pairTriedMs && now - g_pairTriedMs >= kRemoteQuietMs && !g_pairFrom) g_pairTriedFrom = 0, g_pairTriedMs = 0, g_pairWhy.clear();
+}
+
 void begin(const Hooks &h) {
   g_h = h;
   static cluster::Core core(g_radio, g_crypto, *h.clock);
@@ -824,6 +921,7 @@ void begin(const Hooks &h) {
   core.onTiming = onTiming;
   core.onInput = onInput;
   core.onControl = [](uint64_t, const std::string &cmd) { return g_h.control ? g_h.control(cmd) : 501; };
+  core.onPair = onPair;
   h.node->inputTap = onInputTap;
   g_rx = xMessageBufferCreate(kRxBytes);
   g_prefsOpen = g_prefs.begin("cluster", false);
@@ -958,6 +1056,7 @@ void loop() {
   netPoll();
   const uint32_t now = g_h.clock->millis();
   adoptLoop(now);
+  if (g_core->active()) pairLoop(now);
   showLoop(now);
   if (!g_core->active()) return;
   // The cluster link runs on whatever channel the members' Wi-Fi is on.

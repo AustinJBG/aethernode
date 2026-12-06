@@ -41,6 +41,8 @@
 #include "kept_show.h"
 #include "sidus_mesh.h"
 #include "udp_in.h"
+#include "usb_link.h"
+#include "aether/usb_frame.h"
 #include "net.h"
 #include "ota_guard.h"
 #include "aether/ota_trial.h"
@@ -100,6 +102,10 @@ static uint32_t g_locateUntil = 0;  // Locate: the status LED on solid until the
 static size_t g_pairedSeen = 0;  // pairing_.pairedIds() already copied into the settings
 
 static std::string g_line;
+// A frame line from scripts/usb-page.py (the page over the USB cable): collected apart from what's
+// typed, and not echoed
+static std::string g_frame;
+static bool g_inFrame = false;
 // Adopted over ESP-NOW: the settings to store, then restart onto the network
 // The settings an adoption hands over, until they are put in place (only made when a node is adopted:
 // a whole second copy of the settings used to be held for good, 0.32.0)
@@ -120,6 +126,13 @@ static void configChanged() {
   g_net.settingsChanged();      // the cluster's access-point password
   g_node.applyConfig(g_cfg);
   g_pairing.setUsedIds(lightIds(g_cfg));
+  {
+    // bulbs already paired as lights: heard again (after any power-up), they're left alone
+    std::vector<std::pair<std::string, uint8_t>> known;
+    for (const FixtureConfig &f : g_cfg.fixtures)
+      if (!f.aputure && !f.bulb.empty()) known.emplace_back(f.bulb, f.lightId);
+    g_pairing.setKnownBulbs(known);
+  }
   g_pairing.tunables().group = g_cfg.pairGroup;
   g_console.setLightIds(lightIds(g_cfg));
   if (g_cfg.hasMeshKey) g_driver.setMeshKey(g_cfg.meshKey);
@@ -280,7 +293,12 @@ static void syncPairedLights() {
     if (addLight(g_cfg, id)) {
       for (FixtureConfig &f : g_cfg.fixtures)
         if (f.lightId == id) {
-          if (f.bulb.empty()) f.bulb = g_pairing.bulbCode(id);
+          {
+            // its code, or the longer one with its device ID for a light paired again (0.38.0)
+            const std::string code = g_pairing.bulbCode(id);
+            if (f.bulb.empty() || (f.bulb.size() == 12 && code.size() == 24 && code.compare(0, 12, f.bulb) == 0))
+              f.bulb = code;
+          }
           // In a cluster, this node sends to it: it was in reach to pair (A-66: it was left to the
           // leader, wherever that was)
           if (!g_cfg.clusterName.empty() && !f.sentBy) f.sentBy = cluster_link::selfId();
@@ -690,6 +708,10 @@ static void peersLoop(uint32_t now) {
 }
 
 void setup() {
+  // Room for the page over the USB cable (usb_link): its frames are written whole, never waited
+  // on, and a burst from the laptop isn't lost while the loop is busy with the radio
+  Serial.setTxBufferSize(1024);
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
   ota_guard::onBoot();  // first: after a failed update, back to the previous firmware (before anything that could crash)
   diag::begin();        // why it restarted; after a crash, what happened
@@ -833,6 +855,22 @@ void setup() {
   };
   ch.control = [](const std::string &cmd) { return g_web.runControl(cmd); };
   ch.setMaster = [](uint8_t level, bool blackout) { g_web.setMaster(level, blackout); };
+  // Pairing turned on here from another node's page (0.38.0): what it hears and pairs is told back
+  ch.setPairing = [](bool on) {
+    if (on) g_store.acceptLoss();  // lights paired now are new settings, to be kept (as from the page)
+    return setPairingMode(on);
+  };
+  ch.pairing = [] {
+    cluster::PairMsg m;
+    m.on = g_pairingMode;
+    m.secondsLeft = static_cast<uint16_t>(pairingSecondsLeft());
+    for (const SeenBulb &b : g_pairing.bulbs()) {
+      if (b.known && !b.pairSent) continue;  // one of the lights already
+      if (!b.gone && m.heard < 255) m.heard++;
+      if (b.lightId && b.pairSent && m.paired < 255) m.paired++;
+    }
+    return m;
+  };
   ch.onNetwork = [] { return g_net.mode() == Net::Mode::Wifi || g_net.mode() == Net::Mode::Ethernet; };
   ch.apClients = [] { return g_net.apOn() ? static_cast<int>(WiFi.softAPgetStationNum()) : 0; };
   ch.adopted = [](const adopt::Creds &c) {
@@ -933,6 +971,20 @@ void loop() {
   diag::stage(loop_stage::Console);  // (A-43: where the loop is, for a stuck report)
   while (Serial.available()) {
     const char c = static_cast<char>(Serial.read());
+    if (c == aether::usb_frame::kMark) {  // a frame starts (anything half-typed stays as it was)
+      g_inFrame = true;
+      g_frame.clear();
+      continue;
+    }
+    if (g_inFrame) {
+      if (c == '\r' || c == '\n') {
+        g_inFrame = false;
+        usb_link::lineIn(g_frame, millis());
+      } else if (g_frame.size() < aether::usb_frame::kMaxLine) {
+        g_frame += c;
+      }
+      continue;
+    }
     if (c == '\r' || c == '\n') {
       if (!g_line.empty()) {
         g_log.write("\n");
@@ -947,6 +999,7 @@ void loop() {
       Serial.write(c);  // echo
     }
   }
+  usb_link::loop(millis(), g_cfg.name.c_str());  // the page over the USB cable
 
   const uint32_t now = millis();
   if (AETHER_BUTTON_PIN >= 0) {

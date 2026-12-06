@@ -255,8 +255,8 @@ dialog .in{padding:18px 22px;overflow:auto;max-height:84vh}
 <div class="bar-h"><h2>Bulb tools</h2><span class="sp"></span><span class="faint small">Test light</span><select id="testLight" style="min-width:200px"></select></div>
 <div class="cols">
 <div class="pn"><div class="ph"><h2>Pairing</h2><span class="sp"></span><span id="pairInfo" class="faint small"></span></div>
-<button class="btn pri" id="pairBtn">Start pairing</button>
-<p class="tips">Pairs every new bulb powered on nearby, for 5 minutes, giving each the next light number and DMX address. The BOOT button does the same.</p><div id="seen"></div></div>
+<div class="row" style="gap:6px"><select id="pairAt" style="display:none" title="The node that pairs: the one in reach of the bulbs. It sends to them afterwards."></select><button class="btn pri" id="pairBtn">Start pairing</button></div>
+<p class="tips">Pairs every new bulb powered on nearby, for 5 minutes, giving each the next light number and DMX address. The BOOT button does the same. In a cluster, choose the node near the bulbs: it pairs them over the cluster link and sends to them, and the lights reach every node.</p><div id="seen"></div></div>
 <div class="pn"><div class="ph"><h2>LED and blink tests</h2></div>
 <div class="row"><button class="btn" onclick="ledTest()">LED test</button><span class="sp"></span><select id="blinkHz" title="Blinks a second"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select><span class="faint small">/ s</span><button class="btn" onclick="blinkTest()">Blink test</button></div>
 <div id="ledInfo" class="box" style="display:none"></div>
@@ -840,9 +840,21 @@ function renderAputure(){const ap=st.aputure||{state:'idle'},busy=['scanning','p
  apLast=ap.state}
 async function pairAputure(){if(!await ask('Pair an Aputure light?',"Reset the light's Bluetooth first (in its menu, or remove it in the Sidus app) and keep it near the node. Pairing takes up to about 30 seconds, and the bulbs pause meanwhile.",{ok:'Pair'}))return;
  api('/api/aputure/pair').then(tick).catch(()=>{})}
-function renderLights(){renderAputure();$('pairBtn').textContent=st.pairing.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(st.pairing.on?'on':'pri');
- $('pairInfo').textContent=st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left':'';
- html($('seen'),st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.light?'light '+b.light+(b.pairing?' (pairing...)':b.unsure?' (may not have paired: check it with Flash)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'');
+// Where pairing runs: this node, or (0.38.0) another member of the cluster, for bulbs in its reach.
+// r: how it goes there (st.pairing.at, when it's that one); on: pairing is on (or asked for) there.
+function pairWhere(){const pa=$('pairAt'),cl=st.cluster,mem=(cl&&cl.members)||[],remote=!!(mem.length&&pa.value&&pa.value!=cl.self);
+ const at=st.pairing.at,r=remote&&at&&at.node==pa.value?at:null;return{remote,r,node:pa.value,on:remote?!!(r&&r.wanted):st.pairing.on}}
+function renderLights(){renderAputure();
+ {const pa=$('pairAt'),cl=st.cluster,mem=(cl&&cl.members)||[];pa.style.display=mem.length?'':'none';
+  const opts=mem.length?[{id:cl.self,n:'At this node'}].concat(mem.map(m=>({id:m.id,n:'At '+(m.name||m.id)}))):[],k=opts.map(o=>o.id+o.n).join();
+  if(pa.dataset.k!==k){const at=st.pairing.at,v=pa.value||(at&&at.wanted?at.node:'');html(pa,opts.map(o=>'<option value="'+o.id+'">'+esc(o.n)+'</option>').join(''));pa.dataset.k=k;if(v&&opts.some(o=>o.id==v))pa.value=v}}
+ const pw=pairWhere(),r=pw.r;$('pairBtn').textContent=pw.on?'Stop pairing':'Start pairing';$('pairBtn').className='btn '+(pw.on?'on':'pri');
+ $('pairInfo').textContent=!pw.remote?(st.pairing.on?'Listening, '+Math.ceil(st.pairing.secondsLeft/60)+' min left'+(st.pairing.from?' (started from another node)':''):'')
+  :!r||!r.wanted&&!r.on?'':r.ageS==null?'Asking it...':r.ageS>4?'Not heard from it for '+r.ageS+' s':r.on?(r.wanted?'Listening there, ':'Stopping, ')+Math.ceil(r.secondsLeft/60)+' min left: '+r.heard+' new heard, '+r.paired+' paired':r.why?"Couldn't start there: "+r.why:'Starting...';
+ // A bulb that is already one of the lights is heard after every power-up too: it's left alone
+ // (pairing it again would move it to a new light). Pair again is for one that was reset.
+ const lightName=id=>{const l=st.lights.find(x=>x.id==id);return l?esc(l.name):'light '+id};
+ html($('seen'),pw.remote?'':st.pairing.bulbs.length?'<p class="tips">Bulbs heard: '+st.pairing.bulbs.map(b=>(b.known?lightName(b.light)+' (already paired) <button class="btn sm ghost" data-again="'+b.light+'" title="Only for a bulb that was reset: pairs it again as the same light">Pair again</button>':b.light?'light '+b.light+(b.pairing?' (pairing...)':b.unsure?' (may not have paired: check it with Flash)':' (paired)'):'new')+' '+b.rssi+' dBm').join(', ')+'</p>':'');
  const cl=st.cluster,nodes=cl?[{id:cl.self,name:st.name}].concat(cl.members.map(m=>({id:m.id,name:m.name}))):[];
  const key=JSON.stringify([st.lights.map(l=>[l.id,l.name,l.address,l.bulb,l.white,l.rgbWhite,l.type,l.kelvin,l.sentBy,l.personality,l.colour,l.speed,l.battery&&[l.battery.pct,l.battery.cable]]),nodes,cfg&&cfg.fixtures.map(f=>f.sentBy),cfg&&[cfg.aputureSpeed,cfg.bulbSpeed],st.aputure&&st.aputure.removing]);if(key==lightsKey||document.activeElement.closest('#lights'))return;lightsKey=key;
  const ts=$('testLight'),cur=ts.value;ts.innerHTML=st.lights.filter(l=>l.type!='aputure').map(l=>'<option value="'+l.id+'"'+(l.id==cur?' selected':'')+'>'+l.id+' · '+esc(l.name||('Light '+l.id))+'</option>').join('');tintShow();
@@ -883,7 +895,9 @@ async function forget(id){const ap=(st.lights.find(l=>l.id==id)||{}).type=='aput
 async function forgetAnyway(id){if(!await ask('Remove light '+id+' anyway?',"It didn't answer the reset, so it may still be paired to this node's network: reset it in its own menu before pairing it again.",{ok:'Remove anyway',danger:true}))return;
  sel.delete(id);api('/api/aputure/remove',{id,force:1}).then(()=>{lightsKey='';loadCfg()}).catch(()=>{})}
 function removing(id){return ((st.aputure&&st.aputure.removing)||[]).find(r=>r.id==id)}
-$('pairBtn').onclick=()=>api('/api/pairing',{on:!st.pairing.on}).then(tick);
+$('pairBtn').onclick=()=>{const pw=pairWhere();api('/api/pairing',pw.remote?{on:!pw.on,node:pw.node}:{on:!st.pairing.on}).then(tick)};
+$('pairAt').onchange=()=>renderLights();
+$('seen').onclick=e=>{const b=e.target.closest('[data-again]');if(b)api('/api/pairing',{again:+b.dataset.again}).then(tick)};
 const LED=['Red','Green','Blue','Warm white LEDs. Still blue = the bulb ignored it','Cold white LEDs. Still blue = ignored',"Both white LEDs, the BR Mesh app's own white command. Still blue = ignored",'Red with the white LEDs in one command. Pink = it mixes, red = white ignored, still blue = the whole command ignored','White made from the red, green and blue LEDs'];
 function ledTest(){api('/api/ledtest/'+$('testLight').value).then(tick)}
 function rawTest(){const v=k=>+$('rt'+k).value,m=$('rtMode').value;api('/api/rawtest/'+$('testLight').value,{mode:m,bri:v('Bri'),r:v('R'),g:v('G'),b:v('B'),warm:v('Warm'),cold:v('Cold')}).then(()=>note('Sent '+m+' bri '+v('Bri')+(m=='color'?' rgb '+v('R')+','+v('G')+','+v('B'):'')+' warm '+v('Warm')+' cold '+v('Cold')))}
