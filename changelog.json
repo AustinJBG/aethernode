@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.39.0",
+      "stage": "Alpha",
+      "date": "2026-12-05",
+      "entries": [
+        {
+          "type": "added",
+          "title": "Send firmware to another node over the cluster link",
+          "detail": "A node far away no longer has to be fetched to a laptop for new firmware. In the Cluster panel, each member now has Send firmware: this node sends the firmware it runs to that member over the cluster link (ESP-NOW), so it works with no Wi-Fi at all, as when every node runs its own access point. The member takes it only if it is built for the same board and is newer than its own. It keeps running its lights while the firmware arrives (a few minutes for a whole image: it goes out in small paced pieces so the link stays usable for the show, and lost pieces are asked for again), then checks it against the sender's SHA-256 checksum, installs it and restarts, with the same trial and rollback as any update. If anything goes wrong (a damaged image, the link lost for 15 seconds, Cancel) it keeps its firmware. Both pages show how far it got and what went wrong. The member needs this version first: one on older firmware doesn't answer, and the panel says so."
+        }
+      ]
+    },
+    {
       "version": "0.38.0",
       "stage": "Alpha",
       "date": "2026-12-05",

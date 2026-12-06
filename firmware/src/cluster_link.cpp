@@ -4,20 +4,27 @@
 #include "aether/by_light.h"
 #include "aether/cluster_net.h"
 #include "aether/cluster_show.h"
+#include "aether/board_marker.h"
+#include "aether/fw_link.h"
 #include "aether/version.h"
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WiFi.h>
 #include <lwip/sockets.h>  // (after WiFi.h: its IPAddress and lwIP share names)
 #include <esp_mac.h>
 #include <esp_now.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/message_buffer.h>
 
 #include "diag.h"
+#include "ota_guard.h"
 #include <esp_random.h>
 #include <mbedtls/ccm.h>
 #include <mbedtls/ecdh.h>
@@ -27,6 +34,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -912,6 +921,175 @@ static void pairLoop(uint32_t now) {
   if (g_pairTriedMs && now - g_pairTriedMs >= kRemoteQuietMs && !g_pairFrom) g_pairTriedFrom = 0, g_pairTriedMs = 0, g_pairWhy.clear();
 }
 
+// ---- firmware over the cluster link (0.39.0, aether/fw_link.h) ----
+// The running image, its size and SHA-256 (worked out the first time it's sent: it doesn't change)
+static const esp_partition_t *g_fwPart = nullptr;
+static uint32_t g_fwSize = 0;
+static uint8_t g_fwSha[32];
+
+static bool readOwn(uint32_t off, uint8_t *buf, size_t n) {
+  return g_fwPart && off + n <= g_fwSize && esp_partition_read(g_fwPart, off, buf, n) == ESP_OK;
+}
+
+static bool ownFirmware(std::string &err) {
+  if (g_fwSize) return true;
+  const esp_partition_t *part = esp_ota_get_running_partition();
+  const uint32_t size = ESP.getSketchSize();  // the image, from its header to its hash
+  if (!part || !size || size > part->size || size > fw_link::kMaxImage) return err = "this node couldn't read its own firmware", false;
+  std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[4096]);
+  if (!buf) return err = "no memory free just now: try again in a moment", false;
+  mbedtls_sha256_context c;
+  mbedtls_sha256_init(&c);
+  mbedtls_sha256_starts_ret(&c, 0);
+  bool ok = true;
+  for (uint32_t off = 0; ok && off < size; off += 4096) {
+    const size_t n = std::min<uint32_t>(4096, size - off);
+    ok = esp_partition_read(part, off, buf.get(), n) == ESP_OK && mbedtls_sha256_update_ret(&c, buf.get(), n) == 0;
+    if (!(off & 0x3FFFF)) esp_task_wdt_reset(), diag::beat();
+  }
+  ok = ok && mbedtls_sha256_finish_ret(&c, g_fwSha) == 0;
+  mbedtls_sha256_free(&c);
+  if (!ok) return err = "this node couldn't read its own firmware", false;
+  g_fwPart = part;
+  g_fwSize = size;
+  return true;
+}
+
+class ShaHash : public fw_link::Hash {
+ public:
+  ShaHash() { mbedtls_sha256_init(&c_); }
+  void begin() override {
+    mbedtls_sha256_free(&c_);
+    mbedtls_sha256_init(&c_);
+    mbedtls_sha256_starts_ret(&c_, 0);
+  }
+  void update(const uint8_t *b, size_t n) override { mbedtls_sha256_update_ret(&c_, b, n); }
+  void finish(uint8_t out[32]) override { mbedtls_sha256_finish_ret(&c_, out); }
+
+ private:
+  mbedtls_sha256_context c_;
+};
+
+// Into the other app slot with Update, as an upload is: the board marker is looked for as it comes,
+// and the trial (ota_guard) is set before the image is made the boot image. Bluetooth and the
+// inputs carry on meanwhile (the loop isn't held, as it is by an upload): the lights keep running
+// until the restart.
+class UpdateSink : public fw_link::Sink {
+ public:
+  std::string begin(uint32_t size) override {
+    if (g_updating) return "it is installing other firmware already";
+    if (ESP.getMaxAllocHeap() < 12 * 1024) return "it hasn't the free memory just now";
+    board_ = board_marker::Finder();
+    if (!Update.begin(size)) return std::string("it couldn't start the update (") + Update.errorString() + ")";
+    open_ = true;
+    return "";
+  }
+  std::string write(const uint8_t *b, size_t n) override {
+    board_.feed(b, n);
+    if (board_.otherBoard(g_h.board.c_str())) return "that firmware is for the " + board_.board() + " board";
+    if (Update.write(const_cast<uint8_t *>(b), n) != n) return std::string("it couldn't write it (") + Update.errorString() + ")";
+    return "";
+  }
+  std::string finish() override {
+    open_ = false;
+    ota_guard::startTrial();  // (before Update.end() makes it the boot image, as for an upload)
+    if (Update.end()) return "";
+    const std::string e = Update.errorString();
+    ota_guard::clearTrial();
+    Update.abort();
+    return "the new firmware didn't check out (" + e + ")";
+  }
+  void abort() override {
+    if (open_) Update.abort();
+    open_ = false;
+  }
+
+ private:
+  board_marker::Finder board_;
+  bool open_ = false;
+};
+
+static ShaHash g_fwHash;
+static UpdateSink g_fwSink;
+static fw_link::Sender *g_fwTx = nullptr;
+static fw_link::Receiver *g_fwRx = nullptr;
+static std::string g_fwTxName, g_fwRxName;  // the other node's name (it may be gone from the table when it restarts)
+static fw_link::State g_fwTxWas = fw_link::State::Idle, g_fwRxWas = fw_link::State::Idle;
+static uint32_t g_fwInstalledMs = 0;  // installed here: restart a moment later
+
+static std::string nameOf(uint64_t id) {
+  const cluster::Member *m = std::as_const(*g_core).member(id);
+  if (m) return m->name;
+  char b[16];
+  snprintf(b, sizeof b, "%012llx", static_cast<unsigned long long>(id));
+  return b;
+}
+
+static void fwLoop(uint32_t now) {
+  g_fwTx->tick();
+  g_fwRx->tick();
+  const fw_link::Progress &t = g_fwTx->progress(), &r = g_fwRx->progress();
+  if (t.state != g_fwTxWas) {
+    if (t.state == fw_link::State::Moving && g_fwTxWas == fw_link::State::Offering)
+      g_h.log->printf("Cluster: %s took the offer of this node's firmware\n", g_fwTxName.c_str());
+    else if (t.state == fw_link::State::Done)
+      addEvent(0, g_fwTxName + " installed " + t.fw + " from this node over the cluster link and is restarting onto it");
+    else if (t.state == fw_link::State::Failed)
+      addEvent(1, "Couldn't update " + g_fwTxName + " over the cluster link: " + t.why + ". It keeps its firmware");
+    g_fwTxWas = t.state;
+  }
+  if (r.state != g_fwRxWas) {
+    if (r.state == fw_link::State::Moving) {
+      g_fwRxName = nameOf(r.peer);
+      addEvent(0, "Taking firmware " + r.fw + " from " + g_fwRxName + " over the cluster link (" + std::to_string(r.size / 1024) + " KB)");
+    } else if (r.state == fw_link::State::Done) {
+      addEvent(0, "Installed firmware " + r.fw + " from " + g_fwRxName + ": restarting onto it");
+      g_fwInstalledMs = now ? now : 1;
+    } else if (r.state == fw_link::State::Failed && g_fwRxWas == fw_link::State::Moving) {
+      addEvent(1, "Couldn't take firmware from " + g_fwRxName + ": " + r.why + ". This node keeps its firmware");
+    } else if (r.state == fw_link::State::Failed) {
+      g_h.log->printf("Cluster: refused firmware %s from %s: %s\n", r.fw.c_str(), nameOf(r.peer).c_str(), r.why.c_str());
+    }
+    g_fwRxWas = r.state;
+  }
+  // Installed: a moment for its answer to go out (said three times), then the cluster is told this
+  // node is updating, and it restarts (loop())
+  if (g_fwInstalledMs && !g_updating && now - g_fwInstalledMs >= fw_link::kStatusEveryMs * fw_link::kStatusTimes + 100) updating(true);
+}
+
+bool sendFirmware(uint64_t id, std::string &err) {
+  if (!g_core || !g_core->active()) return err = "this node isn't in a cluster", false;
+  if (id == g_selfId || !std::as_const(*g_core).member(id)) return err = "that node isn't heard in the cluster now", false;
+  if (g_updating || g_fwRx->busy()) return err = "this node is taking new firmware itself", false;
+  if (g_fwTx->busy()) return err = "this node is sending its firmware to " + g_fwTxName + " already", false;
+  if (!ownFirmware(err)) return false;
+  const std::string why = g_fwTx->start(id, esp_random() | 1, g_fwSize, g_fwSha, g_h.board, g_h.firmware);
+  if (!why.empty()) return err = why, false;
+  g_fwTxName = nameOf(id);
+  g_fwTxWas = fw_link::State::Offering;
+  g_h.log->printf("Cluster: offering this node's firmware (%s, %u KB) to %s\n", g_h.firmware.c_str(), (unsigned)(g_fwSize / 1024),
+                  g_fwTxName.c_str());
+  return true;
+}
+
+void cancelFirmware() {
+  if (g_fwTx) g_fwTx->cancel();
+}
+
+FwTransfer firmwareSending() {
+  FwTransfer f;
+  if (g_fwTx) f.p = g_fwTx->progress(), f.name = g_fwTxName;
+  return f;
+}
+
+FwTransfer firmwareTaking() {
+  FwTransfer f;
+  if (g_fwRx) f.p = g_fwRx->progress(), f.name = g_fwRxName.empty() && f.p.peer ? nameOf(f.p.peer) : g_fwRxName;
+  return f;
+}
+
+bool takingFirmware() { return g_fwRx && (g_fwRx->busy() || g_fwRx->installed()); }
+
 void begin(const Hooks &h) {
   g_h = h;
   static cluster::Core core(g_radio, g_crypto, *h.clock);
@@ -922,6 +1100,13 @@ void begin(const Hooks &h) {
   core.onInput = onInput;
   core.onControl = [](uint64_t, const std::string &cmd) { return g_h.control ? g_h.control(cmd) : 501; };
   core.onPair = onPair;
+  static fw_link::Sender tx(*h.clock, [](const uint8_t *b, size_t n) { return g_core->sendFw(b, n); }, readOwn);
+  static fw_link::Receiver rx(*h.clock, [](const uint8_t *b, size_t n) { return g_core->sendFw(b, n); }, g_fwSink, g_fwHash);
+  g_fwTx = &tx, g_fwRx = &rx;
+  core.onFw = [](uint64_t from, const uint8_t *b, size_t n) {
+    g_fwTx->onFrame(from, b, n);
+    g_fwRx->onFrame(from, b, n);
+  };
   h.node->inputTap = onInputTap;
   g_rx = xMessageBufferCreate(kRxBytes);
   g_prefsOpen = g_prefs.begin("cluster", false);
@@ -929,6 +1114,8 @@ void begin(const Hooks &h) {
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   g_selfId = cluster::macId(mac);
   memcpy(g_selfMac, mac, 6);
+  tx.setSelf(g_selfId);
+  rx.setSelf(g_selfId, h.board, h.firmware);
   const uint32_t ctr = g_prefsOpen ? g_prefs.getUInt("ctr", 1) : 1;
   g_core->setCounter(ctr ? ctr : 1);
   saveCounter();
@@ -1030,6 +1217,8 @@ static void adoptLoop(uint32_t now) {
 void loop() {
   if (!g_core) return;
   if (g_updating) {
+    // Firmware taken over the link is in: restart onto it (the others were told it's updating)
+    if (g_fwInstalledMs && g_h.clock->millis() - g_updatingSinceMs >= 500 && g_h.restart) g_h.restart();
     // Receiving new firmware: the cluster's frames were ignored meanwhile, so the others look gone.
     // Don't act on that (taking the lead, sending lights) in the moment before the restart.
     if (g_h.clock->millis() - g_updatingSinceMs < 180000) return;
@@ -1057,6 +1246,7 @@ void loop() {
   const uint32_t now = g_h.clock->millis();
   adoptLoop(now);
   if (g_core->active()) pairLoop(now);
+  fwLoop(now);  // (also when the link is down: a transfer then times out and is put away)
   showLoop(now);
   if (!g_core->active()) return;
   // The cluster link runs on whatever channel the members' Wi-Fi is on.

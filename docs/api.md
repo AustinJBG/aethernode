@@ -280,7 +280,7 @@ marked `?` are only present when they apply.
 | `clock` | `set`, and `local` (`YYYY-MM-DD HH:MM:SS`) and `weekday` (0 = Sunday) once the clock is set |
 | `pairing` | `on`, `secondsLeft`, `bulbs[]` (`rssi`, `light`, `pairing`, `unsure?`: true when the bulb was still advertising at the end of its pairing, so it may not have taken the key; check it with Flash) |
 | `aputure` | Pairing `state` and `msg?`, the Aputure sender's counters, `seqStoreFails?` (how many times in a row the sequence count couldn't be stored; while it can't, nothing goes to the Aputure lights), `taskStackFree?` (bytes of the Aputure jobs task's stack never used; only once it has started, with the first pairing, battery read or reset), and `removing[]?` (lights being removed: `id`, `state` `resetting` or `no answer`) |
-| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters (`framesDropped?`: messages from other members dropped because the node was behind), `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), and `members[]` (the other members) |
+| `cluster?` | In a cluster: `name`, `channel`, `wifiChannel`, `priority`, `up`, `role` (`leader`, `member`, `starting`, or `updating` while it takes new firmware), `self`, `leader`, `leaderName?`, `leaderIp?`, `version`, `synced`, counters (`framesDropped?`: messages from other members dropped because the node was behind), `results?` (commands passed on to the leader and its answers, see above), `otherFirmware?` (members heard on firmware with another cluster format: `id`, `name`, `format`), `yielding?` (true: theirs is older, so this node neither leads nor sends to lights until they are updated), `fwSend?` and `fwTake?` (firmware over the cluster link, from this node and to it: see `POST /api/cluster/firmware`), and `members[]` (the other members) |
 | `leaderExtras?` | On a member: whether the leader sends its submasters, effects and parks |
 | `eventCount`, `eventProblem?` | How many things have happened to the nodes so far (it moves when there is a new one: read the list with `GET /api/events`), and true while a problem among them is less than 10 minutes old |
 | `adopt?`, `wifiTrial?`, `wifiJoin?`, `locateS?`, `blinkTest`, `ledTest?` | A new node waiting to be adopted, a Wi-Fi move in progress, a Wi-Fi join from the access point (see `POST /api/wifi/join`), Locate's seconds left, tests running |
@@ -467,6 +467,7 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 | GET | `/api/cluster/invite` | | Risky | No |
 | POST | `/api/cluster/join` | `name`, `key` (32 hex characters), `channel` (1-13) | Risky; x-node | No |
 | POST | `/api/cluster/leave` | | Risky | No |
+| POST | `/api/cluster/firmware` | `node` (a member's 12-character ID), or `cancel`: true | Risky | No |
 | GET | `/api/adopt` | | Open | No |
 | POST | `/api/adopt` | `id` (the new node's 12-character ID) | Risky | No |
 
@@ -481,6 +482,17 @@ when `/api/fixture` sets it, so `dim` alone lights it.
 - **`GET /api/adopt`** lists new nodes heard nearby (`nearby[]`: `id`, `name`, `board`, `fw`,
   `code`, `rssi?`, `ageS`) and the last adoption (`job`: `id`, `name`, `state`). **`POST`** sends
   that node this node's Wi-Fi and cluster. `409` with the reason if it can't.
+- **`POST /api/cluster/firmware`** `{"node": "<member ID>"}` sends this node's running firmware to
+  that member over the cluster link (ESP-NOW, 0.39.0): no shared network needed. The member takes it
+  only if it is for the same board and newer than its own, writes it while it keeps running, checks
+  its SHA-256, installs it on trial and restarts. `409` with the reason if it can't start (not
+  heard, already sending one, an update running here). The first time after a restart the node reads
+  its image to work out the checksum (about a second). `{"cancel": true}` stops a send; the member
+  keeps its firmware. How it goes is in the status, `cluster.fwSend` here and `cluster.fwTake` on the
+  member: `node`, `name`, `state` (`offering`, `sending`, `checking`, `done`, `failed`), `fw`,
+  `size` and `done` (bytes), `why?`, and `ageS` (since it ended, or started). A member on older
+  firmware doesn't answer: it fails after 10 s saying so. Either side gives up after 15 s without
+  hearing the other.
 
 ### Backup and restore
 

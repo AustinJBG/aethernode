@@ -17,6 +17,7 @@
 #include "aether/cluster_net.h"
 #include "aether/cluster_show.h"
 #include "aether/config.h"
+#include "aether/fw_link.h"
 
 using namespace aether;
 using namespace aether::cluster;
@@ -2083,9 +2084,326 @@ void test_net_link_joins_two_members() {
   TEST_ASSERT_EQUAL(0, b.core.rejected());
 }
 
+// ---- firmware over the cluster link (0.39.0, aether/fw_link.h) ----------------------------------
+
+// Stands in for SHA-256: 32 bytes that change with every byte and its place
+struct FakeHash : fw_link::Hash {
+  uint64_t h[4] = {0};
+  void begin() override { h[0] = 1469598103934665603ull, h[1] = 7, h[2] = 0x9E3779B97F4A7C15ull, h[3] = 0; }
+  void update(const uint8_t *b, size_t n) override {
+    for (size_t i = 0; i < n; i++) {
+      h[0] = (h[0] ^ b[i]) * 1099511628211ull;
+      h[1] = h[1] * 31 + b[i] + h[0];
+      h[2] ^= h[1] + (h[2] << 6) + (h[2] >> 2);
+      h[3]++;
+    }
+  }
+  void finish(uint8_t out[32]) override {
+    for (int k = 0; k < 4; k++)
+      for (int i = 0; i < 8; i++) out[8 * k + i] = static_cast<uint8_t>(h[k] >> (8 * i));
+  }
+};
+
+static void fakeSha(const std::vector<uint8_t> &img, uint8_t out[32]) {
+  FakeHash h;
+  h.begin();
+  h.update(img.data(), img.size());
+  h.finish(out);
+}
+
+// The app slot: what was written, and how it ended
+struct MemSink : fw_link::Sink {
+  std::vector<uint8_t> data;
+  uint32_t size = 0;
+  int begun = 0, finished = 0, aborted = 0;
+  std::string beginErr;
+  std::string begin(uint32_t n) override {
+    if (!beginErr.empty()) return beginErr;
+    begun++;
+    size = n;
+    data.clear();
+    return "";
+  }
+  std::string write(const uint8_t *b, size_t n) override {
+    TEST_ASSERT_TRUE(data.size() + n <= size);  // never past what it made room for
+    data.insert(data.end(), b, b + n);
+    return "";
+  }
+  std::string finish() override {
+    TEST_ASSERT_EQUAL(size, data.size());
+    finished++;
+    return "";
+  }
+  void abort() override { aborted++; }
+};
+
+// A node's two ends: sending its own firmware, and taking another's
+struct FwEnd {
+  FakeHash hash;
+  MemSink sink;
+  const std::vector<uint8_t> *img;
+  uint32_t transfer = 0x1234;  // each offer its own number, as on a node
+  fw_link::Sender tx;
+  fw_link::Receiver rx;
+  FwEnd(Node &n, const Clock &clock, const std::vector<uint8_t> &image, const char *fw = "0.38.0 Alpha", const char *board = "esp32dev")
+      : img(&image),
+        tx(clock, [&n](const uint8_t *b, size_t k) { return n.core.sendFw(b, k); },
+           [this](uint32_t off, uint8_t *buf, size_t k) {
+             if (off + k > img->size()) return false;
+             memcpy(buf, img->data() + off, k);
+             return true;
+           }),
+        rx(clock, [&n](const uint8_t *b, size_t k) { return n.core.sendFw(b, k); }, sink, hash) {
+    tx.setSelf(n.id());
+    rx.setSelf(n.id(), board, fw);
+    n.core.onFw = [this](uint64_t from, const uint8_t *b, size_t k) {
+      tx.onFrame(from, b, k);
+      rx.onFrame(from, b, k);
+    };
+  }
+  std::string offer(uint64_t to, const char *fw = "0.39.0 Alpha", const char *board = "esp32dev", bool badSha = false) {
+    uint8_t sha[32];
+    fakeSha(*img, sha);
+    if (badSha) sha[5] ^= 1;
+    return tx.start(to, transfer++, static_cast<uint32_t>(img->size()), sha, board, fw);
+  }
+};
+
+static std::vector<uint8_t> image(size_t n) {
+  std::vector<uint8_t> v(n);
+  uint32_t x = 12345;
+  for (uint8_t &c : v) x = x * 1103515245u + 12345u, c = static_cast<uint8_t>(x >> 16);
+  return v;
+}
+
+// Every node and end for `ms`, in 2 ms steps
+static void runFw(FakeClock &clock, Air &air, std::vector<FwEnd *> ends, uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 2) {
+    clock.t += 2;
+    for (Node *n : air.nodes) n->core.tick();
+    for (FwEnd *e : ends) e->tx.tick(), e->rx.tick();
+  }
+}
+
+// Runs until the sender is done, or failed, or `ms` have gone
+static void runUntilEnded(FakeClock &clock, Air &air, std::vector<FwEnd *> ends, FwEnd &sender, uint32_t ms) {
+  for (uint32_t t = 0; t < ms && sender.tx.busy(); t += 20) runFw(clock, air, ends, 20);
+}
+
+static void test_firmware_over_the_link() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  join(air, c, "m2", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(91 * fw_link::kChunk + 77);  // (a short last chunk)
+  FwEnd ea(a, clock, img, "0.39.0 Alpha"), eb(b, clock, img), ec(c, clock, img);
+  const uint32_t start = clock.t;
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Moving);  // b took the offer at once
+  TEST_ASSERT_TRUE(eb.rx.busy());
+  TEST_ASSERT_EQUAL_STRING("this node is sending its firmware already", ea.offer(c.id()).c_str());
+  runFw(clock, air, {&ea, &eb, &ec}, 100);
+  const uint32_t part = eb.rx.progress().done;
+  TEST_ASSERT_TRUE(part > 0 && part < img.size());
+  TEST_ASSERT_TRUE(ea.tx.progress().done > 0 && ea.tx.progress().done <= part);  // the sender knows from the asks
+  runUntilEnded(clock, air, {&ea, &eb, &ec}, ea, 10000);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Done);
+  TEST_ASSERT_TRUE(eb.rx.installed());
+  TEST_ASSERT_EQUAL(1, eb.sink.finished);
+  TEST_ASSERT_EQUAL(0, eb.sink.aborted);
+  TEST_ASSERT_TRUE(eb.sink.data == img);
+  TEST_ASSERT_EQUAL_STRING("0.39.0 Alpha", eb.rx.progress().fw.c_str());
+  TEST_ASSERT_EQUAL(img.size(), ea.tx.progress().done);
+  TEST_ASSERT_EQUAL(0, eb.rx.held());  // the window's memory is given back
+  // Nothing lost: each chunk once, paced (one every kGapMs at most)
+  const uint32_t count = fw_link::chunkCount(static_cast<uint32_t>(img.size()));
+  TEST_ASSERT_EQUAL(count, ea.tx.chunksSent());
+  TEST_ASSERT_TRUE(clock.t - start >= (count - fw_link::kBurst) * fw_link::kGapMs);
+  // The other member took nothing, and the link carried on: Hellos still heard both ways
+  TEST_ASSERT_TRUE(ec.rx.progress().state == fw_link::State::Idle);
+  TEST_ASSERT_EQUAL(0, ec.sink.begun);
+  TEST_ASSERT_NOT_NULL(a.core.member(b.id()));
+  TEST_ASSERT_NOT_NULL(b.core.member(a.id()));
+}
+
+static void test_firmware_over_a_lossy_link() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(150 * fw_link::kChunk + 5);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha"), eb(b, clock, img);
+  air.dropEvery = 4;  // a quarter of every frame lost, both ways: chunks, asks, the offer, the answers
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runUntilEnded(clock, air, {&ea, &eb}, ea, 60000);
+  TEST_ASSERT_TRUE(eb.rx.installed());
+  TEST_ASSERT_TRUE(eb.sink.data == img);  // in order, whole, despite the gaps
+  TEST_ASSERT_EQUAL(0, eb.sink.aborted);
+  TEST_ASSERT_TRUE(ea.tx.chunksSent() > fw_link::chunkCount(static_cast<uint32_t>(img.size())));  // the gaps were sent again
+  // Its answer can be lost too: it says it three times, and the sender ends Done (or, every copy
+  // lost, says it can't tell). It never says it failed.
+  runFw(clock, air, {&ea, &eb}, 1000);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Done || ea.tx.progress().state == fw_link::State::Checking);
+}
+
+static void test_firmware_after_a_run_of_lost_chunks() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(60 * fw_link::kChunk);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha"), eb(b, clock, img);
+  // The first 30 chunks to go out are lost (a burst of interference): asked for again after a pause
+  int lost = 0;
+  air.drop = [&](const Node *from, const uint8_t *, size_t n) { return from == &a && n > 200 && lost++ < 30; };
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runFw(clock, air, {&ea, &eb}, 200);
+  TEST_ASSERT_EQUAL(0, eb.rx.progress().done);
+  TEST_ASSERT_TRUE(eb.rx.busy());
+  runUntilEnded(clock, air, {&ea, &eb}, ea, 30000);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Done);
+  TEST_ASSERT_TRUE(eb.sink.data == img);
+  TEST_ASSERT_TRUE(lost >= 30);
+}
+
+static void test_firmware_with_a_bad_hash_is_not_installed() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(40 * fw_link::kChunk);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha"), eb(b, clock, img);
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id(), "0.39.0 Alpha", "esp32dev", true).c_str());
+  runUntilEnded(clock, air, {&ea, &eb}, ea, 10000);
+  TEST_ASSERT_FALSE(eb.rx.installed());
+  TEST_ASSERT_TRUE(eb.rx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL(0, eb.sink.finished);  // never made the boot image
+  TEST_ASSERT_EQUAL(1, eb.sink.aborted);   // what was written is thrown away: it keeps its firmware
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_TRUE(ea.tx.progress().why.find("SHA-256") != std::string::npos);  // the sender's page says why
+  TEST_ASSERT_EQUAL(0, eb.rx.held());
+}
+
+static void test_firmware_refused_by_the_member() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(10 * fw_link::kChunk);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha", "wt32-eth01"), eb(b, clock, img);
+  auto refused = [&](const char *fw, const char *board, const char *why) {
+    TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id(), fw, board).c_str());
+    runUntilEnded(clock, air, {&ea, &eb}, ea, 2000);
+    TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Failed);
+    TEST_ASSERT_EQUAL_STRING(why, ea.tx.progress().why.c_str());
+    TEST_ASSERT_TRUE(eb.rx.progress().state == fw_link::State::Failed);
+    TEST_ASSERT_EQUAL(0, eb.sink.begun);
+    TEST_ASSERT_EQUAL(0, ea.tx.chunksSent());
+  };
+  refused("0.39.0 Alpha", "wt32-eth01", "that firmware is for the wt32-eth01 board, and the member is a esp32dev");
+  refused("0.38.0 Alpha", "esp32dev", "the member has 0.38.0 Alpha already, and that is 0.38.0 Alpha");
+  refused("0.37.2 Alpha", "esp32dev", "the member has 0.38.0 Alpha already, and that is 0.37.2 Alpha");
+  eb.sink.beginErr = "it couldn't start the update (no partition)";
+  refused("0.39.0 Alpha", "esp32dev", "it couldn't start the update (no partition)");
+  eb.sink.beginErr.clear();
+  // A node of another cluster can't offer anything: its frames don't open
+  Node x(0x40, 9, clock);
+  join(air, x, "stranger", 100);
+  FwEnd ex(x, clock, img, "0.40.0 Alpha");
+  run(clock, air, 1500);
+  TEST_ASSERT_EQUAL_STRING("", ex.offer(b.id(), "0.40.0 Alpha").c_str());
+  runUntilEnded(clock, air, {&ex, &eb}, ex, 12000);
+  TEST_ASSERT_TRUE(ex.tx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL(0, eb.sink.begun);
+}
+
+static void test_firmware_to_a_member_on_older_firmware() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(10 * fw_link::kChunk);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha");  // b has none: firmware from before 0.39.0 ignores the frame type
+  const size_t before = a.sent.size();
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runFw(clock, air, {&ea}, fw_link::kOfferMs - 100);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Offering);
+  runFw(clock, air, {&ea}, 200);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_TRUE(ea.tx.progress().why.find("before 0.39.0") != std::string::npos);
+  TEST_ASSERT_EQUAL(0, ea.tx.chunksSent());
+  TEST_ASSERT_TRUE(a.sent.size() - before < 40);  // an offer a second, and its Hellos: no flood
+  TEST_ASSERT_NOT_NULL(b.core.member(a.id()));     // and the cluster carried on
+}
+
+static void test_firmware_sender_goes_quiet_or_cancels() {
+  FakeClock clock;
+  Air air;
+  Node a(0x10, 7, clock), b(0x20, 7, clock), c(0x30, 7, clock);
+  join(air, a, "lead", 10);
+  join(air, b, "m1", 100);
+  join(air, c, "m2", 100);
+  run(clock, air, 1500);
+  const std::vector<uint8_t> img = image(300 * fw_link::kChunk);
+  FwEnd ea(a, clock, img, "0.39.0 Alpha"), eb(b, clock, img), ec(c, clock, img, "0.39.0 Alpha");
+  // Halfway, the sending node goes out of reach: the member gives up and keeps its firmware
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runFw(clock, air, {&ea, &eb, &ec}, 600);
+  TEST_ASSERT_TRUE(eb.rx.busy());
+  // Another node offering meanwhile is told this one is busy
+  TEST_ASSERT_EQUAL_STRING("", ec.offer(b.id(), "0.40.0 Alpha").c_str());
+  runFw(clock, air, {&ea, &eb, &ec}, 100);
+  TEST_ASSERT_TRUE(ec.tx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL_STRING("it is taking firmware from another node right now", ec.tx.progress().why.c_str());
+  TEST_ASSERT_TRUE(eb.rx.busy() && eb.rx.progress().peer == a.id());
+  air.away.insert(&a);
+  runFw(clock, air, {&ea, &eb, &ec}, fw_link::kQuietMs + 100);
+  TEST_ASSERT_TRUE(eb.rx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL(1, eb.sink.aborted);
+  TEST_ASSERT_EQUAL(0, eb.sink.finished);
+  TEST_ASSERT_TRUE(ea.tx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL(0, eb.rx.held());
+  // Back, and sent again: this time it's cancelled at the sender
+  air.away.clear();
+  run(clock, air, 1500);
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runFw(clock, air, {&ea, &eb, &ec}, 300);
+  TEST_ASSERT_TRUE(eb.rx.busy());
+  ea.tx.cancel();
+  TEST_ASSERT_TRUE(eb.rx.progress().state == fw_link::State::Failed);
+  TEST_ASSERT_EQUAL_STRING("cancelled at the node sending it", eb.rx.progress().why.c_str());
+  TEST_ASSERT_EQUAL(2, eb.sink.aborted);
+  TEST_ASSERT_EQUAL(0, eb.sink.finished);
+  // And again, to the end
+  TEST_ASSERT_EQUAL_STRING("", ea.offer(b.id()).c_str());
+  runUntilEnded(clock, air, {&ea, &eb, &ec}, ea, 30000);
+  TEST_ASSERT_TRUE(eb.rx.installed());
+  TEST_ASSERT_TRUE(eb.sink.data == img);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_net_wrap_unwrap);
+  RUN_TEST(test_firmware_over_the_link);
+  RUN_TEST(test_firmware_over_a_lossy_link);
+  RUN_TEST(test_firmware_after_a_run_of_lost_chunks);
+  RUN_TEST(test_firmware_with_a_bad_hash_is_not_installed);
+  RUN_TEST(test_firmware_refused_by_the_member);
+  RUN_TEST(test_firmware_to_a_member_on_older_firmware);
+  RUN_TEST(test_firmware_sender_goes_quiet_or_cancels);
   RUN_TEST(test_net_parse_peers);
   RUN_TEST(test_net_dedupe);
   RUN_TEST(test_net_peers_expire);
