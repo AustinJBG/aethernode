@@ -894,5 +894,37 @@ check('and clears when it answers again', run('lost') === false && els.lostBar.h
   run('mapLay=false;setView("tiles");selectNone()');
 }
 
+// 0.39.0: firmware over the cluster link. The cluster panel offers to send this node's firmware to
+// each member, and shows how it goes: on the sending node's page and on the member's.
+{
+  const s = clone(leader);
+  s.cluster.fwSend = { node: '020000000002', name: 'aethernode-0002', state: 'sending', fw: '0.39.0 Alpha', size: 1048576, done: 524288, ageS: 3 };
+  await paint(s);
+  run('renderCluster()');
+  let h = String(els.clBody.innerHTML);
+  check('each member has Send firmware', h.includes("fwLinkSend('020000000002')") && h.includes("fwLinkSend('020000000003')"), h.slice(0, 200));
+  check('a send shows how far it got, with Cancel', h.includes("Sending this node's firmware (0.39.0 Alpha) to aethernode-0002: 50% (512 of 1024 KB)") && h.includes('fwLinkCancel()'));
+  node.posts.length = 0;
+  run('__ask.push(true)');
+  await run("fwLinkSend('020000000002')");
+  check('Send firmware asks first, then asks the node to send it', posted('/api/cluster/firmware') && notes().includes("ASK Send this node's firmware to aethernode-0002?"), notes());
+  s.cluster.fwSend = Object.assign(s.cluster.fwSend, { state: 'failed', why: 'that firmware is for the wt32-eth01 board, and this node is a esp32dev', ageS: 5 });
+  await paint(s);
+  run('renderCluster()');
+  h = String(els.clBody.innerHTML);
+  check('a send that failed says why, and that the member keeps its firmware',
+    h.includes("Couldn't update aethernode-0002: that firmware is for the wt32-eth01 board") && h.includes('It keeps its firmware') && !h.includes('fwLinkCancel()'));
+  s.cluster.fwSend.ageS = 700;
+  await paint(s);
+  run('renderCluster()');
+  check('and the result goes after 10 minutes', !String(els.clBody.innerHTML).includes("Couldn't update"));
+  const m = clone(member);
+  m.cluster.fwTake = { node: '020000000001', name: 'aethernode-0001', state: 'sending', fw: '0.39.0 Alpha', size: 1000, done: 250, ageS: 9 };
+  await paint(m);
+  run('renderCluster()');
+  check("the member's page shows the firmware arriving", String(els.clBody.innerHTML).includes('Taking firmware 0.39.0 Alpha from aethernode-0001: 25%'));
+  await paint(clone(leader));
+}
+
 console.log(failed ? '\nSome checks failed.' : '\nAll page checks passed.');
 process.exit(failed ? 1 : 0);

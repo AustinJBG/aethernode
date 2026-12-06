@@ -915,6 +915,22 @@ void buildStatus(JsonDocument &d) {
           if (m.health.crashes) o["crashes"] = m.health.crashes;
         }
       }
+      // Firmware over the cluster link (0.39.0): from this node to a member, and to this node
+      auto fwJson = [&](const char *key, const cluster_link::FwTransfer &f) {
+        if (f.p.state == fw_link::State::Idle) return;
+        JsonObject o = cl[key].to<JsonObject>();
+        snprintf(id, sizeof(id), "%012llx", (unsigned long long)f.p.peer);
+        o["node"] = id;
+        o["name"] = f.name;
+        o["state"] = fw_link::stateName(f.p.state);
+        o["fw"] = f.p.fw;
+        o["size"] = f.p.size;
+        o["done"] = f.p.done;
+        if (!f.p.why.empty()) o["why"] = f.p.why;
+        o["ageS"] = (now - (f.p.endMs ? f.p.endMs : f.p.startMs)) / 1000;  // since it ended (or started)
+      };
+      fwJson("fwSend", cluster_link::firmwareSending());
+      fwJson("fwTake", cluster_link::firmwareTaking());
     }
     // What happened to the nodes lately: how many so far, and whether a problem is recent. The
     // list is GET /api/events, which the page asks for when the count moves (A-41: up to 24
@@ -2057,6 +2073,12 @@ void handleUpdateChunk() {
       g_server.drop();
       return;
     }
+    if (cluster_link::takingFirmware()) {
+      // (Update is taken: firmware is arriving over the cluster link)
+      g_updateError = "this node is taking new firmware over the cluster link right now";
+      g_server.drop();
+      return;
+    }
     esp_task_wdt_reset(), diag::beat();
     g_updateStartMs = millis();
     g_uploadBeatMs = millis();
@@ -2255,7 +2277,7 @@ void handleUpdatePull() {
   if (ticket.size() != 32) return sendError(400, "ticket: the 32 characters the other node gave");
   const std::string why = fw_share::refuse(AETHER_FW_LABEL, AETHER_BOARD_NAME, p.str("fw"), p.str("board"));
   if (!why.empty()) return sendError(409, why);
-  if (g_pull.due || g_updatePaused) return sendError(409, "an update is in progress already");
+  if (g_pull.due || g_updatePaused || cluster_link::takingFirmware()) return sendError(409, "an update is in progress already");
   g_pull.due = true, g_pull.at = millis(), g_pull.ip = from, g_pull.ticket = ticket;
   g_pullError.clear();
   JsonDocument d;
@@ -2348,7 +2370,8 @@ std::string pullFirmware() {
 void pullLoop() {
   if (!g_pull.due || millis() - g_pull.at < 500) return;  // the answer to the request goes out first
   g_pull.due = false;
-  const std::string err = pullFirmware();
+  // (firmware began arriving over the cluster link in the moment since it was asked for)
+  const std::string err = cluster_link::takingFirmware() ? "this node is taking new firmware over the cluster link" : pullFirmware();
   g_pull.ticket.clear();
   if (!err.empty()) {
     g_pullError = err;
@@ -2359,6 +2382,29 @@ void pullLoop() {
   if (g_ctx.store->dirty()) g_ctx.store->saveNow(*g_ctx.cfg);
   if (g_ctx.showStore->dirty()) g_ctx.showStore->saveNow(*g_ctx.show);
   g_restartAt = armDeadline(millis(), 800);
+}
+
+// POST /api/cluster/firmware {"node": <member ID>}: send this node's running firmware to that
+// member over the cluster link (0.39.0, aether/fw_link.h). It takes it if it's for the same board
+// and newer, installs it and restarts; how it goes shows in the status (cluster.fwSend).
+// {"cancel": true} stops it (the member keeps its firmware).
+void handleClusterFirmware() {
+  if (!risky()) return;
+  Params p;
+  if (p.num("cancel", 0)) {
+    cluster_link::cancelFirmware();
+    return sendOk();
+  }
+  const std::string node = p.str("node");
+  char *end = nullptr;
+  const uint64_t v = strtoull(node.c_str(), &end, 16);
+  if (node.size() != 12 || !end || *end) return sendError(400, "node: the member's 12-character ID");
+  if (g_pull.due || g_updatePaused) return sendError(409, "this node is installing an update");
+  esp_task_wdt_reset(), diag::beat();
+  std::string err;
+  if (!cluster_link::sendFirmware(v, err)) return sendError(409, err);
+  esp_task_wdt_reset(), diag::beat();
+  sendOk();
 }
 
 void handleBackup() {
@@ -2762,6 +2808,7 @@ void Web::begin(const WebContext &ctx) {
   g_server.on("/api/cluster/join", HTTP_POST, handleClusterJoin);
   g_server.on("/api/cluster/join", HTTP_OPTIONS, handleOptions);
   g_server.on("/api/cluster/leave", HTTP_POST, handleClusterLeave);
+  g_server.on("/api/cluster/firmware", HTTP_POST, handleClusterFirmware);
   g_server.on("/api/wifi/try", HTTP_POST, handleWifiTry);
   g_server.on("/api/wifi/join", HTTP_POST, handleWifiJoin);
   g_server.on("/api/wifi/try", HTTP_OPTIONS, handleOptions);

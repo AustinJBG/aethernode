@@ -793,6 +793,9 @@ void Core::onFrame(const uint8_t src[6], const uint8_t *f, size_t n, int rssi) {
       }
       break;
     case Type::Battery: handleBattery(from, body, bn); break;
+    case Type::Fw:
+      if (bn && member(from) && onFw) onFw(from, body, bn);
+      break;
     case Type::Control: handleControl(from, body, bn); break;
     case Type::Pair:
       if (bn >= kPairHead && get48(body) == self_.id && member(from) && onPair) {

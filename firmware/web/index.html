@@ -1101,14 +1101,35 @@ function renderCluster(){const c=st.cluster,b=$('clBody');if(!b)return;
  let h;if(!c)h='<p class="faint small">This node isn\'t in a cluster.</p><label class="f">New cluster</label><div class="row"><input id="clName" maxlength="32" placeholder="e.g. main-stage"><button class="btn pri" onclick="clusterCreate()">Create</button></div>';
  else{const nm=id=>id==c.self?esc(st.name)+' (this node)':esc((c.members.find(m=>m.id==id)||{}).name||id);
   h='<div class="kv"><b>Name</b><span>'+esc(c.name)+'</span><b>Channel</b><span>'+c.channel+(c.wifiChannel!=c.channel?' <span class="chip warn">Wi-Fi is on '+c.wifiChannel+'</span>':'')+'</span><b>Leader</b><span>'+nm(c.leader)+'</span><b>Version</b><span class="num">'+c.version+'</span></div>'+
-   '<div class="tw"><table><thead><tr><th>Member</th><th>Priority</th><th>Version</th><th>Up</th><th>Heard</th></tr></thead><tbody>'+
-   '<tr><td><b>'+esc(st.name)+'</b> <span class="chip acc">this node</span></td><td class="num">'+c.priority+'</td><td class="num">'+c.version+'</td><td class="num small">'+upFor(st.uptimeS||0)+'</td><td></td></tr>'+
-   c.members.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td class="num">'+m.priority+'</td><td class="num">'+m.version+(m.version!=c.version?' <span class="chip warn">behind</span>':'')+'</td><td class="num small">'+upFor(m.uptimeS)+'</td><td class="num small">'+m.ageS+' s ago</td></tr>').join('')+
-   (c.members.length?'':'<tr><td colspan="5" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+
+   '<div class="tw"><table><thead><tr><th>Member</th><th>Priority</th><th>Version</th><th>Up</th><th>Heard</th><th></th></tr></thead><tbody>'+
+   '<tr><td><b>'+esc(st.name)+'</b> <span class="chip acc">this node</span></td><td class="num">'+c.priority+'</td><td class="num">'+c.version+'</td><td class="num small">'+upFor(st.uptimeS||0)+'</td><td></td><td></td></tr>'+
+   c.members.map(m=>'<tr><td><b>'+esc(m.name)+'</b></td><td class="num">'+m.priority+'</td><td class="num">'+m.version+(m.version!=c.version?' <span class="chip warn">behind</span>':'')+'</td><td class="num small">'+upFor(m.uptimeS)+'</td><td class="num small">'+m.ageS+' s ago</td>'+
+    '<td><button class="btn" onclick="fwLinkSend(\''+m.id+'\')" title="Send the firmware this node runs ('+esc(st.firmware||'')+') to it over the cluster link: no Wi-Fi needed">Send firmware</button></td></tr>').join('')+
+   (c.members.length?'':'<tr><td colspan="6" class="empty">No other members heard yet</td></tr>')+'</tbody></table></div>'+fwLinkLine(c)+
    '<label class="f">This node\'s priority</label><div class="row"><input id="clPri" type="number" min="0" max="255" value="'+c.priority+'" style="width:90px"><button class="btn" onclick="clusterPriority()">Set</button><span class="sp"></span><button class="btn bad" onclick="clusterLeave()">Leave cluster</button></div>'+
    '<p class="faint small">Lowest priority leads (ties: lowest ID). Link: '+c.framesIn+' in, '+c.framesOut+' out, '+c.rejected+' rejected.</p>'+
    '<p class="faint small">With no Wi-Fi, every member opens the same network: <b>AetherNode '+esc(c.name)+'</b>. <a href="#" onclick="showApPass();return false">Show its password</a> or <a href="#" onclick="setClusterAp();return false">choose your own</a>'+(cfg&&cfg.clusterApPassSet?' (<a href="#" onclick="clearClusterAp();return false">back to the one made from the key</a>)':'')+'</p>'}
  if(h==clSig||b.contains(document.activeElement)&&document.activeElement.tagName=='INPUT')return;clSig=h;b.innerHTML=h}
+// ---- Firmware over the cluster link (0.39.0): this node sends its own firmware to a member over
+// ESP-NOW (POST /api/cluster/firmware); how it goes, here and on the member, is in the status
+// (cluster.fwSend, cluster.fwTake). A result stays shown for 10 minutes.
+function fwLinkLine(c){const pct=x=>x.size?Math.floor(x.done*100/x.size):0,nm=x=>esc(x.name||x.node),kb=x=>Math.round(x.done/1024)+' of '+Math.round(x.size/1024)+' KB',
+  shown=x=>x&&(x.state!='done'&&x.state!='failed'||x.ageS<600),s=c.fwSend,t=c.fwTake;let h='';
+ if(shown(s)){const run=s.state=='offering'||s.state=='sending'||s.state=='checking';
+  h+='<p class="small'+(s.state=='failed'?' bad':'')+'">'+(s.state=='offering'?'Offering this node\'s firmware ('+esc(s.fw)+') to '+nm(s)+'...':
+   s.state=='sending'?'Sending this node\'s firmware ('+esc(s.fw)+') to '+nm(s)+': '+pct(s)+'% ('+kb(s)+')':
+   s.state=='checking'?nm(s)+' has all of '+esc(s.fw)+' and is checking and installing it...':
+   s.state=='done'?nm(s)+' installed '+esc(s.fw)+' and is restarting onto it.':
+   "Couldn't update "+nm(s)+': '+esc(s.why||'no reason given')+'. It keeps its firmware.')+
+   (run?' <button class="btn" onclick="fwLinkCancel()">Cancel</button>':'')+'</p>'}
+ if(shown(t))h+='<p class="small'+(t.state=='failed'?' bad':'')+'">'+(t.state=='sending'?'Taking firmware '+esc(t.fw)+' from '+nm(t)+': '+pct(t)+'% ('+kb(t)+'). The lights keep running; it restarts when it is in.':
+  t.state=='done'?'Installed firmware '+esc(t.fw)+' from '+nm(t)+': restarting onto it.':
+  "Didn't take firmware "+esc(t.fw)+' from '+nm(t)+': '+esc(t.why||'no reason given')+'. This node keeps its firmware.')+'</p>';
+ return h}
+async function fwLinkSend(id){const c=st.cluster,m=c&&c.members.find(x=>x.id==id);if(!m)return note('That node is not heard in the cluster now');
+ if(!await ask("Send this node's firmware to "+m.name+'?','It goes over the cluster link (ESP-NOW): no Wi-Fi needed, and it takes a few minutes. '+m.name+' takes it only if it is built for the same board and newer than its own ('+(st.firmware||'')+' here). Its lights keep running meanwhile; then it installs it and restarts, and its lights hold their look while it does. If anything goes wrong it keeps its firmware.',{ok:'Send'}))return;
+ try{await api('/api/cluster/firmware',{node:id});note('Offering it to '+m.name+'...')}catch(e){}}
+async function fwLinkCancel(){try{await api('/api/cluster/firmware',{cancel:true});note('Stopped: the member keeps its firmware')}catch(e){}}
 async function setClusterAp(){const p=await askText('Cluster access-point password','',{text:'8-63 characters, the same on every member. Pick one that is hard to guess: whoever joins the access point can reach every member.',ok:'Save',max:63});if(p==null)return;
  if(p.length<8)return note('At least 8 characters');
  api('/api/config',{clusterApPass:p}).then(()=>{note('Saved: every member uses it. On the access point now? Join it again with the new password.');loadCfg()})}

@@ -11,6 +11,7 @@
 #include "aether/adopt.h"
 #include "aether/cluster.h"
 #include "aether/config.h"
+#include "aether/fw_link.h"
 #include "aether/hal.h"
 #include "aether/node_core.h"
 #include "aether/playback.h"
@@ -65,6 +66,9 @@ struct Hooks {
   std::function<const char *(bool on)> setPairing;
   // This node's pairing now: on, seconds left, new bulbs heard, of those paired
   std::function<cluster::PairMsg()> pairing;
+  // ---- firmware over the cluster link (0.39.0) ----
+  // New firmware is the boot image (taken from another node): save what's waiting, and restart
+  std::function<void()> restart;
 };
 
 // Something that happened to a node (this one or another member): what, and the likely cause
@@ -145,6 +149,22 @@ struct RemotePairing {
 const RemotePairing &remotePairing();
 // The node that turned this node's pairing on from afar (0 = none)
 uint64_t pairingFrom();
+
+// ---- firmware over the cluster link (0.39.0, aether/fw_link.h) ----
+// Sends this node's running firmware to member `id` over ESP-NOW: it takes it if it's for the same
+// board and newer than its own, installs it and restarts. False, with why, if it can't start.
+// (The first time, the node reads its whole image to work out its SHA-256: about a second.)
+bool sendFirmware(uint64_t id, std::string &err);
+void cancelFirmware();
+struct FwTransfer {
+  fw_link::Progress p;
+  std::string name;  // the other node
+};
+FwTransfer firmwareSending();  // from this node
+FwTransfer firmwareTaking();   // to this node
+// Firmware is arriving here over the link (or is in, and the node is about to restart): an upload
+// or a fetch must wait, Update is taken
+bool takingFirmware();
 
 // ---- adopting new nodes ----
 // This node is new (no network set, not in a cluster): it says so over ESP-NOW until adopted

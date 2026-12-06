@@ -139,7 +139,8 @@ enum class Type : uint8_t {
   Session = 9,  // (0.22.2) older firmware ignores it
   Timing = 10,  // (0.23.0) the cue lists' fades, delays and follows, as times left (see Timing)
   Battery = 11,  // (0.23.0) every battery light's reading, with its age (see LightBattery)
-  Pair = 12      // (0.38.0) pairing mode on another node, and how it goes there (see PairMsg)
+  Pair = 12,     // (0.38.0) pairing mode on another node, and how it goes there (see PairMsg)
+  Fw = 13        // (0.39.0) firmware from one node to another (aether/fw_link.h); older firmware ignores it
 };
 // Pairing on another node (0.38.0): a node turns a member's pairing mode on or off (sent again each
 // second while it should stay on), and the member answers each with how it goes. A bulb is paired by
@@ -458,6 +459,10 @@ class Core {
   // Pairing on another node (see PairMsg): to a member we know, and what arrives for this node from one
   bool sendPair(uint64_t to, const PairMsg &m);
   std::function<void(const PairMsg &m)> onPair;
+  // Firmware over the link (fw_link.h): a body sent as an Fw frame, and the ones that arrive from a
+  // member we know
+  bool sendFw(const uint8_t *body, size_t n) { return active_ && sendFrame(Type::Fw, body, n); }
+  std::function<void(uint64_t from, const uint8_t *body, size_t n)> onFw;
   // Members heard on another frame format (see the top of the file), and whether this node gives
   // way to one (it has the newer format): it then doesn't lead, and the app doesn't send to lights
   std::vector<OtherFormat> otherFormats() const;  // those heard within kMemberTimeoutMs

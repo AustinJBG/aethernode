@@ -901,6 +901,13 @@ void setup() {
   };
   ch.board = kBoard;
   ch.firmware = AETHER_FW_LABEL;
+  ch.restart = [] {  // firmware taken over the cluster link is in (on trial, as for an upload)
+    if (g_store.dirty()) g_store.saveNow(g_cfg);
+    if (g_showStore.dirty()) g_showStore.saveNow(g_show);
+    g_log.write("UPDATE installed over the cluster link: restarting onto it\n");
+    delay(100);
+    ESP.restart();
+  };
   ch.health = [](bool batteries) {
     cluster::Health h;
     const Net::Mode m = g_net.mode();
